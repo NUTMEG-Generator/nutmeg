@@ -66,7 +66,7 @@
         "theory_t1_lfu_sigma_tol": 0.05,
         "theory_t1_nubar_bounds": [0.3333, 3.0],
         "energy_grid_policy": "24 log-E points on [0.15, 8.95] GeV for e_hi<=9.0; scales cleanly with matched log-E spacing du (~36 pts on [0.15, 49.5] GeV) when allow_high_e_beyond_9_gev=True",
-        "verified_receipt_epnu_20261206": {
+        "verified_receipt_a100_20261206": {
           "run_nogibuu_1k": "0.175 vs 0.174 s/upd (+0.7% overhead), val_ema total_nll -1.9469 vs -1.9469 (0.0000 nat cost), out-of-hull RateHeadM2 blowup crushed 65x (0.0680 -> 0.00105)",
           "stream_a_500_2gpu": "0.517 vs 0.517 s/upd (0.0% overhead), val_ema total_nll -2.9020 vs -2.9020, val_ema C_rate 0.00018 vs 0.00018, out-of-hull RateHeadM2 blowup crushed 112x (0.0548 -> 0.00049)"
         }
@@ -251,13 +251,13 @@
           "high_e_row_builder": "allow_high_e_beyond_9_gev=True uses dedicated _make_rows_high_e (default False stays strictly on BW.make_rows < 9.0 GeV with rows_9_10 == 0)",
           "upcast_helpers": ["upcast_slot_cap_state_dict", "upcast_ema_state_dict"],
           "upcast_semantics": "Zero-RNG zero-padded embedding resize (fail-closed on downcast); K upcast is exact forward-invariant on short events, C upcast rescales s/S_MAX as fine-tuning warm-start",
-          "epnu_launcher_note": "Use $REPO/nutmeg on PYTHONPATH + python -m m2_multichan.trainer on 2xA100 GPU when test21c/common.py asserts nutmeg.__file__"
+          "gpu_launcher_note": "Use `nutmeg train` (`python -m nutmeg.m2.trainer`) on 2xA100 GPU (standalone, zero PYTHONPATH required)"
         }
       },
-      "epnu_gpu_smoke_receipt_39ff3e5c": {
+      "gpu_smoke_receipt_39ff3e5c": {
         "commit": "39ff3e5c",
         "hardware": "2xA100 GPU node 1x NVIDIA A100-PCIE-40GB",
-        "dataset": "/srv/storage/projects/nutmeg/m2_multichan_20261130/data_nogibuu (legacy 32-slot shards auto-padded)",
+        "dataset": "data_nogibuu (legacy 32-slot shards auto-padded)",
         "cap33_ref": {"c_nll": 8.70177, "k_nll_mean": -8.898297, "bwd256_peak_vram_gb": 3.13},
         "cap64": {
           "train_3step_s_per_upd": 0.7954,
@@ -574,7 +574,7 @@
     "TORCHINDUCTOR_FX_GRAPH_CACHE": "1",
     "TORCHINDUCTOR_AUTOGRAD_CACHE": "1"
   },
-  "benchmarks_epnu_a100_40gb_mps": {
+  "benchmarks_a100_40gb_mps": {
     "hardware": "2xA100 GPU node 2x NVIDIA A100-PCIE-40GB, PyTorch 2.13.0+cu130, per-GPU MPS",
     "data": "ar_mix_0000.pt + ar_mix_0001.pt (real M2 open-remnant multi-world shards + S0P parse65 sidecars)",
     "single_gpu_batch1024_100steps": {

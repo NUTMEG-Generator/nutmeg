@@ -2,7 +2,7 @@
   "profile": "m2-four-channel-inference-v1",
   "scope": "Full-event CUDA generation for the four-channel electron/neutrino M2 model on A100s",
   "qualification": {
-    "path": "outputs/uq_superintendent_20261126/electron_transfer/epnu_inference/qualification/qualification.json",
+    "path": "qualification/four_channel_inference_qualification.json",
     "sha256": "1499434ce798199009c89b4dcf664f93bd5486bf536a03e000e62d09d323c2a7",
     "reference": "Repaired 15k EMA on one 2xA100 GPU A100, 8192 independent events per channel"
   },

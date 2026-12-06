@@ -27,16 +27,13 @@ INVERSE_KERNELS = ("_run", "_run_h_inverse", "_run_inverse_difference")
 
 def configure_runtime_paths():
     zt = os.environ.get("ZT", "${NUTMEG_WORK_DIR:-.}/runs/t2_pilot/tree")
-    if not os.path.isdir(zt) and os.path.isdir("/srv/runs/t2_lora_20261127/tree"):
-        zt = "/srv/runs/t2_lora_20261127/tree"
     paths = [
         os.path.dirname(os.path.abspath(__file__)),
         os.environ.get("ZPS", os.path.join(zt, "source_zp")),
         os.path.join(zt, "source_zp95"),
-        os.environ.get("T2_ADAPTER_RUNTIME_DIR", "${NUTMEG_WORK_DIR:-.}/runs/t2_gn_krylov_20261128"),
+        os.environ.get("T2_ADAPTER_RUNTIME_DIR", "${NUTMEG_WORK_DIR:-.}/runs/t2_gn_krylov"),
         os.environ.get("REPO93", "${NUTMEG_WORK_DIR:-.}/repo"),
-        "/srv/runs/t2_fullcentral_control_20261128",
-        "/srv/runs/nersc_mirror/pylib",
+        os.environ.get("NUTMEG_EXTRA_PYLIB", ""),
     ]
     for p in reversed(paths):
         if p and os.path.isdir(p) and p not in sys.path:

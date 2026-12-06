@@ -41,7 +41,7 @@ MMU, MP, MN, EB = 0.105658, 0.938272, 0.939565, 0.030
 
 def _ensure_repo_on_path():
     repo = os.environ.get("REPO93", "${NUTMEG_WORK_DIR:-.}/repo")
-    for p in (repo, "/srv/runs/nersc_mirror/pylib"):
+    for p in (repo, os.environ.get("NUTMEG_EXTRA_PYLIB", "")):
         if p and os.path.isdir(p) and p not in sys.path:
             sys.path.insert(0, p)
     # If mdl65/test21c already imported an older nutmeg package, extend its __path__

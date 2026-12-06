@@ -109,7 +109,7 @@ def generate_pool_table(
     build_columns: bool = False,
     fit_dir: str = "${NUTMEG_WORK_DIR:-.}/runs/test93_g4_solver_born/targets/hfA_fit_mx1",
     hold_dir: str = "${NUTMEG_WORK_DIR:-.}/runs/test93_g4_solver_born/targets/hfA_h1_cmp",
-    padfills_path: str = "/srv/runs/t2_lora_20261127/tree/fz2/padfills_zero.json",
+    padfills_path: str = "${NUTMEG_WORK_DIR:-.}/runs/t2_lora/padfills_zero.json",
 ) -> dict:
     import dup93
     import fixed93

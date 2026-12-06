@@ -2,9 +2,9 @@
   "profile": "uq-eval-fast-v1",
   "scope": "Independent member generation, pool refresh, and Test 95 scoring for UQ / T2 on A100 GPUs",
   "qualification": {
-    "epnu_a100_40gb": {
-      "report": "/srv/runs/agy_uq_fast_20261129/layer_a1/REPORT_A1.md",
-      "results": "/srv/runs/agy_uq_fast_20261129/layer_a1/RESULTS_A1.json",
+    "a100_40gb": {
+      "report": "layer_a1/REPORT_A1.md",
+      "results": "layer_a1/RESULTS_A1.json",
       "full_central_sA_503k_e2e": "3.89x (979.5s -> 251.5s; quiet-host GPU 164.5s = 5.4x)",
       "full_central_sC_503k_e2e": "3.81x (979.5s -> 256.8s)",
       "lora_R27G00_sA_503k_e2e": "4.55x (1073.2s -> 235.7s; quiet-host GPU 177.6s = 5.6x)",
@@ -44,8 +44,8 @@
     "track4_expanded_v2_lora_and_audit": {
       "report_dir": "outputs/uq_track4_val_split_a_2402/",
       "lora_profile": "expanded_v2 (enables attention out_proj, K xi_head [RMSInLinear+c2f52], and K q_head; 688,693 params = 31x smaller than full-weight; < 4e-5 hook-vs-merge parity)",
-      "epnu_joint_split_a_2402_lora": "t4_v2_lora = 185.09/187 (-137.3 vs legacy standard_v1 322.4, beating 21.5M full-wt 199.56), kl_audit/anchor = 0.889 (DisjointP0AuditBank N=8192, ess = 0.921), p_tension = 0.175 (1.00x), blind 55-DoF holdout Mode B = 158.80",
-      "epnu_joint_split_a_2402_full": "t4_v2_full = 199.56/187, decoupled z' Fisher step took 19/22 Block-A steps (sum|dz| = 3.054), kl_audit/anchor = 0.954, blind 55-DoF holdout Mode B = 151.25 (vs legacy 190.9); capped confirmations_paired closed #56 f_sig intercept with combined paired holdout JVP slope 0.89 +- 0.42"
+      "joint_split_a_2402_lora": "t4_v2_lora = 185.09/187 (-137.3 vs legacy standard_v1 322.4, beating 21.5M full-wt 199.56), kl_audit/anchor = 0.889 (DisjointP0AuditBank N=8192, ess = 0.921), p_tension = 0.175 (1.00x), blind 55-DoF holdout Mode B = 158.80",
+      "joint_split_a_2402_full": "t4_v2_full = 199.56/187, decoupled z' Fisher step took 19/22 Block-A steps (sum|dz| = 3.054), kl_audit/anchor = 0.954, blind 55-DoF holdout Mode B = 151.25 (vs legacy 190.9); capped confirmations_paired closed #56 f_sig intercept with combined paired holdout JVP slope 0.89 +- 0.42"
     },
     "track4_lora_confirm_and_fperp_fix": {
       "expanded_v2_lora_parity": "LORA_EXCLUDE_EXPANDED_V2 enables out_proj (via MHA forward-hook bridge), xi_head (RMSInLinear + c2f52), and q_head: < 1e-5 nat/row CPU hook-vs-merge parity across all 21C+79K / 22C+79K layers and 1.12e-4..7.85e-4 nat/row GPU merge parity across all 4 Phase 5B LoRA runs",

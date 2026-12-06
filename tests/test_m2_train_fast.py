@@ -673,7 +673,7 @@ def test_defaults_json_if_present():
     assert set(sc["caps"].keys()) == {"33", "64", "120"}
     assert sc["caps"]["64"]["s_max"] == 63 and sc["caps"]["120"]["s_max"] == 119
     assert sc["data_and_checkpoint_rules"]["legacy_32slot_auto_padding"] is True
-    gpu_node = nextleg["epnu_gpu_smoke_receipt_39ff3e5c"]
+    gpu_node = nextleg["gpu_smoke_receipt_39ff3e5c"]
     assert gpu_node["commit"] == "39ff3e5c"
     assert gpu_node["cap64"]["triton_mask_mismatches"] == 0 and gpu_node["cap120"]["triton_mask_mismatches"] == 0
     assert gpu_node["cap64"]["upcast_step100k_rate_k_nll_max_diff"] < 1e-14

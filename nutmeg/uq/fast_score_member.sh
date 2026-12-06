@@ -1,5 +1,5 @@
 #!/bin/bash
-# Layer A1 drop-in replacement for /srv/runs/t2_fullcentral_control_20261128/score_member.sh
+# Fast drop-in UQ member scoring script (uses NUTMEG standalone runtime)
 # Usage (identical CLI & env contract to score_member.sh):
 #   SCORE_FULL_WEIGHTS=... SCORE_ARM=... GPUS95=0 bash fast_score_member.sh NAME Z0 SEED WINDOW TRUTH [TRUTH ...]
 #
@@ -19,7 +19,7 @@
 set -eo pipefail
 
 A1_SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-UQ_ENV_SH="${UQ_ENV_SH:-/srv/runs/t2_lora_20261127/env.sh}"
+UQ_ENV_SH="${UQ_ENV_SH:-${NUTMEG_WORK_DIR:-.}/env.sh}"
 if [[ -f "$UQ_ENV_SH" ]]; then
   source "$UQ_ENV_SH"
 fi

@@ -4,12 +4,11 @@ Evaluates strictly held-out unseen neutrino event generators against base and ad
 (``expanded_v2`` LoRA W10, spherical ``z'_BMA``, full-weight, and Stream A) ``m2_multichan``
 models and ``UQReleaseBundle`` artifacts:
 
-  1. ``G18_10a_hf_qel`` on ``nu14_Ar40`` (v2 H5 shards under
-     ``/srv/data/numu_Ar40/G18_10a_hf_qel/200to10000MeV_uniformE_uniform_0p2to10GeV/h5_shards_1M_50M_v2_coherent_recoil_fix_ratecorrected_20260724/``,
+  1. ``G18_10a_hf_qel`` on ``nu14_Ar40`` (v2 H5 shards under ``$NUTMEG_DATA_DIR/ood_holdouts/g18_10a_hf_qel_ar40/``,
      strictly excluding all ``9-10 GeV`` rows per repository energy-support contract).
   2. ``NEUT 5.9.2`` and ``NuWro 25.11.1`` on MINERvA LE FHC ``CH`` (reads either NUISFLAT ROOT
      files directly via ``nutmeg/data/nuisflat.py`` or converted v2 H5 shards staged under
-     ``/srv/data/ood_holdouts_20261204/`` from ``portal.nersc.gov/project/nuisance/tutorial/``).
+     ``$NUTMEG_DATA_DIR/ood_holdouts/ch/``).
 
 Core guarantees:
   - **Strict OOD Provenance Leakage Guard** (``assert_ood_generators_strictly_held_out``):
@@ -103,12 +102,8 @@ Z_68: float = 1.0
 Z_90: float = 1.6448536269514722
 
 DEFAULT_EXPOSURE_SCALES: Tuple[float, ...] = (0.1, 1.0, 10.0, 100.0)
-DEFAULT_EPNU_HF_QEL_DIR: str = (
-    "/srv/data/numu_Ar40/G18_10a_hf_qel/"
-    "200to10000MeV_uniformE_uniform_0p2to10GeV/"
-    "h5_shards_1M_50M_v2_coherent_recoil_fix_ratecorrected_20260724"
-)
-DEFAULT_EPNU_CH_OOD_DIR: str = "/srv/data/ood_holdouts_20261204"
+DEFAULT_OOD_HF_QEL_DIR: str = "${NUTMEG_DATA_DIR:-.}/ood_holdouts/g18_10a_hf_qel_ar40"
+DEFAULT_OOD_CH_DIR: str = "${NUTMEG_DATA_DIR:-.}/ood_holdouts/ch"
 
 CANONICAL_OOD_BENCHMARKS: Tuple[str, ...] = (
     "g18_10a_hf_qel_ar40",
@@ -127,7 +122,7 @@ OOD_BENCHMARK_SPECS: Dict[str, Dict[str, Any]] = {
         "channel": "nu14_Ar40",
         "target": "Ar40",
         "experiment_suite": "microboone_ar40",
-        "default_epnu_path": DEFAULT_EPNU_HF_QEL_DIR,
+        "default_data_path": DEFAULT_OOD_HF_QEL_DIR,
         "file_patterns": ("*hf_qel*.h5", "*.h5"),
         "leakage_regexes": (
             r"(?:^|[^a-z0-9])g18_10a_hf_qel(?:$|[^a-z0-9])",
@@ -145,7 +140,7 @@ OOD_BENCHMARK_SPECS: Dict[str, Dict[str, Any]] = {
         "channel": "nu14_C12",
         "target": "CH",
         "experiment_suite": "minerva_le_ch",
-        "default_epnu_path": DEFAULT_EPNU_CH_OOD_DIR,
+        "default_data_path": DEFAULT_OOD_CH_DIR,
         "file_patterns": (
             "h5v2_neut592/**/*.h5",
             "*NEUT592*.h5",
@@ -170,7 +165,7 @@ OOD_BENCHMARK_SPECS: Dict[str, Dict[str, Any]] = {
         "channel": "nu14_C12",
         "target": "CH",
         "experiment_suite": "minerva_le_ch",
-        "default_epnu_path": DEFAULT_EPNU_CH_OOD_DIR,
+        "default_data_path": DEFAULT_OOD_CH_DIR,
         "file_patterns": (
             "h5v2_nuwro2511/**/*.h5",
             "h5v2_nuwro25111/**/*.h5",
@@ -2724,8 +2719,8 @@ __all__ = [
     "AR40_PDG",
     "C12_PDG",
     "CANONICAL_OOD_BENCHMARKS",
-    "DEFAULT_EPNU_CH_OOD_DIR",
-    "DEFAULT_EPNU_HF_QEL_DIR",
+    "DEFAULT_OOD_CH_DIR",
+    "DEFAULT_OOD_HF_QEL_DIR",
     "DEFAULT_EXPOSURE_SCALES",
     "EnergySupportAudit",
     "GEV2_TO_1E38",

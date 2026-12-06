@@ -28,8 +28,9 @@ Trained jointly across diverse Monte Carlo neutrino event generators (GENIE, NuW
 
 - **Exact physical conservation by construction:** Enforces electric charge, baryon number, lepton-flavor conservation, on-shell particle masses, and exact four-momentum closure ($\max|\Delta P_{\mathrm{lab}}| < 10^{-13}\text{ GeV}$), including unrestricted recoiling nuclear remnants.
 - **Multi-channel & broadband energy coverage:** A single unified model spanning 18 neutrino–nucleus reaction channels ($\nu_\mu, \bar{\nu}_\mu, \nu_e, \bar{\nu}_e$ on $^{40}\mathrm{Ar}$, $^{12}\mathrm{C}$, $^{16}\mathrm{O}$, $p$, $n$) from $0.11\text{ GeV}$ to $50\text{ GeV}$ (up to 120 final-state particles per event).
-- **Continuous multi-generator latent space & built-in cross sections:** Embeds multiple interaction generators and nuclear-model tunes (GENIE, NuWro, NEUT, GiBUU) into a smooth, physically calibrated latent manifold, paired with a native total cross-section head and Born-level scattering consistency constraints.
+- **Continuous multi-generator latent space & built-in cross sections:** Embeds multiple interaction generators and nuclear-model tunes (GENIE, NuWro, NEUT, GiBUU) into a smooth, physically calibrated latent manifold paired with a native total cross-section head.
 - **Direct adaptation to experimental data releases:** Fine-tune pretrained checkpoints directly on published or custom differential cross-section measurements (`nutmeg adapt`) via latent-space, parameter-efficient LoRA, or full-weight adaptation — with built-in loaders for **MicroBooNE**, **T2K ND280**, and **MINERvA LE**, plus a simple custom-dataset API for any experiment.
+- **Theory-guided adaptation & weak-scattering constraints:** Enforces exact, model-independent scattering physics during both training and experimental adaptation — including Born one-boson-exchange energy scaling, finite-lepton-mass response-tensor positivity, lepton-flavor universality ($\nu_\mu \leftrightarrow \nu_e$), and charge symmetry ($\nu \leftrightarrow \bar{\nu}$) — preventing unphysical drift on narrow-beam fits while improving blind holdout and cross-energy generalization.
 - **Calibrated experimental + nuclear-model uncertainties:** Combines experimental statistical and systematic covariances with nuclear-model uncertainty learned across the generator ensemble, enabling reliable uncertainty propagation to unseen observables, cross-nucleus transfers ($^{40}\mathrm{Ar} \to \mathrm{CH}$), and long-baseline oscillation contours without retraining.
 - **Generator-to-HDF5 data toolkit & macOS/Linux portability:** CLI tools convert **GENIE GST** and **NUISANCE flat ROOT trees** (NuWro, NEUT, GiBUU, GENIE) into validated HDF5 event shards. Pure-Python standalone installation works out of the box on macOS (CPU) and Linux (CPU & multi-GPU NVIDIA CUDA) with zero `PYTHONPATH` setup.
 
@@ -37,14 +38,14 @@ Trained jointly across diverse Monte Carlo neutrino event generators (GENIE, NuW
 
 ## At a Glance
 
-| 1. Exclusive Kinematics | 2. Multi-Generator Manifold | 3. MicroBooNE Adaptation | 4. Cross-Nucleus Transfer | 5. Oscillation Impact |
-| :---: | :---: | :---: | :---: | :---: |
-| [<img src="assets/showcase/01_multichannel_kinematics.png" width="170" alt="Multi-channel exclusive kinematics">](assets/showcase/01_multichannel_kinematics.png) | [<img src="assets/showcase/02_generator_latent_manifold.png" width="170" alt="Multi-generator latent manifold">](assets/showcase/02_generator_latent_manifold.png) | [<img src="assets/showcase/03_experimental_adaptation_microboone.png" width="170" alt="MicroBooNE experimental adaptation">](assets/showcase/03_experimental_adaptation_microboone.png) | [<img src="assets/showcase/04_cross_experiment_transfer.png" width="170" alt="Cross-nucleus generalization">](assets/showcase/04_cross_experiment_transfer.png) | [<img src="assets/showcase/05_oscillation_uncertainty_coverage.png" width="170" alt="Long-baseline oscillation coverage">](assets/showcase/05_oscillation_uncertainty_coverage.png) |
+| 1. Exclusive Kinematics | 2. Generator Manifold | 3. MicroBooNE Adaptation | 4. Cross-Nucleus Transfer | 5. Oscillation Impact | 6. Theory-Guided Adaptation |
+| :---: | :---: | :---: | :---: | :---: | :---: |
+| [<img src="assets/showcase/01_multichannel_kinematics.png" width="142" alt="Multi-channel exclusive kinematics">](assets/showcase/01_multichannel_kinematics.png) | [<img src="assets/showcase/02_generator_latent_manifold.png" width="142" alt="Multi-generator latent manifold">](assets/showcase/02_generator_latent_manifold.png) | [<img src="assets/showcase/03_experimental_adaptation_microboone.png" width="142" alt="MicroBooNE experimental adaptation">](assets/showcase/03_experimental_adaptation_microboone.png) | [<img src="assets/showcase/04_cross_experiment_transfer.png" width="142" alt="Cross-nucleus generalization">](assets/showcase/04_cross_experiment_transfer.png) | [<img src="assets/showcase/05_oscillation_uncertainty_coverage.png" width="142" alt="Long-baseline oscillation coverage">](assets/showcase/05_oscillation_uncertainty_coverage.png) | [<img src="assets/showcase/06_theory_constrained_adaptation.png" width="142" alt="Theory-guided adaptation">](assets/showcase/06_theory_constrained_adaptation.png) |
 
 <details open>
-<summary><strong>Slide 1 / 5 — Multi-Channel Exclusive Event Fidelity (Exact 4-Momentum Closure)</strong></summary>
+<summary><strong>Slide 1 / 6 — Multi-Channel Exclusive Event Fidelity (Exact 4-Momentum Closure)</strong></summary>
 
-A single unified model reproduces lepton, hadronic, resonance ($\Delta(1232)$), and transverse kinematic imbalance distributions across neutrino flavors and nuclear targets ($^{40}\mathrm{Ar}$, $^{12}\mathrm{C}$, $^{16}\mathrm{O}$) while satisfying exact energy-momentum and quantum-number conservation on every event.
+A single unified model reproduces lepton, hadronic, resonance (Δ(1232)), and transverse kinematic imbalance distributions across neutrino flavors and nuclear targets ($^{40}\mathrm{Ar}$, $^{12}\mathrm{C}$, $^{16}\mathrm{O}$) while satisfying exact energy-momentum and quantum-number conservation on every event.
 
 <p align="center">
   <img src="assets/showcase/01_multichannel_kinematics.png" width="96%" alt="Multi-channel exclusive neutrino-nucleus kinematics">
@@ -53,7 +54,7 @@ A single unified model reproduces lepton, hadronic, resonance ($\Delta(1232)$), 
 </details>
 
 <details>
-<summary><strong>Slide 2 / 5 — Continuous Multi-Generator Physics Latent Space (11 Models)</strong></summary>
+<summary><strong>Slide 2 / 6 — Continuous Multi-Generator Physics Latent Space (11 Models)</strong></summary>
 
 NUTMEG organizes GENIE tunes, NEUT, NuWro, and GiBUU into a smooth latent manifold whose pairwise Euclidean distances track physical observable divergences across all 55 generator pairs ($r = 0.967$, $\rho = 0.944$).
 
@@ -64,9 +65,9 @@ NUTMEG organizes GENIE tunes, NEUT, NuWro, and GiBUU into a smooth latent manifo
 </details>
 
 <details open>
-<summary><strong>Slide 3 / 5 — Direct Adaptation to Real Experimental Data (MicroBooNE BNB)</strong></summary>
+<summary><strong>Slide 3 / 6 — Direct Adaptation to Real Experimental Data (MicroBooNE BNB)</strong></summary>
 
-Adapted directly to MicroBooNE $\mathrm{CC}0\pi N_p$ measurements (`arXiv:2609.40237`) and evaluated **blindly** on MicroBooNE's 93-bin CC-inclusive $0p/Np$ release (PRD 110, 013006), NUTMEG cuts joint $\chi^2 / \mathrm{ndf}$ from `148.9 / 93` (GENIE $\mu$B tune) to **`70.3 / 93`** with **`93.5%`** empirical coverage at the 90% confidence level.
+Adapted directly to MicroBooNE $\mathrm{CC}0\pi N_p$ measurements (`arXiv:2609.40237`) and evaluated **blindly** on MicroBooNE's 93-bin CC-inclusive $0p/Np$ release (PRD 110, 013006), NUTMEG cuts joint $\chi^2 / \mathrm{ndf}$ from `148.9 / 93` (GENIE μB tune) to **`70.3 / 93`** with **`93.5%`** empirical coverage at the 90% confidence level.
 
 <p align="center">
   <img src="assets/showcase/03_experimental_adaptation_microboone.png" width="96%" alt="Direct experimental adaptation on MicroBooNE">
@@ -75,7 +76,7 @@ Adapted directly to MicroBooNE $\mathrm{CC}0\pi N_p$ measurements (`arXiv:2609.4
 </details>
 
 <details>
-<summary><strong>Slide 4 / 5 — Cross-Nucleus Transfer (Ar → CH) & Out-of-Distribution Coverage</strong></summary>
+<summary><strong>Slide 4 / 6 — Cross-Nucleus Transfer (Ar → CH) &amp; Out-of-Distribution Coverage</strong></summary>
 
 Propagates calibrated experimental + nuclear-model uncertainties blindly across nuclei and beamlines to real MINERvA and T2K hydrocarbon ($\mathrm{CH}$) data, and maintains nominal 68% / 90% frequentist coverage across completely unseen neutrino generators (GENIE HF-QEL, NEUT 5.9.2, NuWro 25.11.1).
 
@@ -86,12 +87,23 @@ Propagates calibrated experimental + nuclear-model uncertainties blindly across 
 </details>
 
 <details>
-<summary><strong>Slide 5 / 5 — Downstream Long-Baseline Oscillation Sensitivity & Coverage (DUNE-like)</strong></summary>
+<summary><strong>Slide 5 / 6 — Downstream Long-Baseline Oscillation Sensitivity &amp; Coverage (DUNE-like)</strong></summary>
 
-In a DUNE-like ($L = 1300\text{ km}$, $^{40}\mathrm{Ar}$) near-to-far detector benchmark across 8 held-out truth generators, data-only near-detector fits severely under-cover $(\sin^2\theta_{23}, \Delta m^2_{32})$ (`8.4%` at 68% CL, `22.9%` at 90% CL), whereas NUTMEG's combined experimental + nuclear-model uncertainty achieves calibrated **`70.1%` / `92.0%`** frequentist 2D coverage.
+In a DUNE-like ($L = 1300\text{ km}$, $^{40}\mathrm{Ar}$) near-to-far detector benchmark across 8 held-out truth generators, data-only near-detector fits severely under-cover ($\sin^2\theta_{23},\,\Delta m^2_{32}$) (`8.4%` at 68% CL, `22.9%` at 90% CL), whereas NUTMEG's combined experimental + nuclear-model uncertainty achieves calibrated **`70.1%` / `92.0%`** frequentist 2D coverage.
 
 <p align="center">
   <img src="assets/showcase/05_oscillation_uncertainty_coverage.png" width="96%" alt="DUNE-like oscillation contours and coverage">
+</p>
+
+</details>
+
+<details>
+<summary><strong>Slide 6 / 6 — Theory-Guided Adaptation (Weak-Scattering Constraints)</strong></summary>
+
+Enforcing differentiable Born one-boson-exchange scaling, finite-lepton-mass response-tensor positivity, lepton-flavor universality ($\nu_\mu \leftrightarrow \nu_e$), and charge symmetry ($\nu \leftrightarrow \bar{\nu}$) during experimental adaptation cuts symmetry violations by 89–94% (eliminating positivity-cone violations completely with `0 / 12,000` false positives) while **improving** blind MicroBooNE holdout $\chi^2 / \mathrm{ndf}$ by `14%` and cross-energy MINERvA → T2K transfer by `32%`.
+
+<p align="center">
+  <img src="assets/showcase/06_theory_constrained_adaptation.png" width="96%" alt="Theory-guided adaptation with weak-scattering constraints">
 </p>
 
 </details>
