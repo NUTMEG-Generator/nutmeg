@@ -120,6 +120,7 @@ NUTMEG requires **Python 3.11 or 3.12** on **macOS** or **Linux**. We recommend 
 git clone https://github.com/NUTMEG-Generator/nutmeg.git
 cd nutmeg
 uv venv --python 3.12
+source .venv/bin/activate
 uv pip install -e ".[dev]"
 ```
 
@@ -132,6 +133,19 @@ python3.12 -m venv .venv
 source .venv/bin/activate
 pip install --upgrade pip
 pip install -e .
+```
+
+### Making `nutmeg` available on your `PATH`
+
+With `.venv` activated (`source .venv/bin/activate`), `nutmeg` is already on your `PATH` in the current shell. You can also run commands without activating via `uv run nutmeg ...`, or make `nutmeg` available globally in every new terminal:
+
+```bash
+# Option A (with uv): expose all nutmeg CLI commands in ~/.local/bin
+uv tool install --python 3.12 -e .
+
+# Option B: add this repository's .venv/bin to your shell profile (zsh on macOS / bash on Linux)
+echo "export PATH=\"$PWD/.venv/bin:\$PATH\"" >> ~/.zshrc   # use ~/.bashrc for bash
+source ~/.zshrc
 ```
 
 > **Linux + NVIDIA GPU:** Install a CUDA-enabled PyTorch wheel matching your cluster driver (see [`docs/installation.md`](docs/installation.md) for CUDA, CERN LXPLUS, and NERSC Perlmutter instructions).

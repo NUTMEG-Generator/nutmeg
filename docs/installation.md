@@ -24,6 +24,7 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 git clone https://github.com/NUTMEG-Generator/nutmeg.git
 cd nutmeg
 uv venv --python 3.12
+source .venv/bin/activate
 uv pip install -e ".[dev]"
 ```
 
@@ -50,6 +51,7 @@ pip install -e ".[dev]"
 git clone https://github.com/NUTMEG-Generator/nutmeg.git
 cd nutmeg
 uv venv --python 3.12
+source .venv/bin/activate
 uv pip install -e ".[dev]"
 ```
 
@@ -61,6 +63,7 @@ First install a CUDA-matched PyTorch build (adjust `cu124` to match your driver'
 git clone https://github.com/NUTMEG-Generator/nutmeg.git
 cd nutmeg
 uv venv --python 3.12
+source .venv/bin/activate
 uv pip install torch --index-url https://download.pytorch.org/whl/cu124
 uv pip install -e ".[dev]"
 ```
@@ -78,7 +81,23 @@ For HPC clusters, see the dedicated community templates:
 
 ---
 
-## 3. Verify Your Installation (Offline Smoke Test)
+## 3. Add `nutmeg` to Your `PATH` & Verify Installation
+
+After installing into `.venv`, the `nutmeg` and `nutmeg-*` commands live inside `.venv/bin/`. If you open a new terminal and see `command not found: nutmeg`, choose one of the three options below:
+
+```bash
+# 1) Activate the environment for the current shell session
+source .venv/bin/activate
+
+# 2) Or run directly through uv without activating
+uv run nutmeg info
+
+# 3) Or add nutmeg permanently to your PATH (works from any directory)
+uv tool install --python 3.12 -e .
+# Alternatively, append .venv/bin to ~/.zshrc (macOS) or ~/.bashrc (Linux):
+echo "export PATH=\"$PWD/.venv/bin:\$PATH\"" >> ~/.zshrc
+source ~/.zshrc
+```
 
 Confirm the CLI, standalone kernel runtime, and unit tests work before downloading any models:
 
