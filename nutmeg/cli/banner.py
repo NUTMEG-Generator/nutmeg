@@ -132,7 +132,11 @@ def _halfblock_cell(top: str | None, bottom: str | None) -> str:
     if top is not None and bottom is not None:
         if top == bottom:
             return f"\x1b[38;2;{_rgb_sgr(top)}m\x1b[48;2;{_rgb_sgr(bottom)}m "
-        return f"\x1b[38;2;{_rgb_sgr(top)}m\x1b[48;2;{_rgb_sgr(bottom)}m\u2580"
+        # Use lower half-block (▄) with bg=top and fg=bottom rather than upper
+        # half-block (▀) with fg=top and bg=bottom: macOS SF Mono / Menlo place
+        # ascender leading above ▀ (causing bg to bleed as a stripe above the top
+        # pixel), whereas ▄ sits flush against the bottom cell edge (gap_bot=0).
+        return f"\x1b[48;2;{_rgb_sgr(top)}m\x1b[38;2;{_rgb_sgr(bottom)}m\u2584"
     if top is not None:
         return f"\x1b[0m\x1b[38;2;{_rgb_sgr(top)}m\u2580"
     return f"\x1b[0m\x1b[38;2;{_rgb_sgr(bottom)}m\u2584"

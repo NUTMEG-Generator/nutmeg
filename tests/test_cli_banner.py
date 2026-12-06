@@ -9,6 +9,7 @@ import pytest
 from nutmeg.cli.banner import (
     _CHIPMUNK_16X18,
     _CHIPMUNK_28X30,
+    _halfblock_cell,
     format_banner,
     render_ascii_banner,
     render_compact_banner,
@@ -34,6 +35,19 @@ def test_chipmunk_sprite_dimensions():
     assert all(len(row) == 28 for row in _CHIPMUNK_28X30)
     assert len(_CHIPMUNK_16X18) == 18
     assert all(len(row) == 16 for row in _CHIPMUNK_16X18)
+
+
+def test_halfblock_two_color_uses_lower_half_block():
+    # Two distinct colors must use ▄ (bg=top, fg=bottom) to avoid ascender-leading
+    # color bleed above ▀ on macOS SF Mono / Menlo terminals.
+    cell = _halfblock_cell("ffffff", "100608")
+    assert cell == "\x1b[48;2;255;255;255m\x1b[38;2;16;6;8m\u2584"
+    # Identical top/bottom colors render as a solid background space
+    assert _halfblock_cell("cb7d2c", "cb7d2c").endswith(" ")
+    # Single-pixel transparent transitions
+    assert _halfblock_cell("cb7d2c", None).endswith("\u2580")
+    assert _halfblock_cell(None, "cb7d2c").endswith("\u2584")
+    assert _halfblock_cell(None, None) == "\x1b[0m "
 
 
 def test_render_full_banner_layout_and_truecolor():
