@@ -60,6 +60,55 @@ a:focus-visible { outline: 3px solid currentColor; outline-offset: 4px; }
 .article-body p { max-width: 63ch; font-size: 1.06rem; }
 .article-body p + p { margin-top: .85rem; }
 .article-body a { text-decoration: underline; text-underline-offset: .2em; }
+.showcase { padding-block: 1.6rem 2.4rem; border-top: 1px solid var(--rule); }
+.showcase-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 1rem; margin-bottom: 1rem; }
+.showcase-head h2 { font-size: .8rem; font-weight: 660; letter-spacing: .12em; text-transform: uppercase; margin-bottom: .35rem; }
+.showcase-sub { color: var(--muted); font-size: .96rem; max-width: 62ch; }
+.carousel-controls { display: flex; align-items: center; gap: .6rem; }
+.carousel-btn {
+  appearance: none;
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--ink);
+  border-radius: 999px;
+  padding: .42rem .95rem;
+  font: 600 .86rem/1 "DM Sans", Arial, sans-serif;
+  cursor: pointer;
+}
+.carousel-btn:hover { background: var(--gold); }
+.carousel-counter { font-size: .86rem; font-weight: 600; color: var(--muted); min-width: 3.2rem; text-align: center; }
+.carousel-tabs { display: flex; flex-wrap: wrap; gap: .45rem; margin-bottom: 1rem; }
+.carousel-tab {
+  appearance: none;
+  background: transparent;
+  color: var(--muted);
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  padding: .35rem .8rem;
+  font: 550 .83rem/1.2 "DM Sans", Arial, sans-serif;
+  cursor: pointer;
+}
+.carousel-tab.is-active { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.carousel-track {
+  display: flex;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  scroll-behavior: smooth;
+  gap: 1.2rem;
+  scrollbar-width: thin;
+}
+.carousel-slide {
+  flex: 0 0 100%;
+  scroll-snap-align: start;
+  margin: 0;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  background: #fff;
+  padding: .9rem 1rem 1rem;
+}
+.carousel-slide img { display: block; width: 100%; height: auto; border-radius: 4px; }
+.carousel-slide figcaption { margin-top: .75rem; font-size: .92rem; color: var(--muted); line-height: 1.45; }
+.carousel-slide figcaption strong { color: var(--ink); }
 @media (max-width: 780px) {
   .mast { min-height: 70px; }
   .reading { grid-template-columns: 1fr; gap: 1rem; }

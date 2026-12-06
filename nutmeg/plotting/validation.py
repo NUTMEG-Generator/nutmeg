@@ -42,7 +42,7 @@ from matplotlib.image import AxesImage
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 
-from nutmeg.plotting.style import PALETTE, genie_vae_rc, sequential_cmap, theme_colors
+from nutmeg.plotting.style import PALETTE, nutmeg_rc, sequential_cmap, theme_colors
 
 PAGE_SIZE: tuple[float, float] = (11.0, 7.0)
 PAGE_DPI = 150
@@ -110,7 +110,7 @@ def diverging_cmap() -> LinearSegmentedColormap:
 def validation_rc(scale: float = 1.0) -> dict[str, Any]:
     """House rc for validation pages. The colour cycle starts with the ink so legacy two-series pages that draw the
     reference first get the reference convention for free."""
-    rc = genie_vae_rc(scale=scale)
+    rc = nutmeg_rc(scale=scale)
     rc["axes.prop_cycle"] = mpl.cycler(color=[theme_colors()["ink"], *PALETTE])
     rc["savefig.dpi"] = PAGE_DPI
     rc["figure.dpi"] = 100

@@ -68,7 +68,7 @@ def sequential_cmap(paper: bool = False) -> LinearSegmentedColormap:
     )
 
 
-def genie_vae_rc(scale: float = 1.0, paper: bool = False) -> dict:
+def nutmeg_rc(scale: float = 1.0, paper: bool = False) -> dict:
     """rcParams for the house style.
 
     ``scale=1.0`` for paper figures; ~1.3-1.4 for presentation figures.
@@ -121,11 +121,11 @@ def genie_vae_rc(scale: float = 1.0, paper: bool = False) -> dict:
 
 def use_style(scale: float = 1.0, paper: bool = False) -> None:
     """Apply the house style to the global rcParams."""
-    mpl.rcParams.update(genie_vae_rc(scale=scale, paper=paper))
+    mpl.rcParams.update(nutmeg_rc(scale=scale, paper=paper))
 
 
 @contextlib.contextmanager
 def style_context(scale: float = 1.0, paper: bool = False) -> Iterator[None]:
     """Scoped variant of :func:`use_style`."""
-    with mpl.rc_context(genie_vae_rc(scale=scale, paper=paper)):
+    with mpl.rc_context(nutmeg_rc(scale=scale, paper=paper)):
         yield

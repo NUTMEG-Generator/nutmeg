@@ -464,7 +464,7 @@ def summarize(
         else:
             rate_hashes["missing"] += 1
     return {
-        "schema": "genie_vae_h5_tree_audit_v1",
+        "schema": "nutmeg_h5_tree_audit_v1",
         "root": str(root),
         "created_at_unix": int(time.time()),
         "elapsed_s": round(elapsed_s, 3),

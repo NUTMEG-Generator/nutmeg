@@ -1,6 +1,6 @@
 from nutmeg.plotting.style import (
     PALETTE,
-    genie_vae_rc,
+    nutmeg_rc,
     sequential_cmap,
     style_context,
     theme_colors,
@@ -9,7 +9,7 @@ from nutmeg.plotting.style import (
 
 __all__ = [
     "PALETTE",
-    "genie_vae_rc",
+    "nutmeg_rc",
     "sequential_cmap",
     "theme_colors",
     "use_style",

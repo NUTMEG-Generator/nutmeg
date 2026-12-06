@@ -20,14 +20,14 @@ CATALOG_MODELS: tuple[dict[str, str], ...] = (
         "status": "upcoming",
         "energy_range": "0.11 - 50.0 GeV",
         "channels": "18 (nu_mu, anti-nu_mu, nu_e, anti-nu_e on Ar40, C12, O16, p, n)",
-        "description": "Flagship multi-channel M2 foundation model (slot_cap=120, native rate head, Born T1/T3 theory regularization).",
+        "description": "Flagship multi-channel foundation model (up to 120 final-state particles, native cross-section head, Born-level consistency constraints).",
     },
     {
         "repo_id": f"{HF_ORG}/nutmeg-m2-microboone-tune",
         "status": "upcoming",
         "energy_range": "0.11 - 9.0 GeV",
         "channels": "Ar40 + cross-nucleus CH transfer",
-        "description": "Experimental tune adapted to MicroBooNE Ar40 measurements with T1 x T2 UQ JVP release bundle.",
+        "description": "Experimental tune adapted to MicroBooNE Ar40 measurements with calibrated experimental + nuclear-model uncertainty bundle.",
     },
 )
 

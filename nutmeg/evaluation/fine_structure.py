@@ -1520,7 +1520,7 @@ def _write_fine_structure_plots_impl(samples: Sequence[tuple[str, Mapping[str, n
                 fam_rows += [[label, g, res, family_name(code, k), c2n, ndf, z] for code, c2n, ndf, z in m["worst"]]
     _write_rows(data_dir / "misfit_worst_families.csv", ["sample", "kind", "resolution", "family", "chi2_per_ndf", "ndf", "z"], fam_rows)
     overflow = {label: int((np.asarray(t["fs_overflow"]) > 0).sum()) for label, t in samples}
-    summary = dict(schema="genie_vae_fine_structure_v1", reference=ref_label, lines=lstats, lepton=lep,
+    summary = dict(schema="nutmeg_fine_structure_v1", reference=ref_label, lines=lstats, lepton=lep,
                    misfit={label: {g: {res: dict(sum_zpos2=m["sum_zpos2"], families=m["families"]) for res, m in per.items()}
                                    for g, per in groups.items()} for label, groups in misfit.items()},
                    misfit_floor={g: {res: dict(sum_zpos2=m["sum_zpos2"], families=m["families"]) for res, m in per.items()}

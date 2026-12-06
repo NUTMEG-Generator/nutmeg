@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#ffc83d">
-  <meta name="description" content="NUTMEG is a neural neutrino event generator with exact physical conservation, multi-channel coverage, and calibrated T1 x T2 uncertainty quantification.">
+  <meta name="description" content="NUTMEG is a neural neutrino event generator with exact physical conservation, multi-channel coverage, experimental data adaptation, and calibrated experimental + nuclear-model uncertainties.">
   <title>NUTMEG · A neural neutrino event generator</title>
   <link rel="icon" href="assets/tumble-blue.png">
   <link rel="stylesheet" href="site.css">
@@ -15,6 +15,7 @@
     <div class="mast frame">
       <a class="brand" href="index.html" aria-label="NUTMEG home" aria-current="page">NUTMEG</a>
       <nav aria-label="Project">
+        <a href="#showcase">Showcase</a>
         <a href="physics.html">Physics</a>
         <a href="#model-releases">Model releases</a>
         <a href="https://huggingface.co/NUTMEG-Generator">Models <span aria-hidden="true">↗</span></a>
@@ -34,8 +35,54 @@
     </section>
     <section class="intro split frame" aria-labelledby="generator">
       <h2 id="generator">The generator</h2>
-      <p>From an incoming neutrino and a target nucleus, NUTMEG samples complete final-state particles, momenta, nuclear remnants, and total cross-section rates with exact four-momentum and quantum-number conservation.</p>
+      <p>From an incoming neutrino and a target nucleus, NUTMEG samples complete final-state particles, momenta, nuclear remnants, and total cross sections with exact four-momentum and quantum-number conservation — and adapts directly to experimental data releases with calibrated experimental and nuclear-model uncertainties.</p>
     </section>
+
+    <section class="showcase frame" id="showcase" aria-labelledby="showcase-heading">
+      <div class="showcase-head">
+        <div>
+          <h2 id="showcase-heading">At a glance</h2>
+          <p class="showcase-sub">Five verified physics capabilities across generation, experimental adaptation, cross-nucleus transfer, and oscillation analyses.</p>
+        </div>
+        <div class="carousel-controls" aria-label="Carousel controls">
+          <button type="button" class="carousel-btn" id="carousel-prev" aria-label="Previous slide">← Prev</button>
+          <span class="carousel-counter" id="carousel-counter">1 / 5</span>
+          <button type="button" class="carousel-btn" id="carousel-next" aria-label="Next slide">Next →</button>
+        </div>
+      </div>
+
+      <div class="carousel-tabs" role="tablist" aria-label="Showcase slides">
+        <button type="button" role="tab" class="carousel-tab is-active" data-index="0" aria-selected="true">1. Exclusive Kinematics</button>
+        <button type="button" role="tab" class="carousel-tab" data-index="1" aria-selected="false">2. Generator Manifold</button>
+        <button type="button" role="tab" class="carousel-tab" data-index="2" aria-selected="false">3. MicroBooNE Adaptation</button>
+        <button type="button" role="tab" class="carousel-tab" data-index="3" aria-selected="false">4. Cross-Nucleus Transfer</button>
+        <button type="button" role="tab" class="carousel-tab" data-index="4" aria-selected="false">5. Oscillation Coverage</button>
+      </div>
+
+      <div class="carousel-track" id="carousel-track" tabindex="0">
+        <figure class="carousel-slide">
+          <img src="assets/showcase/01_multichannel_kinematics.png" alt="Multi-channel exclusive neutrino-nucleus kinematics across Ar40, C12, and O16">
+          <figcaption><strong>1. Multi-Channel Exclusive Event Fidelity.</strong> Single unified neural generator reproducing lepton, hadronic, resonance, and transverse imbalance distributions across neutrino flavors and nuclear targets with exact 4-momentum conservation.</figcaption>
+        </figure>
+        <figure class="carousel-slide">
+          <img src="assets/showcase/02_generator_latent_manifold.png" alt="Continuous multi-generator latent manifold across GENIE, NEUT, NuWro, and GiBUU">
+          <figcaption><strong>2. Continuous Multi-Generator Physics Latent Space.</strong> Embeds 11 interaction models across GENIE, NEUT, NuWro, and GiBUU into a smooth, physically metric-calibrated manifold (Pearson r = 0.967).</figcaption>
+        </figure>
+        <figure class="carousel-slide">
+          <img src="assets/showcase/03_experimental_adaptation_microboone.png" alt="Direct experimental adaptation and blind prediction on MicroBooNE liquid argon data">
+          <figcaption><strong>3. Direct Experimental Adaptation (MicroBooNE).</strong> Adapted on CC0π Np measurements and evaluated blindly on 93-bin CC-inclusive 0p/Np data, cutting joint χ²/ndf from 148.9/93 (GENIE μB tune) to 70.3/93 with 93.5% coverage at 90% CL.</figcaption>
+        </figure>
+        <figure class="carousel-slide">
+          <img src="assets/showcase/04_cross_experiment_transfer.png" alt="Cross-nucleus transfer from argon to hydrocarbon and out-of-distribution coverage">
+          <figcaption><strong>4. Cross-Nucleus Generalization (Ar → CH) &amp; Unseen-Generator Coverage.</strong> Transfers calibrated experimental + nuclear-model uncertainties blindly to real MINERvA and T2K hydrocarbon data and maintains nominal 68% / 90% coverage under unseen generators.</figcaption>
+        </figure>
+        <figure class="carousel-slide">
+          <img src="assets/showcase/05_oscillation_uncertainty_coverage.png" alt="DUNE-like oscillation contours and frequentist 2D coverage across held-out generators">
+          <figcaption><strong>5. Downstream Oscillation Impact (DUNE-like, L = 1300 km).</strong> Data-only near-detector fits severely under-cover oscillation parameters under nuclear-model mismatch (8.4% / 22.9%), while NUTMEG achieves calibrated 70.1% / 92.0% frequentist 2D coverage.</figcaption>
+        </figure>
+      </div>
+    </section>
+
     <section class="reading split frame" aria-labelledby="contents">
       <h2 id="contents">Contents</h2>
       <div class="entries">
@@ -43,9 +90,9 @@
           <strong>The physics <span aria-hidden="true">→</span></strong>
           <span>Follow a neutrino into the nucleus.</span>
         </a>
-        <a href="https://github.com/NUTMEG-Generator/nutmeg/blob/HEAD/docs/architecture.md">
-          <strong>M2 architecture <span aria-hidden="true">↗</span></strong>
-          <span>Exact-conservation multi-channel generation and Born theory constraints.</span>
+        <a href="https://github.com/NUTMEG-Generator/nutmeg/blob/HEAD/docs/experimental_adaptation.md">
+          <strong>Experimental adaptation <span aria-hidden="true">↗</span></strong>
+          <span>Adapt NUTMEG directly to published or custom cross-section data releases.</span>
         </a>
         <a href="https://github.com/NUTMEG-Generator/nutmeg#quick-start">
           <strong>Quick start <span aria-hidden="true">↗</span></strong>
@@ -55,8 +102,54 @@
     </section>
     <section class="release split frame" aria-labelledby="model-releases">
       <h2 id="model-releases">Model releases</h2>
-      <p>Pretrained multi-channel M2 checkpoints (starting with the 0.11–50 GeV foundation model and experimental tunes such as MicroBooNE with T1 × T2 UQ release bundles) are published on <a href="https://huggingface.co/NUTMEG-Generator">Hugging Face Hub</a>.</p>
+      <p>Pretrained multi-channel checkpoints (starting with the 0.11–50 GeV foundation model and MicroBooNE experimental tunes with compact uncertainty-propagation bundles) are published on <a href="https://huggingface.co/NUTMEG-Generator">Hugging Face Hub</a>.</p>
     </section>
   </main>
+
+  <script>
+    (() => {
+      const track = document.getElementById("carousel-track");
+      const slides = Array.from(track.querySelectorAll(".carousel-slide"));
+      const tabs = Array.from(document.querySelectorAll(".carousel-tab"));
+      const counter = document.getElementById("carousel-counter");
+      const prevBtn = document.getElementById("carousel-prev");
+      const nextBtn = document.getElementById("carousel-next");
+      let current = 0;
+
+      function goTo(index) {
+        current = (index + slides.length) % slides.length;
+        slides[current].scrollIntoView({ behavior: "smooth", inline: "start", block: "nearest" });
+        updateUI();
+      }
+
+      function updateUI() {
+        counter.textContent = `${current + 1} / ${slides.length}`;
+        tabs.forEach((tab, i) => {
+          const active = i === current;
+          tab.classList.toggle("is-active", active);
+          tab.setAttribute("aria-selected", String(active));
+        });
+      }
+
+      prevBtn.addEventListener("click", () => goTo(current - 1));
+      nextBtn.addEventListener("click", () => goTo(current + 1));
+      tabs.forEach((tab) => tab.addEventListener("click", () => goTo(Number(tab.dataset.index))));
+
+      track.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowRight") { e.preventDefault(); goTo(current + 1); }
+        if (e.key === "ArrowLeft") { e.preventDefault(); goTo(current - 1); }
+      });
+
+      let scrollTimer;
+      track.addEventListener("scroll", () => {
+        clearTimeout(scrollTimer);
+        scrollTimer = setTimeout(() => {
+          const w = track.clientWidth || 1;
+          current = Math.round(track.scrollLeft / w);
+          updateUI();
+        }, 80);
+      });
+    })();
+  </script>
 </body>
 </html>

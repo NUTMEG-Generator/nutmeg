@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "nutmeg-generator"
 version = "0.1.0"
-description = "NUTMEG: a neural neutrino event generator with exact conservation and T1 x T2 uncertainty quantification"
+description = "NUTMEG: a neural neutrino event generator with exact conservation, experimental adaptation, and calibrated uncertainty quantification"
 readme = "README.md"
 license = { text = "MIT" }
 authors = [
@@ -68,6 +68,7 @@ nutmeg-info = "nutmeg.cli.main:info_main"
 nutmeg-download = "nutmeg.cli.hf:download_main"
 nutmeg-models = "nutmeg.cli.hf:models_main"
 nutmeg-sample = "nutmeg.cli.sample:sample_main"
+nutmeg-adapt = "nutmeg.cli.adapt:adapt_main"
 nutmeg-train = "nutmeg.cli.train:train_main"
 nutmeg-validate = "nutmeg.cli.validate:validate_main"
 nutmeg-validate-matrix = "nutmeg.cli.validate:validate_matrix_main"

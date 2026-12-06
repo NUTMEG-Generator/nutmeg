@@ -61,6 +61,7 @@ def test_cli_banner_ascii_subcommand(capsys: pytest.CaptureFixture[str]):
         "convert-nuisflat",
         "h5-contract",
         "sample",
+        "adapt",
         "train",
         "validate",
         "uq",

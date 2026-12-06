@@ -8,29 +8,95 @@
 <h1 align="center">A Neural Neutrino Event Generator</h1>
 
 <p align="center">
+  <a href="#at-a-glance">Showcase</a> ·
+  <a href="#key-capabilities">Capabilities</a> ·
   <a href="#installation">Installation</a> ·
   <a href="#quick-start">Quick Start</a> ·
   <a href="https://huggingface.co/NUTMEG-Generator">Models (Hugging Face)</a> ·
+  <a href="docs/experimental_adaptation.md">Experimental Adaptation</a> ·
   <a href="docs/cli_guide.md">CLI Guide</a> ·
-  <a href="docs/architecture.md">Architecture</a> ·
-  <a href="docs/uq_framework.md">UQ Framework</a> ·
   <a href="docs/cluster_guides/nersc.md">NERSC &amp; LXPLUS</a>
 </p>
 
-**NUTMEG** is a generative deep-learning framework for simulating exclusive neutrino–nucleus and electron–nucleus interactions. Given an incoming projectile, target nucleus, and energy, NUTMEG samples complete final-state particle lists, four-momenta, recoiling nuclear remnants, and total cross-section rates with **exact physical conservation** by construction.
+**NUTMEG** is a generative deep-learning framework for simulating exclusive neutrino–nucleus and electron–nucleus interactions. Given an incoming neutrino, target nucleus, and energy, NUTMEG samples complete final-state particle lists, four-momenta, recoiling nuclear remnants, and total cross sections with **exact physical conservation** by construction.
 
-Existing Monte Carlo event generators (such as GENIE, NuWro, NEUT, and GiBUU) serve as physics priors spanning a continuous model latent space ($z'$). NUTMEG learns a unified multi-channel, multi-world representation that can generate events at GPU speeds, adapt smoothly to experimental cross-section measurements, transfer across nuclei and detectors, and propagate calibrated **$\mathrm{T1} \times \mathrm{T2}$ structural and experimental uncertainties**.
+Trained jointly across diverse Monte Carlo neutrino event generators (GENIE, NuWro, NEUT, and GiBUU), NUTMEG learns a unified, continuous physics-model representation that generates events at GPU speeds, **adapts directly to real experimental cross-section data releases**, generalizes across nuclei and beamlines, and propagates calibrated **experimental and nuclear-model uncertainties** all the way to downstream oscillation analyses.
 
 ---
 
 ## Key Capabilities
 
-- **Exact conservation by construction:** Strict electric charge, baryon number, lepton family number, on-shell particle masses, and four-momentum closure ($\max|\Delta P_{\mathrm{lab}}| \lesssim 10^{-13}\text{ GeV}$) including unrestricted nuclear remnants.
-- **Multi-channel & broad energy coverage:** Unified M2 architecture across 18 neutrino–nucleus channels ($\nu_\mu, \bar{\nu}_\mu, \nu_e, \bar{\nu}_e$ on $^{40}\mathrm{Ar}$, $^{12}\mathrm{C}$, $^{16}\mathrm{O}$, $p$, $n$) from $0.11\text{ GeV}$ up to $50\text{ GeV}$ (dynamic slot capacity up to 120 final-state particles).
-- **Continuous physics-model space ($z'$) & rate head:** Conditions jointly on multiple generator families and systematic tunes with a native log-spline total cross-section head and analytic Born soft-theory regularization ($\mathrm{T1}$ / $\mathrm{T3}$).
-- **Unified $\mathrm{T1} \times \mathrm{T2}$ uncertainty quantification:** Combines prior structural uncertainty ($\mathrm{T1}$) and experimental data uncertainty ($\mathrm{T2}$) via 112D universal tangent JVP release bundles, Fisher-whitened priors, and Woodbury profiling.
-- **Generator-to-HDF5 data toolkit:** First-class CLI tools to convert **GENIE GST** and **NUISANCE flat trees** (NuWro, NEUT, GiBUU, GENIE) into validated v2 HDF5 event shards.
-- **macOS & Linux ready:** Pure-Python standalone package with zero custom `PYTHONPATH` setup; runs on macOS (Apple Silicon / CPU) and Linux (CPU & multi-GPU NVIDIA CUDA).
+- **Exact physical conservation by construction:** Enforces electric charge, baryon number, lepton-flavor conservation, on-shell particle masses, and exact four-momentum closure ($\max|\Delta P_{\mathrm{lab}}| < 10^{-13}\text{ GeV}$), including unrestricted recoiling nuclear remnants.
+- **Multi-channel & broadband energy coverage:** A single unified model spanning 18 neutrino–nucleus reaction channels ($\nu_\mu, \bar{\nu}_\mu, \nu_e, \bar{\nu}_e$ on $^{40}\mathrm{Ar}$, $^{12}\mathrm{C}$, $^{16}\mathrm{O}$, $p$, $n$) from $0.11\text{ GeV}$ to $50\text{ GeV}$ (up to 120 final-state particles per event).
+- **Continuous multi-generator latent space & built-in cross sections:** Embeds multiple interaction generators and nuclear-model tunes (GENIE, NuWro, NEUT, GiBUU) into a smooth, physically calibrated latent manifold, paired with a native total cross-section head and Born-level scattering consistency constraints.
+- **Direct adaptation to experimental data releases:** Fine-tune pretrained checkpoints directly on published or custom differential cross-section measurements (`nutmeg adapt`) via latent-space, parameter-efficient LoRA, or full-weight adaptation — with built-in loaders for **MicroBooNE**, **T2K ND280**, and **MINERvA LE**, plus a simple custom-dataset API for any experiment.
+- **Calibrated experimental + nuclear-model uncertainties:** Combines experimental statistical and systematic covariances with nuclear-model uncertainty learned across the generator ensemble, enabling reliable uncertainty propagation to unseen observables, cross-nucleus transfers ($^{40}\mathrm{Ar} \to \mathrm{CH}$), and long-baseline oscillation contours without retraining.
+- **Generator-to-HDF5 data toolkit & macOS/Linux portability:** Branded CLI tools convert **GENIE GST** and **NUISANCE flat ROOT trees** (NuWro, NEUT, GiBUU, GENIE) into validated HDF5 event shards. Pure-Python standalone installation works out of the box on macOS (CPU) and Linux (CPU & multi-GPU NVIDIA CUDA) with zero `PYTHONPATH` setup.
+
+---
+
+## At a Glance
+
+Click any slide thumbnail below to inspect full resolution, or expand each showcase card below the strip:
+
+| 1. Exclusive Kinematics | 2. Multi-Generator Manifold | 3. MicroBooNE Adaptation | 4. Cross-Nucleus Transfer | 5. Oscillation Impact |
+| :---: | :---: | :---: | :---: | :---: |
+| [<img src="assets/showcase/01_multichannel_kinematics.png" width="170" alt="Multi-channel exclusive kinematics">](assets/showcase/01_multichannel_kinematics.png) | [<img src="assets/showcase/02_generator_latent_manifold.png" width="170" alt="Multi-generator latent manifold">](assets/showcase/02_generator_latent_manifold.png) | [<img src="assets/showcase/03_experimental_adaptation_microboone.png" width="170" alt="MicroBooNE experimental adaptation">](assets/showcase/03_experimental_adaptation_microboone.png) | [<img src="assets/showcase/04_cross_experiment_transfer.png" width="170" alt="Cross-nucleus generalization">](assets/showcase/04_cross_experiment_transfer.png) | [<img src="assets/showcase/05_oscillation_uncertainty_coverage.png" width="170" alt="Long-baseline oscillation coverage">](assets/showcase/05_oscillation_uncertainty_coverage.png) |
+
+<details open>
+<summary><strong>Slide 1 / 5 — Multi-Channel Exclusive Event Fidelity (Exact 4-Momentum Closure)</strong></summary>
+
+A single unified model reproduces lepton, hadronic, resonance ($\Delta(1232)$), and transverse kinematic imbalance distributions across neutrino flavors and nuclear targets ($^{40}\mathrm{Ar}$, $^{12}\mathrm{C}$, $^{16}\mathrm{O}$) while satisfying exact energy-momentum and quantum-number conservation on every event.
+
+<p align="center">
+  <img src="assets/showcase/01_multichannel_kinematics.png" width="96%" alt="Multi-channel exclusive neutrino-nucleus kinematics">
+</p>
+
+</details>
+
+<details>
+<summary><strong>Slide 2 / 5 — Continuous Multi-Generator Physics Latent Space (11 Models)</strong></summary>
+
+NUTMEG organizes GENIE tunes, NEUT, NuWro, and GiBUU into a smooth latent manifold whose pairwise Euclidean distances track physical observable divergences across all 55 generator pairs ($r = 0.967$, $\rho = 0.944$).
+
+<p align="center">
+  <img src="assets/showcase/02_generator_latent_manifold.png" width="96%" alt="Continuous multi-generator latent space">
+</p>
+
+</details>
+
+<details open>
+<summary><strong>Slide 3 / 5 — Direct Adaptation to Real Experimental Data (MicroBooNE BNB)</strong></summary>
+
+Adapted directly to MicroBooNE $\mathrm{CC}0\pi N_p$ measurements (`arXiv:2609.40237`) and evaluated **blindly** on MicroBooNE's 93-bin CC-inclusive $0p/Np$ release (PRD 110, 013006), NUTMEG cuts joint $\chi^2 / \mathrm{ndf}$ from `148.9 / 93` (GENIE $\mu$B tune) to **`70.3 / 93`** with **`93.5%`** empirical coverage at the 90% confidence level.
+
+<p align="center">
+  <img src="assets/showcase/03_experimental_adaptation_microboone.png" width="96%" alt="Direct experimental adaptation on MicroBooNE">
+</p>
+
+</details>
+
+<details>
+<summary><strong>Slide 4 / 5 — Cross-Nucleus Transfer (Ar → CH) & Out-of-Distribution Coverage</strong></summary>
+
+Propagates calibrated experimental + nuclear-model uncertainties blindly across nuclei and beamlines to real MINERvA and T2K hydrocarbon ($\mathrm{CH}$) data, and maintains nominal 68% / 90% frequentist coverage across completely unseen neutrino generators (GENIE HF-QEL, NEUT 5.9.2, NuWro 25.11.1).
+
+<p align="center">
+  <img src="assets/showcase/04_cross_experiment_transfer.png" width="96%" alt="Cross-nucleus transfer and out-of-distribution coverage">
+</p>
+
+</details>
+
+<details>
+<summary><strong>Slide 5 / 5 — Downstream Long-Baseline Oscillation Sensitivity & Coverage (DUNE-like)</strong></summary>
+
+In a DUNE-like ($L = 1300\text{ km}$, $^{40}\mathrm{Ar}$) near-to-far detector benchmark across 8 held-out truth generators, data-only near-detector fits severely under-cover $(\sin^2\theta_{23}, \Delta m^2_{32})$ (`8.4%` at 68% CL, `22.9%` at 90% CL), whereas NUTMEG's combined experimental + nuclear-model uncertainty achieves calibrated **`70.1%` / `92.0%`** frequentist 2D coverage.
+
+<p align="center">
+  <img src="assets/showcase/05_oscillation_uncertainty_coverage.png" width="96%" alt="DUNE-like oscillation contours and coverage">
+</p>
+
+</details>
 
 ---
 
@@ -58,7 +124,7 @@ pip install --upgrade pip
 pip install -e .
 ```
 
-> **Linux + NVIDIA GPU:** Install a CUDA-enabled PyTorch wheel matching your cluster driver (see [`docs/installation.md`](docs/installation.md) for CUDA, CERN LXPLUS, and NERSC Perlmutter details).
+> **Linux + NVIDIA GPU:** Install a CUDA-enabled PyTorch wheel matching your cluster driver (see [`docs/installation.md`](docs/installation.md) for CUDA, CERN LXPLUS, and NERSC Perlmutter instructions).
 
 Verify your installation:
 
@@ -84,7 +150,7 @@ nutmeg download NUTMEG-Generator/nutmeg-m2-50gev --sha256
 
 ### 2. Sample neutrino–nucleus events
 
-Generate events directly from a Hugging Face model ID or a local checkpoint, audit exact four-momentum conservation, and save to `.npz` or NUTMEG v2 `.h5`:
+Generate events directly from a Hugging Face model ID or a local checkpoint, verify exact four-momentum conservation, and save to `.npz` or NUTMEG v2 `.h5`:
 
 ```bash
 # Sample 5,000 nu_mu + Ar40 events between 0.2 and 5.0 GeV
@@ -106,7 +172,28 @@ events = sample_events(gen, channel="nu14_Ar40", n_events=2000, energy_gev=1.5)
 print(f"Valid: {events['valid_frac']:.4%}, max |dP_lab| = {events['max_dp_lab_gev']:.2e} GeV")
 ```
 
-### 3. Convert GENIE or NUISANCE ROOT files to NUTMEG v2 HDF5
+### 3. Adapt a pretrained model to an experimental data release
+
+Inspect the built-in published datasets, run the instant offline CPU demo, or adapt a pretrained checkpoint directly to experimental measurements (see [`docs/experimental_adaptation.md`](docs/experimental_adaptation.md) and [`examples/adapt_to_experiment.py`](examples/adapt_to_experiment.py)):
+
+```bash
+# List built-in experimental cross-section releases (MicroBooNE, T2K ND280, MINERvA LE)
+nutmeg adapt list-releases
+
+# Run an instant offline adaptation & uncertainty demo on bundled T2K ND280 data
+nutmeg adapt demo --release t2k_nd280_cc0pi_stv
+
+# Adapt a pretrained checkpoint with LoRA + cross-experiment blind holdout evaluation
+nutmeg adapt run \
+  --model NUTMEG-Generator/nutmeg-m2-50gev \
+  --release microboone_cc0pi_np \
+  --holdout-release t2k_nd280_cc0pi_stv \
+  --holdout-release minerva_le_cc0pi_stv \
+  --mode lora \
+  --out-dir ./adapted_microboone
+```
+
+### 4. Convert GENIE or NUISANCE ROOT files to NUTMEG HDF5
 
 ```bash
 # Convert GENIE GST ROOT files (*.gst.root)
@@ -123,16 +210,15 @@ nutmeg convert-nuisflat \
   --prefix nuwro_ar40 \
   --workers 4
 
-# Verify the v2 HDF5 contract on any generated shard
+# Verify the HDF5 schema contract on any generated shard
 nutmeg h5-contract ./h5_v2/genie_ar40/train/numu_ar40_train_0000.h5
 ```
 
-### 4. Verify everything offline (no external data required)
-
-Run the self-contained CPU smoke script on macOS or Linux:
+### 5. Verify everything offline (no external downloads required)
 
 ```bash
 python examples/smoke_synthetic_m2.py
+python examples/adapt_to_experiment.py
 ```
 
 ---
@@ -143,22 +229,23 @@ Every tool is available both as `nutmeg <command>` and as a standalone `nutmeg-<
 
 | Command | Standalone Alias | Purpose |
 | --- | --- | --- |
-| `nutmeg info` | `nutmeg-info` | Inspect installation, PyTorch backend, and channels |
+| `nutmeg info` | `nutmeg-info` | Inspect installation, PyTorch backend, and supported channels |
 | `nutmeg models` | `nutmeg-models` | List models on [huggingface.co/NUTMEG-Generator](https://huggingface.co/NUTMEG-Generator) |
 | `nutmeg download` | `nutmeg-download` | Download a model snapshot from Hugging Face Hub |
 | `nutmeg sample` | `nutmeg-sample` | Generate events to `.h5` or `.npz` with conservation audit |
-| `nutmeg convert-gst` | `nutmeg-convert-gst` | Convert GENIE GST ROOT files to v2 HDF5 shards |
+| `nutmeg adapt` | `nutmeg-adapt` | Adapt pretrained models to published or custom experimental releases |
+| `nutmeg convert-gst` | `nutmeg-convert-gst` | Convert GENIE GST ROOT files to validated HDF5 shards |
 | `nutmeg convert-nuisflat` | `nutmeg-convert-nuisflat` | Convert NUISANCE flat ROOT files (NuWro/NEUT/GiBUU/GENIE) |
-| `nutmeg build-shards` | `nutmeg-build-shards` | Build multi-channel M2 training shards and `worlds.json` |
-| `nutmeg h5-contract` | `nutmeg-h5-contract` | Validate and inspect a v2 HDF5 event shard contract |
-| `nutmeg h5-explorer` | `nutmeg-h5-explorer` | Compute and cache physics observables from v2 HDF5 files |
-| `nutmeg train` | `nutmeg-train` | Train a multi-channel M2 event generator (single GPU or DDP) |
+| `nutmeg build-shards` | `nutmeg-build-shards` | Build multi-channel training shards and world registry (`worlds.json`) |
+| `nutmeg h5-contract` | `nutmeg-h5-contract` | Validate and inspect an HDF5 event shard contract |
+| `nutmeg h5-explorer` | `nutmeg-h5-explorer` | Compute and cache physics observables from HDF5 files |
+| `nutmeg train` | `nutmeg-train` | Train a multi-channel NUTMEG event generator (single GPU or DDP) |
 | `nutmeg validate` | `nutmeg-validate` | Run physics validation and generate `master_plots.pdf` + CSVs |
-| `nutmeg uq` | `nutmeg-uq` | Run $\mathrm{T1} \times \mathrm{T2}$ UQ and JVP release pipelines |
-| `nutmeg check-defaults` | `nutmeg-check-defaults` | Preflight registered M2 and UQ default JSON profiles |
+| `nutmeg uq` | `nutmeg-uq` | Run uncertainty quantification and compact sensitivity-bundle pipelines |
+| `nutmeg check-defaults` | `nutmeg-check-defaults` | Preflight registered training and UQ default JSON profiles |
 | `nutmeg banner` | `nutmeg-banner` | Display the Ouroboros Chipmunk terminal banner |
 
-> **Scripting & batch logs:** Interactive terminals display the Ouroboros Chipmunk banner (auto-sizing between 77×15 and 49×9 half-block sprites, or 7-bit ASCII when `NO_COLOR` is set). Non-TTY batch logs automatically fall back to a clean single-line header. Pass `--no-banner` or set `NUTMEG_NO_BANNER=1` to silence it completely.
+> **Scripting & batch logs:** Interactive terminals display the Ouroboros Chipmunk banner (auto-sizing between full and compact half-block sprites, or strict 7-bit ASCII when `NO_COLOR` is set). Non-TTY batch logs automatically fall back to a clean single-line header. Pass `--no-banner` or set `NUTMEG_NO_BANNER=1` to silence it completely.
 
 ---
 
@@ -167,15 +254,16 @@ Every tool is available both as `nutmeg <command>` and as a standalone `nutmeg-<
 | Topic | Guide |
 | --- | --- |
 | macOS & Linux install, CUDA setup, runnable examples | [`docs/installation.md`](docs/installation.md) |
+| Adapting NUTMEG to published or custom experimental releases | [`docs/experimental_adaptation.md`](docs/experimental_adaptation.md) |
 | Full CLI & generator-to-HDF5 conversion guide | [`docs/cli_guide.md`](docs/cli_guide.md) |
-| M2 multi-channel architecture, rate head & Born constraints | [`docs/architecture.md`](docs/architecture.md) |
-| NUTMEG v2 HDF5 schema & particle registry | [`docs/h5_format.md`](docs/h5_format.md) & [`docs/h5_contracts/`](docs/h5_contracts/README.md) |
-| $\mathrm{T1} \times \mathrm{T2}$ uncertainty quantification & JVP releases | [`docs/uq_framework.md`](docs/uq_framework.md) |
+| Multi-channel generator architecture, cross-section head & Born constraints | [`docs/architecture.md`](docs/architecture.md) |
+| NUTMEG HDF5 schema & 545-particle registry | [`docs/h5_format.md`](docs/h5_format.md) & [`docs/h5_contracts/`](docs/h5_contracts/README.md) |
+| Experimental + nuclear-model uncertainty quantification | [`docs/uq_framework.md`](docs/uq_framework.md) |
 | Physics validation suite & fine-structure diagnostics | [`docs/physics_validation.md`](docs/physics_validation.md) |
 | CERN LXPLUS (HTCondor) community templates | [`docs/cluster_guides/lxplus.md`](docs/cluster_guides/lxplus.md) & [`clusters/lxplus/`](clusters/lxplus/README.md) |
 | NERSC Perlmutter (Slurm) community templates | [`docs/cluster_guides/nersc.md`](docs/cluster_guides/nersc.md) & [`clusters/nersc/`](clusters/nersc/README.md) |
 | Model releases, versioning & reproducibility | [`docs/releases.md`](docs/releases.md) |
-| Interactive physics explainer webpage | [`website/index.html`](website/index.html) |
+| Interactive showcase & physics explainer webpage | [`website/index.html`](website/index.html) |
 
 ---
 

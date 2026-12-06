@@ -1,6 +1,8 @@
-# Uncertainty Quantification Framework ($\mathrm{T1} \times \mathrm{T2}$)
+# Experimental + Nuclear-Model Uncertainty Quantification
 
-NUTMEG provides a unified uncertainty quantification framework (`nutmeg.uq`) that combines **structural prior uncertainty ($\mathrm{T1}$)** across physics-generator families with **experimental measurement uncertainty ($\mathrm{T2}$)** when adapting the generator to cross-section data.
+NUTMEG provides a unified uncertainty quantification framework (`nutmeg.uq`) that combines **nuclear-model (structural) uncertainty** learned across diverse neutrino-generator priors with **experimental measurement & fit uncertainty** (statistical, flux, detector, and cross-section systematics) when adapting the generator to data.
+
+> **Terminology note:** In low-level module names and JSON keys inside `nutmeg.uq`, *nuclear-model (structural) uncertainty* is abbreviated `T1` and *experimental data/fit uncertainty* is abbreviated `T2`. For the high-level experimental adaptation workflow, start with [`docs/experimental_adaptation.md`](experimental_adaptation.md).
 
 Registered default profiles live in:
 - [`configs/uq_eval_defaults.json`](../configs/uq_eval_defaults.json) (`uq-eval-fast-v1`)

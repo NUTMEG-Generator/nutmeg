@@ -12,6 +12,7 @@ _FORBIDDEN = [
     re.compile("genie" + "_setvae", re.IGNORECASE),
     re.compile("genie" + "-setvae", re.IGNORECASE),
     re.compile("genie" + "-vae", re.IGNORECASE),
+    re.compile("genie" + "_vae", re.IGNORECASE),
     re.compile(r"\b" + "set" + r"vae\b", re.IGNORECASE),
     re.compile(r"\b" + "ep" + r"[-_]?nu\b", re.IGNORECASE),
     re.compile("pbar" + "hama", re.IGNORECASE),

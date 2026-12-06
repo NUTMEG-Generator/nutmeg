@@ -8,7 +8,7 @@ import pytest
 
 from nutmeg.plotting import (
     PALETTE,
-    genie_vae_rc,
+    nutmeg_rc,
     sequential_cmap,
     style_context,
     theme_colors,
@@ -19,7 +19,7 @@ from nutmeg.plotting import (
 def test_rc_builds_for_both_surfaces_and_scales():
     for paper in (False, True):
         for scale in (1.0, 1.4):
-            rc = genie_vae_rc(scale=scale, paper=paper)
+            rc = nutmeg_rc(scale=scale, paper=paper)
             assert rc["axes.labelsize"] == pytest.approx(11.0 * scale)
             assert rc["mathtext.fontset"] == "cm"
             assert not rc["axes.spines.top"]

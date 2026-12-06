@@ -61,6 +61,25 @@ Key flags:
 - `--energy` (fixed GeV) or `--energy-min` / `--energy-max` (uniform GeV)
 - `--use-raw`: evaluate raw weights instead of default EMA weights
 
+### `nutmeg adapt` / `nutmeg-adapt`
+Adapts a pretrained NUTMEG model directly to published or custom experimental cross-section releases (MicroBooNE, T2K ND280, MINERvA LE, or user-defined datasets) and propagates combined experimental + nuclear-model uncertainties. See [`docs/experimental_adaptation.md`](experimental_adaptation.md).
+
+```bash
+# List built-in experimental data releases
+nutmeg adapt list-releases
+
+# Run an instant offline CPU demo on bundled T2K ND280 data
+nutmeg adapt demo --release t2k_nd280_cc0pi_stv
+
+# Adapt a pretrained model with LoRA + blind cross-experiment transfer
+nutmeg adapt run \
+  --model NUTMEG-Generator/nutmeg-m2-50gev \
+  --release microboone_cc0pi_np \
+  --holdout-release t2k_nd280_cc0pi_stv \
+  --mode lora \
+  --out-dir ./adapted_microboone
+```
+
 ---
 
 ## Generator-to-HDF5 Conversion & Data Tools
