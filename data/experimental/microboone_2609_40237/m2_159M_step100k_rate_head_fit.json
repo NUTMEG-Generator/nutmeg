@@ -1,0 +1,5343 @@
+{
+  "schema_version": 2,
+  "created_utc": "2026-12-02T21:42:23Z",
+  "elapsed_seconds": 69.39,
+  "device": "cuda",
+  "source_ckpt": "step_0100000.pt",
+  "output_ckpt": "step_0100000_rate.pt",
+  "data_dir": "data_allgen_159M",
+  "base_step": 100000,
+  "rate_head_config": {
+    "module": "RateHeadM2",
+    "rate_knots": 5,
+    "contract_rate_loss_weight": 0.1,
+    "n_params": 33541,
+    "huber_delta": 1.0,
+    "smooth_weight": 0.001,
+    "shape_l2_grid": 0.0001,
+    "integral_shape_l2": 0.25,
+    "interp_weight": 0.005,
+    "unlab_prior_weight": 0.2,
+    "z_lip_weight": 0.2,
+    "weight_decay": 5e-05,
+    "steps": 800,
+    "lbfgs_steps": 200,
+    "n_unlab_eb_points": 45,
+    "n_iso_z_pairs": 2304
+  },
+  "verification_gates": {
+    "trainer_resume_flat_contract_ok": true,
+    "ema_grid_rms_mean_lt_2pct": true,
+    "ema_grid_cc_rms_mean_lt_2pct": true,
+    "unsupervised_nu14_n_lt_ar40_at_1gev": true,
+    "nu14_n_at_1gev_1e38": 37.8298,
+    "nu14_ar40_at_1gev_1e38": 54.7168,
+    "zeroshot_g18_10b_bnb_rel_err": -0.057034600678602436,
+    "zeroshot_g18_10b_abs_lt_10pct": true,
+    "zeroshot_g18_10c_bnb_rel_err": -0.1428036828204313,
+    "zeroshot_g18_10c_abs_lt_10pct": false
+  },
+  "channel_coverage": {
+    "n_channels_total": 18,
+    "all_channels": [
+      "nu-12_Ar40",
+      "nu-12_C12",
+      "nu-12_O16",
+      "nu-12_p",
+      "nu-14_Ar40",
+      "nu-14_C12",
+      "nu-14_O16",
+      "nu-14_n",
+      "nu-14_p",
+      "nu12_Ar40",
+      "nu12_C12",
+      "nu12_O16",
+      "nu12_p",
+      "nu14_Ar40",
+      "nu14_C12",
+      "nu14_O16",
+      "nu14_n",
+      "nu14_p"
+    ],
+    "n_channels_with_abs_rate": 12,
+    "channels_with_abs_rate": [
+      "nu-12_Ar40",
+      "nu-12_C12",
+      "nu-12_O16",
+      "nu-14_Ar40",
+      "nu-14_C12",
+      "nu-14_O16",
+      "nu12_Ar40",
+      "nu12_C12",
+      "nu12_O16",
+      "nu14_Ar40",
+      "nu14_C12",
+      "nu14_O16"
+    ],
+    "channels_normalized_only": [
+      "nu-12_p",
+      "nu-14_n",
+      "nu-14_p",
+      "nu12_p",
+      "nu14_n",
+      "nu14_p"
+    ],
+    "n_worlds_total": 202,
+    "n_worlds_supervised": 87,
+    "n_worlds_strictly_masked": 115,
+    "masked_by_reason": {
+      "dial_world": 1,
+      "non_rate_s_mode:flux_tilt": 106,
+      "non_rate_s_mode:off": 8
+    }
+  },
+  "bitwise_preservation": {
+    "pre_save": {
+      "verified_model_tensors": 375,
+      "added_model_rate_head_tensors": 5,
+      "verified_ema_tensors": 352,
+      "added_ema_rate_head_tensors": 4
+    },
+    "post_save_reload": {
+      "verified_model_tensors": 375,
+      "added_model_rate_head_tensors": 5,
+      "verified_ema_tensors": 352,
+      "added_ema_rate_head_tensors": 4
+    },
+    "all_non_rate_head_tensors_bitwise_equal": true
+  },
+  "gibuu_pcc_certification": {
+    "ema": {
+      "nu14_Ar40__gibuu_mono": {
+        "channel": "nu14_Ar40",
+        "n_total": 118,
+        "n_certified": 118,
+        "max_rel_bound": 2.557491879982694e-07,
+        "p_cc_min": 0.3792956939800019,
+        "p_cc_max": 0.7555679924031088
+      },
+      "nu-14_Ar40__gibuu_mono": {
+        "channel": "nu-14_Ar40",
+        "n_total": 109,
+        "n_certified": 109,
+        "max_rel_bound": 4.668923225859638e-08,
+        "p_cc_min": 0.3452415073546036,
+        "p_cc_max": 0.7187262616648928
+      },
+      "nu12_Ar40__gibuu_mono": {
+        "channel": "nu12_Ar40",
+        "n_total": 117,
+        "n_certified": 117,
+        "max_rel_bound": 1.5732052024457638e-07,
+        "p_cc_min": 0.5829092804255693,
+        "p_cc_max": 0.7603900755787467
+      },
+      "nu-12_Ar40__gibuu_mono": {
+        "channel": "nu-12_Ar40",
+        "n_total": 116,
+        "n_certified": 116,
+        "max_rel_bound": 3.3818825687195516e-07,
+        "p_cc_min": 0.4435264579618651,
+        "p_cc_max": 0.7119585574872376
+      },
+      "nu14_C12__gibuu_mono": {
+        "channel": "nu14_C12",
+        "n_total": 96,
+        "n_certified": 96,
+        "max_rel_bound": 1.8799042334631212e-07,
+        "p_cc_min": 0.42894556509378934,
+        "p_cc_max": 0.7509660509374011
+      },
+      "nu-14_C12__gibuu_mono": {
+        "channel": "nu-14_C12",
+        "n_total": 95,
+        "n_certified": 95,
+        "max_rel_bound": 4.2321245507784394e-08,
+        "p_cc_min": 0.37780767749041916,
+        "p_cc_max": 0.7191185196492111
+      },
+      "nu12_C12__gibuu_mono": {
+        "channel": "nu12_C12",
+        "n_total": 60,
+        "n_certified": 60,
+        "max_rel_bound": 1.1466278065560105e-07,
+        "p_cc_min": 0.756824929636756,
+        "p_cc_max": 0.7642212079365178
+      },
+      "nu-12_C12__gibuu_mono": {
+        "channel": "nu-12_C12",
+        "n_total": 60,
+        "n_certified": 60,
+        "max_rel_bound": 3.1190805078518537e-07,
+        "p_cc_min": 0.7153858397579407,
+        "p_cc_max": 0.7197188490791961
+      },
+      "nu14_O16__gibuu_mono": {
+        "channel": "nu14_O16",
+        "n_total": 96,
+        "n_certified": 96,
+        "max_rel_bound": 2.3617372686020618e-07,
+        "p_cc_min": 0.5156414460886354,
+        "p_cc_max": 0.748478142400407
+      },
+      "nu-14_O16__gibuu_mono": {
+        "channel": "nu-14_O16",
+        "n_total": 95,
+        "n_certified": 95,
+        "max_rel_bound": 4.748805632294874e-08,
+        "p_cc_min": 0.44029621513434286,
+        "p_cc_max": 0.7198281407346376
+      },
+      "nu12_O16__gibuu_mono": {
+        "channel": "nu12_O16",
+        "n_total": 112,
+        "n_certified": 112,
+        "max_rel_bound": 1.2387247710273493e-07,
+        "p_cc_min": 0.5899181083373934,
+        "p_cc_max": 0.7617978899414343
+      },
+      "nu-12_O16__gibuu_mono": {
+        "channel": "nu-12_O16",
+        "n_total": 109,
+        "n_certified": 109,
+        "max_rel_bound": 3.504544183762811e-07,
+        "p_cc_min": 0.4907125393754923,
+        "p_cc_max": 0.7176919305402011
+      }
+    },
+    "raw": {
+      "nu14_Ar40__gibuu_mono": {
+        "channel": "nu14_Ar40",
+        "n_total": 118,
+        "n_certified": 118,
+        "max_rel_bound": 2.5584512220163566e-07,
+        "p_cc_min": 0.3794238794707716,
+        "p_cc_max": 0.7555180813619836
+      },
+      "nu-14_Ar40__gibuu_mono": {
+        "channel": "nu-14_Ar40",
+        "n_total": 109,
+        "n_certified": 109,
+        "max_rel_bound": 4.6702910181411094e-08,
+        "p_cc_min": 0.3453064291163321,
+        "p_cc_max": 0.7187304848212873
+      },
+      "nu12_Ar40__gibuu_mono": {
+        "channel": "nu12_Ar40",
+        "n_total": 117,
+        "n_certified": 117,
+        "max_rel_bound": 1.569730956380403e-07,
+        "p_cc_min": 0.5829260013379479,
+        "p_cc_max": 0.7603783403681201
+      },
+      "nu-12_Ar40__gibuu_mono": {
+        "channel": "nu-12_Ar40",
+        "n_total": 116,
+        "n_certified": 116,
+        "max_rel_bound": 3.3742931843989024e-07,
+        "p_cc_min": 0.4436090095913269,
+        "p_cc_max": 0.7119775552136577
+      },
+      "nu14_C12__gibuu_mono": {
+        "channel": "nu14_C12",
+        "n_total": 96,
+        "n_certified": 96,
+        "max_rel_bound": 1.8759232638302694e-07,
+        "p_cc_min": 0.4288515540429363,
+        "p_cc_max": 0.7482772552272853
+      },
+      "nu-14_C12__gibuu_mono": {
+        "channel": "nu-14_C12",
+        "n_total": 95,
+        "n_certified": 95,
+        "max_rel_bound": 4.2142791902208804e-08,
+        "p_cc_min": 0.37792043038787876,
+        "p_cc_max": 0.7191103072096655
+      },
+      "nu12_C12__gibuu_mono": {
+        "channel": "nu12_C12",
+        "n_total": 60,
+        "n_certified": 60,
+        "max_rel_bound": 1.1442330766578087e-07,
+        "p_cc_min": 0.7568302118548225,
+        "p_cc_max": 0.764208463682483
+      },
+      "nu-12_C12__gibuu_mono": {
+        "channel": "nu-12_C12",
+        "n_total": 60,
+        "n_certified": 60,
+        "max_rel_bound": 3.1088458822039994e-07,
+        "p_cc_min": 0.715398078742967,
+        "p_cc_max": 0.7197220230864821
+      },
+      "nu14_O16__gibuu_mono": {
+        "channel": "nu14_O16",
+        "n_total": 96,
+        "n_certified": 96,
+        "max_rel_bound": 2.3599231167843713e-07,
+        "p_cc_min": 0.515710875918471,
+        "p_cc_max": 0.7478309026751044
+      },
+      "nu-14_O16__gibuu_mono": {
+        "channel": "nu-14_O16",
+        "n_total": 95,
+        "n_certified": 95,
+        "max_rel_bound": 4.726922693380035e-08,
+        "p_cc_min": 0.4403867829197003,
+        "p_cc_max": 0.7198247447141348
+      },
+      "nu12_O16__gibuu_mono": {
+        "channel": "nu12_O16",
+        "n_total": 112,
+        "n_certified": 112,
+        "max_rel_bound": 1.2365599216730606e-07,
+        "p_cc_min": 0.5899177379252135,
+        "p_cc_max": 0.7617792478589155
+      },
+      "nu-12_O16__gibuu_mono": {
+        "channel": "nu-12_O16",
+        "n_total": 109,
+        "n_certified": 109,
+        "max_rel_bound": 3.4963711505831665e-07,
+        "p_cc_min": 0.49078174021266074,
+        "p_cc_max": 0.71769516292807
+      }
+    }
+  },
+  "ema_fit": {
+    "weights_mode": "ema",
+    "n_supervised_worlds": 87,
+    "n_interp_triples": 822,
+    "loss_init": {
+      "total": 0.41959472111733764,
+      "data": 0.41853591458256933,
+      "reg": 0.0,
+      "interp": 0.0
+    },
+    "loss_final": {
+      "total": 0.0015803506585641293,
+      "data": 0.0002028385708761061,
+      "reg": 1.2863923752732696e-06,
+      "interp": 0.00020082283141415516
+    },
+    "grid_rms_rel_err": {
+      "n": 72,
+      "mean": 0.01298398654377423,
+      "median": 0.01216912042628665,
+      "max": 0.0264428815043583
+    },
+    "grid_cc_rms_rel_err": {
+      "n": 12,
+      "mean": 0.014917403984561576,
+      "median": 0.015022344213137605,
+      "max": 0.02389933245047814
+    },
+    "stock_integral_abs_rel_err": {
+      "n": 3,
+      "max": 0.011599559750992302,
+      "diag_binned_rms_mean": 0.043537061341491747,
+      "diag_binned_rms_max": 0.06229157537111132
+    },
+    "per_channel": {
+      "nu-12_Ar40": {
+        "n_supervised_worlds": 7,
+        "mean_rms_rel_err": 0.017152848089118437,
+        "max_rms_rel_err": 0.02389933245047814,
+        "max_abs_integral_rel_err": 0.019602490450809106
+      },
+      "nu-12_C12": {
+        "n_supervised_worlds": 7,
+        "mean_rms_rel_err": 0.010416747577562585,
+        "max_rms_rel_err": 0.017062137406275425,
+        "max_abs_integral_rel_err": 0.017265499839117546
+      },
+      "nu-12_O16": {
+        "n_supervised_worlds": 7,
+        "mean_rms_rel_err": 0.011459317408432059,
+        "max_rms_rel_err": 0.01815893032135618,
+        "max_abs_integral_rel_err": 0.01486947024283741
+      },
+      "nu-14_Ar40": {
+        "n_supervised_worlds": 7,
+        "mean_rms_rel_err": 0.013006911947727308,
+        "max_rms_rel_err": 0.016944385843433257,
+        "max_abs_integral_rel_err": 0.012010832293929397
+      },
+      "nu-14_C12": {
+        "n_supervised_worlds": 7,
+        "mean_rms_rel_err": 0.011740238457906114,
+        "max_rms_rel_err": 0.0192016163258016,
+        "max_abs_integral_rel_err": 0.017277664350744015
+      },
+      "nu-14_O16": {
+        "n_supervised_worlds": 7,
+        "mean_rms_rel_err": 0.01727827726304471,
+        "max_rms_rel_err": 0.0264428815043583,
+        "max_abs_integral_rel_err": 0.01265195590131404
+      },
+      "nu12_Ar40": {
+        "n_supervised_worlds": 7,
+        "mean_rms_rel_err": 0.01614525697859376,
+        "max_rms_rel_err": 0.02149236661285552,
+        "max_abs_integral_rel_err": 0.016959089660581406
+      },
+      "nu12_C12": {
+        "n_supervised_worlds": 7,
+        "mean_rms_rel_err": 0.006552115132983431,
+        "max_rms_rel_err": 0.011006233635729857,
+        "max_abs_integral_rel_err": 0.010574961266673363
+      },
+      "nu12_O16": {
+        "n_supervised_worlds": 7,
+        "mean_rms_rel_err": 0.014681487290479528,
+        "max_rms_rel_err": 0.02565257402175802,
+        "max_abs_integral_rel_err": 0.02454145856908146
+      },
+      "nu14_Ar40": {
+        "n_supervised_worlds": 9,
+        "mean_rms_rel_err": 0.017360400025988886,
+        "max_rms_rel_err": 0.038382891493888134,
+        "max_abs_integral_rel_err": 0.012295625492910887
+      },
+      "nu14_C12": {
+        "n_supervised_worlds": 8,
+        "mean_rms_rel_err": 0.020874105188504376,
+        "max_rms_rel_err": 0.06229157537111132,
+        "max_abs_integral_rel_err": 0.02478256583553926
+      },
+      "nu14_O16": {
+        "n_supervised_worlds": 7,
+        "mean_rms_rel_err": 0.013171174318298312,
+        "max_rms_rel_err": 0.02070772190358343,
+        "max_abs_integral_rel_err": 0.012857500852918551
+      }
+    },
+    "per_world": [
+      {
+        "world_idx": 0,
+        "tag": "nu14_Ar40__tuneA",
+        "channel": "nu14_Ar40",
+        "label": "GENIE / ours-G18_10a_02_11a-bank / G18_10a_02_11a",
+        "kind": "integral",
+        "delta_log_i": 7.4821953773498535,
+        "theta_shape": [
+          0.003843291662633419,
+          0.001679208129644394,
+          -0.00391877256333828,
+          0.003311858046799898
+        ],
+        "theta_shape_l2": 0.006626900698822752,
+        "rate_total_true_1e38": 1786.6741482737748,
+        "rate_total_pred_1e38": 1785.6107246950048,
+        "integral_rel_err": -0.0005951972718681484,
+        "diag_binned_rms_rel_err": 0.029936717159475792,
+        "diag_binned_max_abs_rel_err": 0.07833707823538402
+      },
+      {
+        "world_idx": 2,
+        "tag": "nu14_Ar40__no_res",
+        "channel": "nu14_Ar40",
+        "label": "GENIE / ours-G18_10a_02_11a-bank / G18_10a_no_res",
+        "kind": "integral",
+        "delta_log_i": 7.1788835525512695,
+        "theta_shape": [
+          -0.00377101544290781,
+          -0.000608496367931366,
+          0.00026708468794822693,
+          0.0025704046711325645
+        ],
+        "theta_shape_l2": 0.004611847753813146,
+        "rate_total_true_1e38": 1310.346156666237,
+        "rate_total_pred_1e38": 1305.5344093058309,
+        "integral_rel_err": -0.0036721192609502056,
+        "diag_binned_rms_rel_err": 0.038382891493888134,
+        "diag_binned_max_abs_rel_err": 0.09019660886329793
+      },
+      {
+        "world_idx": 3,
+        "tag": "nu14_Ar40__nuis_g18_10a_mono",
+        "channel": "nu14_Ar40",
+        "label": "GENIE / 3.2.0 / G18_10a_NUISANCE",
+        "kind": "grid",
+        "delta_log_i": 7.450949668884277,
+        "theta_shape": [
+          0.0038303835317492485,
+          0.010304618626832962,
+          -0.0017475541681051254,
+          0.008785560727119446
+        ],
+        "theta_shape_l2": 0.014180868305753842,
+        "n_knots": 120,
+        "rms_rel_err": 0.013054103429190835,
+        "max_abs_rel_err": 0.08876710639880116,
+        "mean_rel_err": 0.00025583242276920896,
+        "integral_rel_err": -0.0026510634564628683
+      },
+      {
+        "world_idx": 7,
+        "tag": "nu14_Ar40__nuis_crpa21_mono",
+        "channel": "nu14_Ar40",
+        "label": "GENIE / 3.2.0 / CRPA21_04a",
+        "kind": "grid",
+        "delta_log_i": 7.476505279541016,
+        "theta_shape": [
+          0.002429473213851452,
+          0.010557349771261215,
+          -0.0008479468524456024,
+          0.009725787676870823
+        ],
+        "theta_shape_l2": 0.014583207263483423,
+        "n_knots": 120,
+        "rms_rel_err": 0.013190127369737594,
+        "max_abs_rel_err": 0.11604120738345015,
+        "mean_rel_err": 0.00690950360946759,
+        "integral_rel_err": 0.008537805429304773
+      },
+      {
+        "world_idx": 9,
+        "tag": "nu14_Ar40__neut580_mono",
+        "channel": "nu14_Ar40",
+        "label": "NEUT / 5.8.0 / default",
+        "kind": "grid",
+        "delta_log_i": 7.409717559814453,
+        "theta_shape": [
+          0.006618271581828594,
+          0.005794808268547058,
+          0.0028496142476797104,
+          0.008498753421008587
+        ],
+        "theta_shape_l2": 0.01255907769988488,
+        "n_knots": 120,
+        "rms_rel_err": 0.016064256877388824,
+        "max_abs_rel_err": 0.12044330802293265,
+        "mean_rel_err": -0.00467404263759227,
+        "integral_rel_err": -0.006855369146525682
+      },
+      {
+        "world_idx": 11,
+        "tag": "nu14_Ar40__neutdcc_mono",
+        "channel": "nu14_Ar40",
+        "label": "NEUT / 5.8.0 / DCC",
+        "kind": "grid",
+        "delta_log_i": 7.427003860473633,
+        "theta_shape": [
+          0.003675340674817562,
+          0.011333104223012924,
+          -0.002258431166410446,
+          0.00947045162320137
+        ],
+        "theta_shape_l2": 0.015386271337996523,
+        "n_knots": 120,
+        "rms_rel_err": 0.018001045830947665,
+        "max_abs_rel_err": 0.1770793200995802,
+        "mean_rel_err": -0.012390985088545458,
+        "integral_rel_err": -0.012295625492910887
+      },
+      {
+        "world_idx": 13,
+        "tag": "nu14_Ar40__nuwro19_mono",
+        "channel": "nu14_Ar40",
+        "label": "NuWro / 19.02.2 / LFG_RPA",
+        "kind": "grid",
+        "delta_log_i": 7.378554344177246,
+        "theta_shape": [
+          0.005513115786015987,
+          0.004674922674894333,
+          0.003583824262022972,
+          0.005404460243880749
+        ],
+        "theta_shape_l2": 0.009710887423660719,
+        "n_knots": 120,
+        "rms_rel_err": 0.0074109438242478095,
+        "max_abs_rel_err": 0.06757774207292594,
+        "mean_rel_err": -0.00020126388507093736,
+        "integral_rel_err": -0.0003336558622982337
+      },
+      {
+        "world_idx": 15,
+        "tag": "nu14_Ar40__nuwro25_mono",
+        "channel": "nu14_Ar40",
+        "label": "NuWro / 25.3.1 / default",
+        "kind": "grid",
+        "delta_log_i": 7.323357105255127,
+        "theta_shape": [
+          0.005385308526456356,
+          0.007423192262649536,
+          0.003105020150542259,
+          0.006677806377410889
+        ],
+        "theta_shape_l2": 0.011761784704833127,
+        "n_knots": 120,
+        "rms_rel_err": 0.007086615301750903,
+        "max_abs_rel_err": 0.035961776461975764,
+        "mean_rel_err": 0.003095697906283914,
+        "integral_rel_err": 0.004753538639124023
+      },
+      {
+        "world_idx": 17,
+        "tag": "nu14_Ar40__gibuu_mono",
+        "channel": "nu14_Ar40",
+        "label": "GiBUU / 2025p1 / default",
+        "kind": "grid_cc",
+        "delta_log_i": 7.372135639190674,
+        "theta_shape": [
+          0.0028393487446010113,
+          0.008200448006391525,
+          0.008747804909944534,
+          0.006286595482379198
+        ],
+        "theta_shape_l2": 0.01383309879602247,
+        "n_knots": 118,
+        "rms_rel_err": 0.013116898947272406,
+        "max_abs_rel_err": 0.21713403121115227,
+        "mean_rel_err": -0.0014539972581269084,
+        "integral_rel_err": -0.0017919503296047056
+      },
+      {
+        "world_idx": 19,
+        "tag": "nu-14_Ar40__nuis_g18_10a_mono",
+        "channel": "nu-14_Ar40",
+        "label": "GENIE / 3.2.0 / G18_10a_NUISANCE",
+        "kind": "grid",
+        "delta_log_i": 6.640176773071289,
+        "theta_shape": [
+          0.00829854141920805,
+          0.019349973648786545,
+          0.0015179011970758438,
+          0.012562187388539314
+        ],
+        "theta_shape_l2": 0.024564198458812078,
+        "n_knots": 108,
+        "rms_rel_err": 0.011561515840798396,
+        "max_abs_rel_err": 0.041188276968544955,
+        "mean_rel_err": 0.009919819054531352,
+        "integral_rel_err": 0.009406799745500823
+      },
+      {
+        "world_idx": 23,
+        "tag": "nu-14_Ar40__nuis_crpa21_mono",
+        "channel": "nu-14_Ar40",
+        "label": "GENIE / 3.2.0 / CRPA21_04a",
+        "kind": "grid",
+        "delta_log_i": 6.646424293518066,
+        "theta_shape": [
+          0.011504831723868847,
+          0.015944328159093857,
+          0.0038619181141257286,
+          0.013488145545125008
+        ],
+        "theta_shape_l2": 0.02415423845220752,
+        "n_knots": 119,
+        "rms_rel_err": 0.016944385843433257,
+        "max_abs_rel_err": 0.10769001006835399,
+        "mean_rel_err": -0.014008214574825824,
+        "integral_rel_err": -0.012010832293929397
+      },
+      {
+        "world_idx": 25,
+        "tag": "nu-14_Ar40__neut580_mono",
+        "channel": "nu-14_Ar40",
+        "label": "NEUT / 5.8.0 / default",
+        "kind": "grid",
+        "delta_log_i": 6.559803485870361,
+        "theta_shape": [
+          0.022222965955734253,
+          0.00602080300450325,
+          0.0058544697239995,
+          0.011735022068023682
+        ],
+        "theta_shape_l2": 0.026497091224792744,
+        "n_knots": 116,
+        "rms_rel_err": 0.01071435118678148,
+        "max_abs_rel_err": 0.16461984066922675,
+        "mean_rel_err": -0.0001548518319579855,
+        "integral_rel_err": 0.0007986173598688729
+      },
+      {
+        "world_idx": 27,
+        "tag": "nu-14_Ar40__neutdcc_mono",
+        "channel": "nu-14_Ar40",
+        "label": "NEUT / 5.8.0 / DCC",
+        "kind": "grid",
+        "delta_log_i": 6.637813568115234,
+        "theta_shape": [
+          0.016807720065116882,
+          0.012869145721197128,
+          -0.0008998177945613861,
+          0.012491034343838692
+        ],
+        "theta_shape_l2": 0.02459573085767337,
+        "n_knots": 120,
+        "rms_rel_err": 0.01550094378073114,
+        "max_abs_rel_err": 0.21305022392180792,
+        "mean_rel_err": 0.0007553282623576681,
+        "integral_rel_err": 0.002252608001733367
+      },
+      {
+        "world_idx": 29,
+        "tag": "nu-14_Ar40__nuwro19_mono",
+        "channel": "nu-14_Ar40",
+        "label": "NuWro / 19.02.2 / LFG_RPA",
+        "kind": "grid",
+        "delta_log_i": 6.576882362365723,
+        "theta_shape": [
+          0.0071486821398139,
+          0.014585409313440323,
+          0.00511477654799819,
+          0.010460924357175827
+        ],
+        "theta_shape_l2": 0.019985737382423315,
+        "n_knots": 120,
+        "rms_rel_err": 0.011237684511663135,
+        "max_abs_rel_err": 0.14794661021880454,
+        "mean_rel_err": 0.0004020324906373466,
+        "integral_rel_err": 0.0003835906048063071
+      },
+      {
+        "world_idx": 31,
+        "tag": "nu-14_Ar40__nuwro25_mono",
+        "channel": "nu-14_Ar40",
+        "label": "NuWro / 25.3.1 / default",
+        "kind": "grid",
+        "delta_log_i": 6.559909820556641,
+        "theta_shape": [
+          0.012791364453732967,
+          0.011812299489974976,
+          0.0034392252564430237,
+          0.01090434193611145
+        ],
+        "theta_shape_l2": 0.020829843188398724,
+        "n_knots": 119,
+        "rms_rel_err": 0.010370454618786907,
+        "max_abs_rel_err": 0.04305929964916696,
+        "mean_rel_err": -0.0019844429064615043,
+        "integral_rel_err": -0.0020162730353511607
+      },
+      {
+        "world_idx": 33,
+        "tag": "nu-14_Ar40__gibuu_mono",
+        "channel": "nu-14_Ar40",
+        "label": "GiBUU / 2025p1 / default",
+        "kind": "grid_cc",
+        "delta_log_i": 6.808623790740967,
+        "theta_shape": [
+          0.001299968920648098,
+          0.023444708436727524,
+          0.006306922063231468,
+          0.010695869103074074
+        ],
+        "theta_shape_l2": 0.0265616858399384,
+        "n_knots": 109,
+        "rms_rel_err": 0.014719047851896833,
+        "max_abs_rel_err": 0.06061163054482145,
+        "mean_rel_err": 0.007176307416155765,
+        "integral_rel_err": 0.008182400550845641
+      },
+      {
+        "world_idx": 35,
+        "tag": "nu12_Ar40__nuis_g18_10a_mono",
+        "channel": "nu12_Ar40",
+        "label": "GENIE / 3.2.0 / G18_10a_NUISANCE",
+        "kind": "grid",
+        "delta_log_i": 7.45504093170166,
+        "theta_shape": [
+          0.0063675930723547935,
+          0.009381413459777832,
+          -0.001986689865589142,
+          0.008603204973042011
+        ],
+        "theta_shape_l2": 0.014370777030787542,
+        "n_knots": 120,
+        "rms_rel_err": 0.014361345334501877,
+        "max_abs_rel_err": 0.06479598648634483,
+        "mean_rel_err": -0.010458110203727732,
+        "integral_rel_err": -0.01052573063854885
+      },
+      {
+        "world_idx": 39,
+        "tag": "nu12_Ar40__nuis_crpa21_mono",
+        "channel": "nu12_Ar40",
+        "label": "GENIE / 3.2.0 / CRPA21_04a",
+        "kind": "grid",
+        "delta_log_i": 7.480502128601074,
+        "theta_shape": [
+          0.004797360859811306,
+          0.00970512256026268,
+          -0.000537509098649025,
+          0.009804831817746162
+        ],
+        "theta_shape_l2": 0.014616008967375024,
+        "n_knots": 113,
+        "rms_rel_err": 0.014370390887851954,
+        "max_abs_rel_err": 0.15492137756887633,
+        "mean_rel_err": -0.003810274645795388,
+        "integral_rel_err": -0.00013509727178611
+      },
+      {
+        "world_idx": 41,
+        "tag": "nu12_Ar40__neut580_mono",
+        "channel": "nu12_Ar40",
+        "label": "NEUT / 5.8.0 / default",
+        "kind": "grid",
+        "delta_log_i": 7.43701696395874,
+        "theta_shape": [
+          0.010828438214957714,
+          0.003050234168767929,
+          0.001110987737774849,
+          0.007747884839773178
+        ],
+        "theta_shape_l2": 0.013704853735204513,
+        "n_knots": 113,
+        "rms_rel_err": 0.01933807054350146,
+        "max_abs_rel_err": 0.14422186921823085,
+        "mean_rel_err": 0.011813631726669188,
+        "integral_rel_err": 0.012154402370260442
+      },
+      {
+        "world_idx": 43,
+        "tag": "nu12_Ar40__neutdcc_mono",
+        "channel": "nu12_Ar40",
+        "label": "NEUT / 5.8.0 / DCC",
+        "kind": "grid",
+        "delta_log_i": 7.446587562561035,
+        "theta_shape": [
+          0.0065401410683989525,
+          0.009664017707109451,
+          -0.004283463582396507,
+          0.008693099953234196
+        ],
+        "theta_shape_l2": 0.015168544112620733,
+        "n_knots": 118,
+        "rms_rel_err": 0.016271286430228033,
+        "max_abs_rel_err": 0.2193129603852618,
+        "mean_rel_err": -0.004683308255334035,
+        "integral_rel_err": -0.0012700003057211694
+      },
+      {
+        "world_idx": 45,
+        "tag": "nu12_Ar40__nuwro19_mono",
+        "channel": "nu12_Ar40",
+        "label": "NuWro / 19.02.2 / LFG_RPA",
+        "kind": "grid",
+        "delta_log_i": 7.3747687339782715,
+        "theta_shape": [
+          0.00629264023154974,
+          0.002913910895586014,
+          0.0025960728526115417,
+          0.004162451718002558
+        ],
+        "theta_shape_l2": 0.008494339076814765,
+        "n_knots": 116,
+        "rms_rel_err": 0.02149236661285552,
+        "max_abs_rel_err": 0.17680768689591192,
+        "mean_rel_err": -0.01881111775256639,
+        "integral_rel_err": -0.016959089660581406
+      },
+      {
+        "world_idx": 47,
+        "tag": "nu12_Ar40__nuwro25_mono",
+        "channel": "nu12_Ar40",
+        "label": "NuWro / 25.3.1 / default",
+        "kind": "grid",
+        "delta_log_i": 7.336650848388672,
+        "theta_shape": [
+          0.004167190752923489,
+          0.008271727710962296,
+          0.000695936381816864,
+          0.005691492464393377
+        ],
+        "theta_shape_l2": 0.01089331776895063,
+        "n_knots": 117,
+        "rms_rel_err": 0.0072964329416400605,
+        "max_abs_rel_err": 0.0727633189683709,
+        "mean_rel_err": 0.004098843489378765,
+        "integral_rel_err": 0.0046037469159471
+      },
+      {
+        "world_idx": 49,
+        "tag": "nu12_Ar40__gibuu_mono",
+        "channel": "nu12_Ar40",
+        "label": "GiBUU / 2025p1 / default",
+        "kind": "grid_cc",
+        "delta_log_i": 7.38782262802124,
+        "theta_shape": [
+          0.006077634170651436,
+          0.006427798420190811,
+          0.009704391472041607,
+          0.006791672669351101
+        ],
+        "theta_shape_l2": 0.014783648437822174,
+        "n_knots": 117,
+        "rms_rel_err": 0.019886906099577415,
+        "max_abs_rel_err": 0.14513382390881982,
+        "mean_rel_err": 0.006307106259168608,
+        "integral_rel_err": 0.0033701493549088053
+      },
+      {
+        "world_idx": 51,
+        "tag": "nu-12_Ar40__nuis_g18_10a_mono",
+        "channel": "nu-12_Ar40",
+        "label": "GENIE / 3.2.0 / G18_10a_NUISANCE",
+        "kind": "grid",
+        "delta_log_i": 6.652475833892822,
+        "theta_shape": [
+          0.009917526505887508,
+          0.013495218008756638,
+          0.0028746798634529114,
+          0.012087779119610786
+        ],
+        "theta_shape_l2": 0.02085321149033623,
+        "n_knots": 116,
+        "rms_rel_err": 0.011533240200050933,
+        "max_abs_rel_err": 0.03552553805356192,
+        "mean_rel_err": 0.007944000478045062,
+        "integral_rel_err": 0.009032690966631916
+      },
+      {
+        "world_idx": 55,
+        "tag": "nu-12_Ar40__nuis_crpa21_mono",
+        "channel": "nu-12_Ar40",
+        "label": "GENIE / 3.2.0 / CRPA21_04a",
+        "kind": "grid",
+        "delta_log_i": 6.671563148498535,
+        "theta_shape": [
+          0.007910708896815777,
+          0.01512274518609047,
+          0.004024837166070938,
+          0.013534346595406532
+        ],
+        "theta_shape_l2": 0.022150724349139488,
+        "n_knots": 119,
+        "rms_rel_err": 0.01338988508922275,
+        "max_abs_rel_err": 0.03367764112871284,
+        "mean_rel_err": -0.006848833682940348,
+        "integral_rel_err": -0.0038231665229480284
+      },
+      {
+        "world_idx": 57,
+        "tag": "nu-12_Ar40__neut580_mono",
+        "channel": "nu-12_Ar40",
+        "label": "NEUT / 5.8.0 / default",
+        "kind": "grid",
+        "delta_log_i": 6.567122459411621,
+        "theta_shape": [
+          0.016518812626600266,
+          0.0054944418370723724,
+          0.003336232155561447,
+          0.010390196926891804
+        ],
+        "theta_shape_l2": 0.02054620886852593,
+        "n_knots": 116,
+        "rms_rel_err": 0.01746256338286026,
+        "max_abs_rel_err": 0.20112115554215235,
+        "mean_rel_err": -0.009160181607156715,
+        "integral_rel_err": -0.009455073794244246
+      },
+      {
+        "world_idx": 59,
+        "tag": "nu-12_Ar40__neutdcc_mono",
+        "channel": "nu-12_Ar40",
+        "label": "NEUT / 5.8.0 / DCC",
+        "kind": "grid",
+        "delta_log_i": 6.651273727416992,
+        "theta_shape": [
+          0.015425986610352993,
+          0.008164171129465103,
+          -0.003981474786996841,
+          0.009599518030881882
+        ],
+        "theta_shape_l2": 0.020312991927303552,
+        "n_knots": 116,
+        "rms_rel_err": 0.02115700565111348,
+        "max_abs_rel_err": 0.28905361651724787,
+        "mean_rel_err": 0.0027344208441642476,
+        "integral_rel_err": 0.005151103755183888
+      },
+      {
+        "world_idx": 61,
+        "tag": "nu-12_Ar40__nuwro19_mono",
+        "channel": "nu-12_Ar40",
+        "label": "NuWro / 19.02.2 / LFG_RPA",
+        "kind": "grid",
+        "delta_log_i": 6.611319065093994,
+        "theta_shape": [
+          0.0029144613072276115,
+          0.01445024460554123,
+          0.004754042252898216,
+          0.009587734937667847
+        ],
+        "theta_shape_l2": 0.018216180523057474,
+        "n_knots": 119,
+        "rms_rel_err": 0.02242591449353802,
+        "max_abs_rel_err": 0.03786963641077695,
+        "mean_rel_err": 0.021293607375497205,
+        "integral_rel_err": 0.019602490450809106
+      },
+      {
+        "world_idx": 63,
+        "tag": "nu-12_Ar40__nuwro25_mono",
+        "channel": "nu-12_Ar40",
+        "label": "NuWro / 25.3.1 / default",
+        "kind": "grid",
+        "delta_log_i": 6.587802410125732,
+        "theta_shape": [
+          0.007240618579089642,
+          0.013055574148893356,
+          0.002212737686932087,
+          0.00997974444180727
+        ],
+        "theta_shape_l2": 0.018093260650310194,
+        "n_knots": 115,
+        "rms_rel_err": 0.010201995356565482,
+        "max_abs_rel_err": 0.0678880337136148,
+        "mean_rel_err": -0.0008076287877365765,
+        "integral_rel_err": 0.0015669555813542532
+      },
+      {
+        "world_idx": 65,
+        "tag": "nu-12_Ar40__gibuu_mono",
+        "channel": "nu-12_Ar40",
+        "label": "GiBUU / 2025p1 / default",
+        "kind": "grid_cc",
+        "delta_log_i": 6.798428535461426,
+        "theta_shape": [
+          0.0015738746151328087,
+          0.01851489022374153,
+          0.003933336585760117,
+          0.008332062512636185
+        ],
+        "theta_shape_l2": 0.02074060374513518,
+        "n_knots": 116,
+        "rms_rel_err": 0.02389933245047814,
+        "max_abs_rel_err": 0.3580733468574526,
+        "mean_rel_err": -0.008783972442951057,
+        "integral_rel_err": -0.014654692018207627
+      },
+      {
+        "world_idx": 67,
+        "tag": "nu14_C12__tuneA",
+        "channel": "nu14_C12",
+        "label": "GENIE / ours-G18_10a_02_11a-bank / G18_10a_02_11a",
+        "kind": "integral",
+        "delta_log_i": 6.229779243469238,
+        "theta_shape": [
+          -0.01601819321513176,
+          -0.0003755427896976471,
+          -0.006504099816083908,
+          -0.0005602957680821419
+        ],
+        "theta_shape_l2": 0.017301467915454474,
+        "rate_total_true_1e38": 490.37723258168097,
+        "rate_total_pred_1e38": 496.06539259153845,
+        "integral_rel_err": 0.011599559750992302,
+        "diag_binned_rms_rel_err": 0.06229157537111132,
+        "diag_binned_max_abs_rel_err": 0.14273368882177648
+      },
+      {
+        "world_idx": 68,
+        "tag": "nu14_C12__nuis_g18_10a_mono",
+        "channel": "nu14_C12",
+        "label": "GENIE / 3.2.0 / G18_10a_NUISANCE",
+        "kind": "grid",
+        "delta_log_i": 6.220252990722656,
+        "theta_shape": [
+          -0.011610032059252262,
+          0.006090376526117325,
+          -0.008323922753334045,
+          0.0012727156281471252
+        ],
+        "theta_shape_l2": 0.015581817150780214,
+        "n_knots": 95,
+        "rms_rel_err": 0.01600016668605589,
+        "max_abs_rel_err": 0.10869797258227583,
+        "mean_rel_err": -0.0011537397299356698,
+        "integral_rel_err": -0.0053416759515621266
+      },
+      {
+        "world_idx": 72,
+        "tag": "nu14_C12__nuis_crpa21_mono",
+        "channel": "nu14_C12",
+        "label": "GENIE / 3.2.0 / CRPA21_04a",
+        "kind": "grid",
+        "delta_log_i": 6.235689163208008,
+        "theta_shape": [
+          -0.012759373523294926,
+          0.006295260041952133,
+          -0.006159354001283646,
+          0.0029028551653027534
+        ],
+        "theta_shape_l2": 0.01577327237850829,
+        "n_knots": 95,
+        "rms_rel_err": 0.010428422548262655,
+        "max_abs_rel_err": 0.024119836908040135,
+        "mean_rel_err": -0.0073308565300604185,
+        "integral_rel_err": -0.008822405455152074
+      },
+      {
+        "world_idx": 74,
+        "tag": "nu14_C12__neut580_mono",
+        "channel": "nu14_C12",
+        "label": "NEUT / 5.8.0 / default",
+        "kind": "grid",
+        "delta_log_i": 6.18702507019043,
+        "theta_shape": [
+          0.0008838577196002007,
+          -0.001908477395772934,
+          0.0007967008277773857,
+          0.0032306555658578873
+        ],
+        "theta_shape_l2": 0.003936414362444943,
+        "n_knots": 96,
+        "rms_rel_err": 0.010938915503392816,
+        "max_abs_rel_err": 0.055164142605644825,
+        "mean_rel_err": -0.0041200376108446145,
+        "integral_rel_err": -0.00488975728587049
+      },
+      {
+        "world_idx": 76,
+        "tag": "nu14_C12__neutdcc_mono",
+        "channel": "nu14_C12",
+        "label": "NEUT / 5.8.0 / DCC",
+        "kind": "grid",
+        "delta_log_i": 6.230409622192383,
+        "theta_shape": [
+          -0.002489984966814518,
+          0.0038165561854839325,
+          -0.003109583631157875,
+          0.004906692076474428
+        ],
+        "theta_shape_l2": 0.007383174367737761,
+        "n_knots": 95,
+        "rms_rel_err": 0.014419825011155966,
+        "max_abs_rel_err": 0.06012639262769524,
+        "mean_rel_err": 0.009501538120954021,
+        "integral_rel_err": 0.008892002941513587
+      },
+      {
+        "world_idx": 78,
+        "tag": "nu14_C12__nuwro19_mono",
+        "channel": "nu14_C12",
+        "label": "NuWro / 19.02.2 / LFG_RPA",
+        "kind": "grid",
+        "delta_log_i": 6.125239849090576,
+        "theta_shape": [
+          -0.004685749299824238,
+          -0.0009986050426959991,
+          -0.0008494183421134949,
+          -0.0005760695785284042
+        ],
+        "theta_shape_l2": 0.004899676133309828,
+        "n_knots": 96,
+        "rms_rel_err": 0.02406471029202798,
+        "max_abs_rel_err": 0.037425621471773175,
+        "mean_rel_err": -0.022490656600112603,
+        "integral_rel_err": -0.02478256583553926
+      },
+      {
+        "world_idx": 80,
+        "tag": "nu14_C12__nuwro25_mono",
+        "channel": "nu14_C12",
+        "label": "NuWro / 25.3.1 / default",
+        "kind": "grid",
+        "delta_log_i": 6.10341215133667,
+        "theta_shape": [
+          -0.010285553522408009,
+          0.00814884901046753,
+          -0.00045371800661087036,
+          0.002888008952140808
+        ],
+        "theta_shape_l2": 0.01344406215378692,
+        "n_knots": 93,
+        "rms_rel_err": 0.017137700867606603,
+        "max_abs_rel_err": 0.054407769546594334,
+        "mean_rel_err": 0.014057682914479444,
+        "integral_rel_err": 0.012844367962602457
+      },
+      {
+        "world_idx": 82,
+        "tag": "nu14_C12__gibuu_mono",
+        "channel": "nu14_C12",
+        "label": "GiBUU / 2025p1 / default",
+        "kind": "grid_cc",
+        "delta_log_i": 6.218186378479004,
+        "theta_shape": [
+          -0.021817468106746674,
+          0.01790142059326172,
+          0.011439420282840729,
+          0.009115706197917461
+        ],
+        "theta_shape_l2": 0.031787091872959715,
+        "n_knots": 96,
+        "rms_rel_err": 0.011711525228421768,
+        "max_abs_rel_err": 0.03920009599219216,
+        "mean_rel_err": 0.006683429199286177,
+        "integral_rel_err": 0.005213917143880647
+      },
+      {
+        "world_idx": 83,
+        "tag": "nu-14_C12__nuis_g18_10a_mono",
+        "channel": "nu-14_C12",
+        "label": "GENIE / 3.2.0 / G18_10a_NUISANCE",
+        "kind": "grid",
+        "delta_log_i": 5.457913875579834,
+        "theta_shape": [
+          0.005164287053048611,
+          0.0037834718823432922,
+          -0.0025392137467861176,
+          0.003635609522461891
+        ],
+        "theta_shape_l2": 0.007787797076352913,
+        "n_knots": 96,
+        "rms_rel_err": 0.005913515267119664,
+        "max_abs_rel_err": 0.03763306245695241,
+        "mean_rel_err": 0.0007502192974746789,
+        "integral_rel_err": 0.0012127669362244197
+      },
+      {
+        "world_idx": 87,
+        "tag": "nu-14_C12__nuis_crpa21_mono",
+        "channel": "nu-14_C12",
+        "label": "GENIE / 3.2.0 / CRPA21_04a",
+        "kind": "grid",
+        "delta_log_i": 5.488819599151611,
+        "theta_shape": [
+          0.002749069593846798,
+          0.007218632847070694,
+          -0.0011477144435048103,
+          0.005877337418496609
+        ],
+        "theta_shape_l2": 0.009773760145783754,
+        "n_knots": 92,
+        "rms_rel_err": 0.008632084251318508,
+        "max_abs_rel_err": 0.039180786911432154,
+        "mean_rel_err": 0.0009455393003974389,
+        "integral_rel_err": 0.0010106007443607488
+      },
+      {
+        "world_idx": 89,
+        "tag": "nu-14_C12__neut580_mono",
+        "channel": "nu-14_C12",
+        "label": "NEUT / 5.8.0 / default",
+        "kind": "grid",
+        "delta_log_i": 5.356888771057129,
+        "theta_shape": [
+          0.015102996490895748,
+          -0.0039001479744911194,
+          0.005471790209412575,
+          0.00647924467921257
+        ],
+        "theta_shape_l2": 0.017754795322274603,
+        "n_knots": 93,
+        "rms_rel_err": 0.0192016163258016,
+        "max_abs_rel_err": 0.03372154175669631,
+        "mean_rel_err": 0.01749100371610264,
+        "integral_rel_err": 0.017277664350744015
+      },
+      {
+        "world_idx": 91,
+        "tag": "nu-14_C12__neutdcc_mono",
+        "channel": "nu-14_C12",
+        "label": "NEUT / 5.8.0 / DCC",
+        "kind": "grid",
+        "delta_log_i": 5.413209915161133,
+        "theta_shape": [
+          0.011112681590020657,
+          0.0008071139454841614,
+          -0.0006384048610925674,
+          0.007058109622448683
+        ],
+        "theta_shape_l2": 0.013204832344689135,
+        "n_knots": 96,
+        "rms_rel_err": 0.01426319715318613,
+        "max_abs_rel_err": 0.10056647204261063,
+        "mean_rel_err": -0.005169420767922852,
+        "integral_rel_err": -0.003896386217956655
+      },
+      {
+        "world_idx": 93,
+        "tag": "nu-14_C12__nuwro19_mono",
+        "channel": "nu-14_C12",
+        "label": "NuWro / 19.02.2 / LFG_RPA",
+        "kind": "grid",
+        "delta_log_i": 5.391969203948975,
+        "theta_shape": [
+          6.306823343038559e-05,
+          0.003024030476808548,
+          0.0008549550548195839,
+          0.0029775723814964294
+        ],
+        "theta_shape_l2": 0.004329621618518972,
+        "n_knots": 94,
+        "rms_rel_err": 0.008976955335620252,
+        "max_abs_rel_err": 0.027461261076524506,
+        "mean_rel_err": 0.006233534042634487,
+        "integral_rel_err": 0.0040087353927995345
+      },
+      {
+        "world_idx": 95,
+        "tag": "nu-14_C12__nuwro25_mono",
+        "channel": "nu-14_C12",
+        "label": "NuWro / 25.3.1 / default",
+        "kind": "grid",
+        "delta_log_i": 5.3836517333984375,
+        "theta_shape": [
+          -0.004354753531515598,
+          0.011351600289344788,
+          -0.0001487191766500473,
+          0.005590096116065979
+        ],
+        "theta_shape_l2": 0.013382600622810936,
+        "n_knots": 95,
+        "rms_rel_err": 0.009868660297918256,
+        "max_abs_rel_err": 0.05208563621673144,
+        "mean_rel_err": 0.0013920700960298293,
+        "integral_rel_err": -0.000931250496295738
+      },
+      {
+        "world_idx": 97,
+        "tag": "nu-14_C12__gibuu_mono",
+        "channel": "nu-14_C12",
+        "label": "GiBUU / 2025p1 / default",
+        "kind": "grid_cc",
+        "delta_log_i": 5.653567790985107,
+        "theta_shape": [
+          -0.014584957621991634,
+          0.0206619706004858,
+          0.004771838895976543,
+          0.006672570016235113
+        ],
+        "theta_shape_l2": 0.026588186380446223,
+        "n_knots": 95,
+        "rms_rel_err": 0.015325640574378374,
+        "max_abs_rel_err": 0.0739640463977281,
+        "mean_rel_err": -0.008399990625864414,
+        "integral_rel_err": -0.0028249224042157205
+      },
+      {
+        "world_idx": 98,
+        "tag": "nu12_C12__nuis_g18_10a_mono",
+        "channel": "nu12_C12",
+        "label": "GENIE / 3.2.0 / G18_10a_NUISANCE",
+        "kind": "grid",
+        "delta_log_i": 6.243250846862793,
+        "theta_shape": [
+          -0.011219256557524204,
+          0.009734980762004852,
+          -0.006306283175945282,
+          0.0034295879304409027
+        ],
+        "theta_shape_l2": 0.016497661925496922,
+        "n_knots": 60,
+        "rms_rel_err": 0.003563212706782258,
+        "max_abs_rel_err": 0.007241226013428553,
+        "mean_rel_err": -0.0012076289527453243,
+        "integral_rel_err": -0.0018660088783341074
+      },
+      {
+        "world_idx": 99,
+        "tag": "nu12_C12__nuis_crpa21_mono",
+        "channel": "nu12_C12",
+        "label": "GENIE / 3.2.0 / CRPA21_04a",
+        "kind": "grid",
+        "delta_log_i": 6.269959926605225,
+        "theta_shape": [
+          -0.011407711543142796,
+          0.008141528815031052,
+          -0.0040620919317007065,
+          0.00429717730730772
+        ],
+        "theta_shape_l2": 0.015211400256700982,
+        "n_knots": 60,
+        "rms_rel_err": 0.008276833097329553,
+        "max_abs_rel_err": 0.015095197485367402,
+        "mean_rel_err": 0.007318418038483673,
+        "integral_rel_err": 0.006593510053330059
+      },
+      {
+        "world_idx": 100,
+        "tag": "nu12_C12__neut580_mono",
+        "channel": "nu12_C12",
+        "label": "NEUT / 5.8.0 / default",
+        "kind": "grid",
+        "delta_log_i": 6.197556018829346,
+        "theta_shape": [
+          0.007328934036195278,
+          -0.00798836350440979,
+          0.0007329965010285378,
+          0.002378246746957302
+        ],
+        "theta_shape_l2": 0.01112297473904445,
+        "n_knots": 60,
+        "rms_rel_err": 0.0020619681569411714,
+        "max_abs_rel_err": 0.005433951013296121,
+        "mean_rel_err": 0.0010369440798168187,
+        "integral_rel_err": 0.0007708740756643117
+      },
+      {
+        "world_idx": 101,
+        "tag": "nu12_C12__neutdcc_mono",
+        "channel": "nu12_C12",
+        "label": "NEUT / 5.8.0 / DCC",
+        "kind": "grid",
+        "delta_log_i": 6.215837001800537,
+        "theta_shape": [
+          0.0027564121410250664,
+          -0.0015556253492832184,
+          -0.004721364006400108,
+          0.003636194858700037
+        ],
+        "theta_shape_l2": 0.006747663984660913,
+        "n_knots": 60,
+        "rms_rel_err": 0.009406555399574808,
+        "max_abs_rel_err": 0.01146332146363134,
+        "mean_rel_err": -0.009325071144355193,
+        "integral_rel_err": -0.009442166681558922
+      },
+      {
+        "world_idx": 102,
+        "tag": "nu12_C12__nuwro19_mono",
+        "channel": "nu12_C12",
+        "label": "NuWro / 19.02.2 / LFG_RPA",
+        "kind": "grid",
+        "delta_log_i": 6.171379089355469,
+        "theta_shape": [
+          -0.003189283423125744,
+          -0.0016729086637496948,
+          0.001419462263584137,
+          0.0007657250389456749
+        ],
+        "theta_shape_l2": 0.0039460562721888815,
+        "n_knots": 60,
+        "rms_rel_err": 0.011006233635729857,
+        "max_abs_rel_err": 0.015457631456710166,
+        "mean_rel_err": 0.010857464818114532,
+        "integral_rel_err": 0.010574961266673363
+      },
+      {
+        "world_idx": 103,
+        "tag": "nu12_C12__nuwro25_mono",
+        "channel": "nu12_C12",
+        "label": "NuWro / 25.3.1 / default",
+        "kind": "grid",
+        "delta_log_i": 6.1008710861206055,
+        "theta_shape": [
+          -0.008928508497774601,
+          0.005344633013010025,
+          -0.0008164588361978531,
+          0.0016388064250349998
+        ],
+        "theta_shape_l2": 0.010565777660377461,
+        "n_knots": 60,
+        "rms_rel_err": 0.004074895668746196,
+        "max_abs_rel_err": 0.009420450085560694,
+        "mean_rel_err": -0.001992783839105541,
+        "integral_rel_err": -0.0025381844399864537
+      },
+      {
+        "world_idx": 104,
+        "tag": "nu12_C12__gibuu_mono",
+        "channel": "nu12_C12",
+        "label": "GiBUU / 2025p1 / default",
+        "kind": "grid_cc",
+        "delta_log_i": 6.210501194000244,
+        "theta_shape": [
+          -0.02141079306602478,
+          0.017581772059202194,
+          0.011422793380916119,
+          0.009430630132555962
+        ],
+        "theta_shape_l2": 0.031415883908909065,
+        "n_knots": 60,
+        "rms_rel_err": 0.007475107265780171,
+        "max_abs_rel_err": 0.017635936169626755,
+        "mean_rel_err": -4.302861153104727e-05,
+        "integral_rel_err": -0.0011185962113249256
+      },
+      {
+        "world_idx": 105,
+        "tag": "nu-12_C12__nuis_g18_10a_mono",
+        "channel": "nu-12_C12",
+        "label": "GENIE / 3.2.0 / G18_10a_NUISANCE",
+        "kind": "grid",
+        "delta_log_i": 5.468074321746826,
+        "theta_shape": [
+          0.0006639687344431877,
+          0.004897039383649826,
+          -0.004755662754178047,
+          0.003036323469132185
+        ],
+        "theta_shape_l2": 0.007500495826678047,
+        "n_knots": 60,
+        "rms_rel_err": 0.0019573421178695678,
+        "max_abs_rel_err": 0.00629485687379491,
+        "mean_rel_err": 7.93706431329111e-05,
+        "integral_rel_err": -0.0002925667694381074
+      },
+      {
+        "world_idx": 106,
+        "tag": "nu-12_C12__nuis_crpa21_mono",
+        "channel": "nu-12_C12",
+        "label": "GENIE / 3.2.0 / CRPA21_04a",
+        "kind": "grid",
+        "delta_log_i": 5.485734462738037,
+        "theta_shape": [
+          0.0003627641126513481,
+          0.005092393606901169,
+          -0.003440127708017826,
+          0.00448243971914053
+        ],
+        "theta_shape_l2": 0.007615170052745784,
+        "n_knots": 60,
+        "rms_rel_err": 0.011364376419527367,
+        "max_abs_rel_err": 0.013443938186481728,
+        "mean_rel_err": -0.011232830611029353,
+        "integral_rel_err": -0.010992661653609095
+      },
+      {
+        "world_idx": 107,
+        "tag": "nu-12_C12__neut580_mono",
+        "channel": "nu-12_C12",
+        "label": "NEUT / 5.8.0 / default",
+        "kind": "grid",
+        "delta_log_i": 5.342792510986328,
+        "theta_shape": [
+          0.011023185215890408,
+          -0.0061985887587070465,
+          0.003415626473724842,
+          0.0049941944889724255
+        ],
+        "theta_shape_l2": 0.014019329431363211,
+        "n_knots": 60,
+        "rms_rel_err": 0.017062137406275425,
+        "max_abs_rel_err": 0.021417955869979785,
+        "mean_rel_err": -0.016739619825418103,
+        "integral_rel_err": -0.017265499839117546
+      },
+      {
+        "world_idx": 108,
+        "tag": "nu-12_C12__neutdcc_mono",
+        "channel": "nu-12_C12",
+        "label": "NEUT / 5.8.0 / DCC",
+        "kind": "grid",
+        "delta_log_i": 5.446316242218018,
+        "theta_shape": [
+          0.007697082124650478,
+          -0.0018131621181964874,
+          -0.002881205640733242,
+          0.004922724794596434
+        ],
+        "theta_shape_l2": 0.009750240789232041,
+        "n_knots": 60,
+        "rms_rel_err": 0.013824880453769166,
+        "max_abs_rel_err": 0.018728486209756277,
+        "mean_rel_err": 0.013691072587805242,
+        "integral_rel_err": 0.013458838331025085
+      },
+      {
+        "world_idx": 109,
+        "tag": "nu-12_C12__nuwro19_mono",
+        "channel": "nu-12_C12",
+        "label": "NuWro / 19.02.2 / LFG_RPA",
+        "kind": "grid",
+        "delta_log_i": 5.429355621337891,
+        "theta_shape": [
+          -0.008207988925278187,
+          0.00915418192744255,
+          0.0020796358585357666,
+          0.004522879607975483
+        ],
+        "theta_shape_l2": 0.013264669396956466,
+        "n_knots": 60,
+        "rms_rel_err": 0.014900205560688566,
+        "max_abs_rel_err": 0.021339768098878588,
+        "mean_rel_err": 0.014743954160325017,
+        "integral_rel_err": 0.014376374458897393
+      },
+      {
+        "world_idx": 110,
+        "tag": "nu-12_C12__nuwro25_mono",
+        "channel": "nu-12_C12",
+        "label": "NuWro / 25.3.1 / default",
+        "kind": "grid",
+        "delta_log_i": 5.404187202453613,
+        "theta_shape": [
+          -0.006540183909237385,
+          0.010231990367174149,
+          0.0008916910737752914,
+          0.0054445150308310986
+        ],
+        "theta_shape_l2": 0.013338121656837159,
+        "n_knots": 60,
+        "rms_rel_err": 0.003768523286605738,
+        "max_abs_rel_err": 0.007987389346143845,
+        "mean_rel_err": -0.002665657462694649,
+        "integral_rel_err": -0.0023591513405725618
+      },
+      {
+        "world_idx": 111,
+        "tag": "nu-12_C12__gibuu_mono",
+        "channel": "nu-12_C12",
+        "label": "GiBUU / 2025p1 / default",
+        "kind": "grid_cc",
+        "delta_log_i": 5.641547203063965,
+        "theta_shape": [
+          -0.01230019424110651,
+          0.01313827559351921,
+          0.00236323568969965,
+          0.003959799185395241
+        ],
+        "theta_shape_l2": 0.018578857781196865,
+        "n_knots": 60,
+        "rms_rel_err": 0.010039767798202266,
+        "max_abs_rel_err": 0.019354266349749443,
+        "mean_rel_err": -0.007935665196537342,
+        "integral_rel_err": -0.007708569688834377
+      },
+      {
+        "world_idx": 112,
+        "tag": "nu14_O16__nuis_g18_10a_mono",
+        "channel": "nu14_O16",
+        "label": "GENIE / 3.2.0 / G18_10a_NUISANCE",
+        "kind": "grid",
+        "delta_log_i": 6.512396335601807,
+        "theta_shape": [
+          -0.000988268293440342,
+          0.0062361955642700195,
+          -0.0018401015549898148,
+          0.0031845523044466972
+        ],
+        "theta_shape_l2": 0.007307130520804542,
+        "n_knots": 110,
+        "rms_rel_err": 0.011198002590730359,
+        "max_abs_rel_err": 0.047464069544005304,
+        "mean_rel_err": -0.008675848937351379,
+        "integral_rel_err": -0.00937368658837499
+      },
+      {
+        "world_idx": 116,
+        "tag": "nu14_O16__nuis_crpa21_mono",
+        "channel": "nu14_O16",
+        "label": "GENIE / 3.2.0 / CRPA21_04a",
+        "kind": "grid",
+        "delta_log_i": 6.5519185066223145,
+        "theta_shape": [
+          -0.0050113992765545845,
+          0.010911054909229279,
+          0.0006171409040689468,
+          0.0060621146112680435
+        ],
+        "theta_shape_l2": 0.01346459573833885,
+        "n_knots": 120,
+        "rms_rel_err": 0.008964307880510163,
+        "max_abs_rel_err": 0.03477325201489596,
+        "mean_rel_err": 0.005143923812882876,
+        "integral_rel_err": 0.006119909647833564
+      },
+      {
+        "world_idx": 118,
+        "tag": "nu14_O16__neut580_mono",
+        "channel": "nu14_O16",
+        "label": "NEUT / 5.8.0 / default",
+        "kind": "grid",
+        "delta_log_i": 6.433334827423096,
+        "theta_shape": [
+          0.029510535299777985,
+          -0.020177412778139114,
+          0.015069535002112389,
+          0.0016145654954016209
+        ],
+        "theta_shape_l2": 0.03882907914202558,
+        "n_knots": 115,
+        "rms_rel_err": 0.02070772190358343,
+        "max_abs_rel_err": 0.093344583217138,
+        "mean_rel_err": -0.013185759023157353,
+        "integral_rel_err": -0.009606807401802663
+      },
+      {
+        "world_idx": 120,
+        "tag": "nu14_O16__neutdcc_mono",
+        "channel": "nu14_O16",
+        "label": "NEUT / 5.8.0 / DCC",
+        "kind": "grid",
+        "delta_log_i": 6.495756149291992,
+        "theta_shape": [
+          0.018503017723560333,
+          -0.008501466363668442,
+          0.01053241640329361,
+          0.0037063322961330414
+        ],
+        "theta_shape_l2": 0.02322294747857603,
+        "n_knots": 117,
+        "rms_rel_err": 0.019990430729261054,
+        "max_abs_rel_err": 0.13449515360723802,
+        "mean_rel_err": 0.008982203965710298,
+        "integral_rel_err": 0.01228714840316343
+      },
+      {
+        "world_idx": 122,
+        "tag": "nu14_O16__nuwro19_mono",
+        "channel": "nu14_O16",
+        "label": "NuWro / 19.02.2 / LFG_RPA",
+        "kind": "grid",
+        "delta_log_i": 6.442533493041992,
+        "theta_shape": [
+          0.0015728054568171501,
+          -0.001466255635023117,
+          0.0001655248925089836,
+          -0.00012825336307287216
+        ],
+        "theta_shape_l2": 0.0021604328287198517,
+        "n_knots": 118,
+        "rms_rel_err": 0.009359211036306646,
+        "max_abs_rel_err": 0.04032127127836541,
+        "mean_rel_err": 0.008240640357711888,
+        "integral_rel_err": 0.008276127249292192
+      },
+      {
+        "world_idx": 124,
+        "tag": "nu14_O16__nuwro25_mono",
+        "channel": "nu14_O16",
+        "label": "NuWro / 25.3.1 / default",
+        "kind": "grid",
+        "delta_log_i": 6.389756679534912,
+        "theta_shape": [
+          -0.002763618715107441,
+          0.007259022444486618,
+          0.00039825960993766785,
+          0.0032657640986144543
+        ],
+        "theta_shape_l2": 0.008435331713498846,
+        "n_knots": 115,
+        "rms_rel_err": 0.01383759831657828,
+        "max_abs_rel_err": 0.05958161966373307,
+        "mean_rel_err": 0.011408269569131836,
+        "integral_rel_err": 0.012857500852918551
+      },
+      {
+        "world_idx": 126,
+        "tag": "nu14_O16__gibuu_mono",
+        "channel": "nu14_O16",
+        "label": "GiBUU / 2025p1 / default",
+        "kind": "grid_cc",
+        "delta_log_i": 6.494715690612793,
+        "theta_shape": [
+          -0.009962917305529118,
+          0.011487148702144623,
+          0.015474452637135983,
+          0.008933484554290771
+        ],
+        "theta_shape_l2": 0.023462313126431312,
+        "n_knots": 96,
+        "rms_rel_err": 0.008140947771118255,
+        "max_abs_rel_err": 0.04304081615111396,
+        "mean_rel_err": -0.002880902260438128,
+        "integral_rel_err": -0.0005386482590451748
+      },
+      {
+        "world_idx": 128,
+        "tag": "nu-14_O16__nuis_g18_10a_mono",
+        "channel": "nu-14_O16",
+        "label": "GENIE / 3.2.0 / G18_10a_NUISANCE",
+        "kind": "grid",
+        "delta_log_i": 5.729006290435791,
+        "theta_shape": [
+          0.020043175667524338,
+          -0.0018163658678531647,
+          0.0028853006660938263,
+          0.0037611634470522404
+        ],
+        "theta_shape_l2": 0.020676058285232828,
+        "n_knots": 108,
+        "rms_rel_err": 0.014870088003284895,
+        "max_abs_rel_err": 0.08855620865276735,
+        "mean_rel_err": -0.0067034289470294965,
+        "integral_rel_err": -0.004722098027782644
+      },
+      {
+        "world_idx": 132,
+        "tag": "nu-14_O16__nuis_crpa21_mono",
+        "channel": "nu-14_O16",
+        "label": "GENIE / 3.2.0 / CRPA21_04a",
+        "kind": "grid",
+        "delta_log_i": 5.774979591369629,
+        "theta_shape": [
+          0.01740940660238266,
+          0.0017804130911827087,
+          0.004069895017892122,
+          0.006196039728820324
+        ],
+        "theta_shape_l2": 0.01900558504230066,
+        "n_knots": 114,
+        "rms_rel_err": 0.012371450276781893,
+        "max_abs_rel_err": 0.08040661966547935,
+        "mean_rel_err": 0.0042820439931207975,
+        "integral_rel_err": 0.007948751519660922
+      },
+      {
+        "world_idx": 134,
+        "tag": "nu-14_O16__neut580_mono",
+        "channel": "nu-14_O16",
+        "label": "NEUT / 5.8.0 / default",
+        "kind": "grid",
+        "delta_log_i": 5.576159954071045,
+        "theta_shape": [
+          0.06495432555675507,
+          -0.047972265630960464,
+          0.01973477378487587,
+          -0.0033386442810297012
+        ],
+        "theta_shape_l2": 0.08319261097162314,
+        "n_knots": 115,
+        "rms_rel_err": 0.0264428815043583,
+        "max_abs_rel_err": 0.25237733301839055,
+        "mean_rel_err": 0.01327365623667299,
+        "integral_rel_err": 0.006383798336791999
+      },
+      {
+        "world_idx": 136,
+        "tag": "nu-14_O16__neutdcc_mono",
+        "channel": "nu-14_O16",
+        "label": "NEUT / 5.8.0 / DCC",
+        "kind": "grid",
+        "delta_log_i": 5.6547746658325195,
+        "theta_shape": [
+          0.053587522357702255,
+          -0.03569651022553444,
+          0.014231530949473381,
+          -0.0005566254258155823
+        ],
+        "theta_shape_l2": 0.06594474732493413,
+        "n_knots": 117,
+        "rms_rel_err": 0.02518583505121463,
+        "max_abs_rel_err": 0.1601464313754814,
+        "mean_rel_err": -0.005930355331537171,
+        "integral_rel_err": -0.01265195590131404
+      },
+      {
+        "world_idx": 138,
+        "tag": "nu-14_O16__nuwro19_mono",
+        "channel": "nu-14_O16",
+        "label": "NuWro / 19.02.2 / LFG_RPA",
+        "kind": "grid",
+        "delta_log_i": 5.662353992462158,
+        "theta_shape": [
+          0.010007246397435665,
+          -0.0010853372514247894,
+          0.0019258474931120872,
+          0.0026818769983947277
+        ],
+        "theta_shape_l2": 0.010593596660698586,
+        "n_knots": 116,
+        "rms_rel_err": 0.010685999911890898,
+        "max_abs_rel_err": 0.047722693307061644,
+        "mean_rel_err": -0.008506986715977112,
+        "integral_rel_err": -0.007273103968246801
+      },
+      {
+        "world_idx": 140,
+        "tag": "nu-14_O16__nuwro25_mono",
+        "channel": "nu-14_O16",
+        "label": "NuWro / 25.3.1 / default",
+        "kind": "grid",
+        "delta_log_i": 5.662961006164551,
+        "theta_shape": [
+          0.0047393543645739555,
+          0.008063387125730515,
+          0.0001844717189669609,
+          0.004859086591750383
+        ],
+        "theta_shape_l2": 0.01054155795191725,
+        "n_knots": 115,
+        "rms_rel_err": 0.011966790575791406,
+        "max_abs_rel_err": 0.03766473334892493,
+        "mean_rel_err": -0.009241138071929443,
+        "integral_rel_err": -0.00728912530254714
+      },
+      {
+        "world_idx": 142,
+        "tag": "nu-14_O16__gibuu_mono",
+        "channel": "nu-14_O16",
+        "label": "GiBUU / 2025p1 / default",
+        "kind": "grid_cc",
+        "delta_log_i": 5.919148921966553,
+        "theta_shape": [
+          0.0013559451326727867,
+          0.011194385588169098,
+          0.0106605663895607,
+          0.007172640413045883
+        ],
+        "theta_shape_l2": 0.017095242090725632,
+        "n_knots": 95,
+        "rms_rel_err": 0.01942489551799094,
+        "max_abs_rel_err": 0.08577246379635188,
+        "mean_rel_err": -0.011420105431383087,
+        "integral_rel_err": -0.006624097875805021
+      },
+      {
+        "world_idx": 144,
+        "tag": "nu12_O16__nuis_g18_10a_mono",
+        "channel": "nu12_O16",
+        "label": "GENIE / 3.2.0 / G18_10a_NUISANCE",
+        "kind": "grid",
+        "delta_log_i": 6.538417339324951,
+        "theta_shape": [
+          0.0015357984229922295,
+          0.0075039975345134735,
+          0.00035384949296712875,
+          0.005011291243135929
+        ],
+        "theta_shape_l2": 0.00916007124324116,
+        "n_knots": 118,
+        "rms_rel_err": 0.005620305894334476,
+        "max_abs_rel_err": 0.04861997284512394,
+        "mean_rel_err": 0.0017971878194886388,
+        "integral_rel_err": 0.0015491124649035686
+      },
+      {
+        "world_idx": 148,
+        "tag": "nu12_O16__nuis_crpa21_mono",
+        "channel": "nu12_O16",
+        "label": "GENIE / 3.2.0 / CRPA21_04a",
+        "kind": "grid",
+        "delta_log_i": 6.5646514892578125,
+        "theta_shape": [
+          -0.002634861506521702,
+          0.01154913380742073,
+          0.0029924483969807625,
+          0.007454321254044771
+        ],
+        "theta_shape_l2": 0.01431246448475435,
+        "n_knots": 116,
+        "rms_rel_err": 0.008577804298116068,
+        "max_abs_rel_err": 0.040858823097810026,
+        "mean_rel_err": 0.005678077469800903,
+        "integral_rel_err": 0.005324830353367951
+      },
+      {
+        "world_idx": 150,
+        "tag": "nu12_O16__neut580_mono",
+        "channel": "nu12_O16",
+        "label": "NEUT / 5.8.0 / default",
+        "kind": "grid",
+        "delta_log_i": 6.437870025634766,
+        "theta_shape": [
+          0.03346534073352814,
+          -0.024226460605859756,
+          0.016553960740566254,
+          0.000896962359547615
+        ],
+        "theta_shape_l2": 0.04451616090335134,
+        "n_knots": 114,
+        "rms_rel_err": 0.022218325405346174,
+        "max_abs_rel_err": 0.1182205236853918,
+        "mean_rel_err": -0.01753773779913143,
+        "integral_rel_err": -0.015239996324730271
+      },
+      {
+        "world_idx": 152,
+        "tag": "nu12_O16__neutdcc_mono",
+        "channel": "nu12_O16",
+        "label": "NEUT / 5.8.0 / DCC",
+        "kind": "grid",
+        "delta_log_i": 6.516933441162109,
+        "theta_shape": [
+          0.0228886678814888,
+          -0.012118987739086151,
+          0.011957548558712006,
+          0.004027776885777712
+        ],
+        "theta_shape_l2": 0.0288091467312862,
+        "n_knots": 118,
+        "rms_rel_err": 0.02565257402175802,
+        "max_abs_rel_err": 0.0848093096801186,
+        "mean_rel_err": 0.02129737394404042,
+        "integral_rel_err": 0.02454145856908146
+      },
+      {
+        "world_idx": 154,
+        "tag": "nu12_O16__nuwro19_mono",
+        "channel": "nu12_O16",
+        "label": "NuWro / 19.02.2 / LFG_RPA",
+        "kind": "grid",
+        "delta_log_i": 6.4427618980407715,
+        "theta_shape": [
+          -0.00014493335038423538,
+          0.0017999112606048584,
+          0.0035293009132146835,
+          0.0025394055992364883
+        ],
+        "theta_shape_l2": 0.004707996596808179,
+        "n_knots": 116,
+        "rms_rel_err": 0.0089683821370284,
+        "max_abs_rel_err": 0.029365778246838923,
+        "mean_rel_err": -0.004973757941604514,
+        "integral_rel_err": -0.007936686335145583
+      },
+      {
+        "world_idx": 156,
+        "tag": "nu12_O16__nuwro25_mono",
+        "channel": "nu12_O16",
+        "label": "NuWro / 25.3.1 / default",
+        "kind": "grid",
+        "delta_log_i": 6.3759541511535645,
+        "theta_shape": [
+          -0.0001682797446846962,
+          0.002976149320602417,
+          -0.000245814211666584,
+          0.0011981278657913208
+        ],
+        "theta_shape_l2": 0.0032220673271110127,
+        "n_knots": 117,
+        "rms_rel_err": 0.014178220548498075,
+        "max_abs_rel_err": 0.03690096641422551,
+        "mean_rel_err": -0.013383185602351822,
+        "integral_rel_err": -0.012967975168334114
+      },
+      {
+        "world_idx": 158,
+        "tag": "nu12_O16__gibuu_mono",
+        "channel": "nu12_O16",
+        "label": "GiBUU / 2025p1 / default",
+        "kind": "grid_cc",
+        "delta_log_i": 6.495737075805664,
+        "theta_shape": [
+          -0.007293369621038437,
+          0.010142195969820023,
+          0.01657196134328842,
+          0.009683755226433277
+        ],
+        "theta_shape_l2": 0.02290114402313211,
+        "n_knots": 112,
+        "rms_rel_err": 0.017554798728275495,
+        "max_abs_rel_err": 0.14243795917928093,
+        "mean_rel_err": 0.007156562266944436,
+        "integral_rel_err": 0.00453284815752231
+      },
+      {
+        "world_idx": 160,
+        "tag": "nu-12_O16__nuis_g18_10a_mono",
+        "channel": "nu-12_O16",
+        "label": "GENIE / 3.2.0 / G18_10a_NUISANCE",
+        "kind": "grid",
+        "delta_log_i": 5.751724720001221,
+        "theta_shape": [
+          0.015631739050149918,
+          -0.0005190335214138031,
+          0.004315349273383617,
+          0.005026555620133877
+        ],
+        "theta_shape_l2": 0.016985557461617944,
+        "n_knots": 116,
+        "rms_rel_err": 0.007301274991156512,
+        "max_abs_rel_err": 0.03890696506434948,
+        "mean_rel_err": 0.0024929471325255454,
+        "integral_rel_err": 0.0017152281843190148
+      },
+      {
+        "world_idx": 164,
+        "tag": "nu-12_O16__nuis_crpa21_mono",
+        "channel": "nu-12_O16",
+        "label": "GENIE / 3.2.0 / CRPA21_04a",
+        "kind": "grid",
+        "delta_log_i": 5.784504413604736,
+        "theta_shape": [
+          0.011436834000051022,
+          0.0042762234807014465,
+          0.005572393536567688,
+          0.007283968850970268
+        ],
+        "theta_shape_l2": 0.01527072464390318,
+        "n_knots": 116,
+        "rms_rel_err": 0.004342640790752119,
+        "max_abs_rel_err": 0.0194408524071204,
+        "mean_rel_err": 0.0006866925551413191,
+        "integral_rel_err": 0.00045197850159725
+      },
+      {
+        "world_idx": 166,
+        "tag": "nu-12_O16__neut580_mono",
+        "channel": "nu-12_O16",
+        "label": "NEUT / 5.8.0 / default",
+        "kind": "grid",
+        "delta_log_i": 5.601116180419922,
+        "theta_shape": [
+          0.055535752326250076,
+          -0.04211627319455147,
+          0.02040707692503929,
+          -0.0018052933737635612
+        ],
+        "theta_shape_l2": 0.07264783635477735,
+        "n_knots": 119,
+        "rms_rel_err": 0.015591386177516245,
+        "max_abs_rel_err": 0.09243796981453165,
+        "mean_rel_err": 0.009773237673053811,
+        "integral_rel_err": 0.006323261497914379
+      },
+      {
+        "world_idx": 168,
+        "tag": "nu-12_O16__neutdcc_mono",
+        "channel": "nu-12_O16",
+        "label": "NEUT / 5.8.0 / DCC",
+        "kind": "grid",
+        "delta_log_i": 5.666115760803223,
+        "theta_shape": [
+          0.050190333276987076,
+          -0.03848518803715706,
+          0.011260844767093658,
+          -0.002639545127749443
+        ],
+        "theta_shape_l2": 0.0642958247171648,
+        "n_knots": 115,
+        "rms_rel_err": 0.01815893032135618,
+        "max_abs_rel_err": 0.07218060821887047,
+        "mean_rel_err": -0.010747197887105719,
+        "integral_rel_err": -0.012615427283390108
+      },
+      {
+        "world_idx": 170,
+        "tag": "nu-12_O16__nuwro19_mono",
+        "channel": "nu-12_O16",
+        "label": "NuWro / 19.02.2 / LFG_RPA",
+        "kind": "grid",
+        "delta_log_i": 5.700527667999268,
+        "theta_shape": [
+          -0.001135171391069889,
+          0.007381245493888855,
+          0.0028823325410485268,
+          0.004712055902928114
+        ],
+        "theta_shape_l2": 0.009288848735858767,
+        "n_knots": 117,
+        "rms_rel_err": 0.009029131707022508,
+        "max_abs_rel_err": 0.01958914553941586,
+        "mean_rel_err": 0.006916040361989723,
+        "integral_rel_err": 0.005329137758955351
+      },
+      {
+        "world_idx": 172,
+        "tag": "nu-12_O16__nuwro25_mono",
+        "channel": "nu-12_O16",
+        "label": "NuWro / 25.3.1 / default",
+        "kind": "grid",
+        "delta_log_i": 5.69236946105957,
+        "theta_shape": [
+          0.0028443364426493645,
+          0.006950218230485916,
+          0.001344071701169014,
+          0.004640000406652689
+        ],
+        "theta_shape_l2": 0.008929272969395802,
+        "n_knots": 117,
+        "rms_rel_err": 0.008077878289874022,
+        "max_abs_rel_err": 0.024720215650641728,
+        "mean_rel_err": -0.0014596970015340453,
+        "integral_rel_err": 0.0003622697236071624
+      },
+      {
+        "world_idx": 174,
+        "tag": "nu-12_O16__gibuu_mono",
+        "channel": "nu-12_O16",
+        "label": "GiBUU / 2025p1 / default",
+        "kind": "grid_cc",
+        "delta_log_i": 5.952809810638428,
+        "theta_shape": [
+          -0.0029913941398262978,
+          0.011869166046380997,
+          0.00877415295690298,
+          0.00645058136433363
+        ],
+        "theta_shape_l2": 0.016383568035851295,
+        "n_knots": 109,
+        "rms_rel_err": 0.017713979581346823,
+        "max_abs_rel_err": 0.06317094925841635,
+        "mean_rel_err": 0.013737145712546934,
+        "integral_rel_err": 0.01486947024283741
+      }
+    ]
+  },
+  "raw_fit": {
+    "weights_mode": "raw",
+    "n_supervised_worlds": 87,
+    "n_interp_triples": 822,
+    "loss_init": {
+      "total": 0.4192250059851513,
+      "data": 0.41851614150415334,
+      "reg": 0.0,
+      "interp": 0.0
+    },
+    "loss_final": {
+      "total": 0.0015328200888179776,
+      "data": 0.00020652211487703792,
+      "reg": 9.440613433503781e-07,
+      "interp": 0.00019962461453083624
+    },
+    "grid_rms_rel_err": {
+      "n": 72,
+      "mean": 0.013174218397073091,
+      "median": 0.012293552447657553,
+      "max": 0.029504800715462163
+    },
+    "grid_cc_rms_rel_err": {
+      "n": 12,
+      "mean": 0.014395715156653582,
+      "median": 0.015632730068626248,
+      "max": 0.021938101846539083
+    },
+    "stock_integral_abs_rel_err": {
+      "n": 3,
+      "max": 0.014047200542454986,
+      "diag_binned_rms_mean": 0.04505625223821639,
+      "diag_binned_rms_max": 0.05292720902123495
+    },
+    "per_channel": {
+      "nu-12_Ar40": {
+        "n_supervised_worlds": 7,
+        "mean_rms_rel_err": 0.016959597213231672,
+        "max_rms_rel_err": 0.021938101846539083,
+        "max_abs_integral_rel_err": 0.01559705816164544
+      },
+      "nu-12_C12": {
+        "n_supervised_worlds": 7,
+        "mean_rms_rel_err": 0.009133137680725113,
+        "max_rms_rel_err": 0.014922895303474898,
+        "max_abs_integral_rel_err": 0.013712385818378883
+      },
+      "nu-12_O16": {
+        "n_supervised_worlds": 7,
+        "mean_rms_rel_err": 0.012179640294662814,
+        "max_rms_rel_err": 0.019286864005296347,
+        "max_abs_integral_rel_err": 0.017795869476048203
+      },
+      "nu-14_Ar40": {
+        "n_supervised_worlds": 7,
+        "mean_rms_rel_err": 0.013464926535418531,
+        "max_rms_rel_err": 0.017517022166550843,
+        "max_abs_integral_rel_err": 0.01228908999072511
+      },
+      "nu-14_C12": {
+        "n_supervised_worlds": 7,
+        "mean_rms_rel_err": 0.012385289582169879,
+        "max_rms_rel_err": 0.017996168490421967,
+        "max_abs_integral_rel_err": 0.015142644950701887
+      },
+      "nu-14_O16": {
+        "n_supervised_worlds": 7,
+        "mean_rms_rel_err": 0.01750796520728073,
+        "max_rms_rel_err": 0.029504800715462163,
+        "max_abs_integral_rel_err": 0.014018307562067678
+      },
+      "nu12_Ar40": {
+        "n_supervised_worlds": 7,
+        "mean_rms_rel_err": 0.015359398864793986,
+        "max_rms_rel_err": 0.023906699308893654,
+        "max_abs_integral_rel_err": 0.01945101504027139
+      },
+      "nu12_C12": {
+        "n_supervised_worlds": 7,
+        "mean_rms_rel_err": 0.006611011271837866,
+        "max_rms_rel_err": 0.012126350366443718,
+        "max_abs_integral_rel_err": 0.01210877897548877
+      },
+      "nu12_O16": {
+        "n_supervised_worlds": 7,
+        "mean_rms_rel_err": 0.014857303690094517,
+        "max_rms_rel_err": 0.026623897577370135,
+        "max_abs_integral_rel_err": 0.02605621939011952
+      },
+      "nu14_Ar40": {
+        "n_supervised_worlds": 9,
+        "mean_rms_rel_err": 0.019839743779574415,
+        "max_rms_rel_err": 0.04942160652309202,
+        "max_abs_integral_rel_err": 0.014500153312167006
+      },
+      "nu14_C12": {
+        "n_supervised_worlds": 8,
+        "mean_rms_rel_err": 0.019565836233715,
+        "max_rms_rel_err": 0.05292720902123495,
+        "max_abs_integral_rel_err": 0.023022616829654993
+      },
+      "nu14_O16": {
+        "n_supervised_worlds": 7,
+        "mean_rms_rel_err": 0.013166969559479876,
+        "max_rms_rel_err": 0.02211094476909712,
+        "max_abs_integral_rel_err": 0.01268428116875768
+      }
+    },
+    "per_world": [
+      {
+        "world_idx": 0,
+        "tag": "nu14_Ar40__tuneA",
+        "channel": "nu14_Ar40",
+        "label": "GENIE / ours-G18_10a_02_11a-bank / G18_10a_02_11a",
+        "kind": "integral",
+        "delta_log_i": 7.48140811920166,
+        "theta_shape": [
+          0.00551878847181797,
+          -0.002343321219086647,
+          -0.004162829369306564,
+          0.0019736122339963913
+        ],
+        "theta_shape_l2": 0.007561248186684138,
+        "rate_total_true_1e38": 1786.6741482737748,
+        "rate_total_pred_1e38": 1781.1087846277971,
+        "integral_rel_err": -0.0031149292955039553,
+        "diag_binned_rms_rel_err": 0.032819941170322185,
+        "diag_binned_max_abs_rel_err": 0.07203860948756101
+      },
+      {
+        "world_idx": 2,
+        "tag": "nu14_Ar40__no_res",
+        "channel": "nu14_Ar40",
+        "label": "GENIE / ours-G18_10a_02_11a-bank / G18_10a_no_res",
+        "kind": "integral",
+        "delta_log_i": 7.1930832862854,
+        "theta_shape": [
+          -0.007780525833368301,
+          -0.002365073189139366,
+          -0.002279937267303467,
+          0.0017039328813552856
+        ],
+        "theta_shape_l2": 0.008615779398330732,
+        "rate_total_true_1e38": 1310.346156666237,
+        "rate_total_pred_1e38": 1313.086823554304,
+        "integral_rel_err": 0.0020915594510077097,
+        "diag_binned_rms_rel_err": 0.04942160652309202,
+        "diag_binned_max_abs_rel_err": 0.11115679685116855
+      },
+      {
+        "world_idx": 3,
+        "tag": "nu14_Ar40__nuis_g18_10a_mono",
+        "channel": "nu14_Ar40",
+        "label": "GENIE / 3.2.0 / G18_10a_NUISANCE",
+        "kind": "grid",
+        "delta_log_i": 7.458274841308594,
+        "theta_shape": [
+          0.0029422417283058167,
+          0.008090903982520103,
+          -0.0012696590274572372,
+          0.007969455793499947
+        ],
+        "theta_shape_l2": 0.011800159885895495,
+        "n_knots": 120,
+        "rms_rel_err": 0.01542858498441407,
+        "max_abs_rel_err": 0.09269971133771558,
+        "mean_rel_err": 0.008191507396794716,
+        "integral_rel_err": 0.0046854010612873975
+      },
+      {
+        "world_idx": 7,
+        "tag": "nu14_Ar40__nuis_crpa21_mono",
+        "channel": "nu14_Ar40",
+        "label": "GENIE / 3.2.0 / CRPA21_04a",
+        "kind": "grid",
+        "delta_log_i": 7.480717182159424,
+        "theta_shape": [
+          0.002428915351629257,
+          0.007483219727873802,
+          -0.0004357006400823593,
+          0.0076494235545396805
+        ],
+        "theta_shape_l2": 0.010981881580382052,
+        "n_knots": 120,
+        "rms_rel_err": 0.017572891097368946,
+        "max_abs_rel_err": 0.1224487616519853,
+        "mean_rel_err": 0.012897948793542953,
+        "integral_rel_err": 0.014500153312167006
+      },
+      {
+        "world_idx": 9,
+        "tag": "nu14_Ar40__neut580_mono",
+        "channel": "nu14_Ar40",
+        "label": "NEUT / 5.8.0 / default",
+        "kind": "grid",
+        "delta_log_i": 7.4050750732421875,
+        "theta_shape": [
+          0.006243543699383736,
+          0.0010636691004037857,
+          0.0017103785648941994,
+          0.007376747205853462
+        ],
+        "theta_shape_l2": 0.009871931120889394,
+        "n_knots": 120,
+        "rms_rel_err": 0.016101716240467183,
+        "max_abs_rel_err": 0.13109998259720584,
+        "mean_rel_err": -0.006593976932881435,
+        "integral_rel_err": -0.008979516428859554
+      },
+      {
+        "world_idx": 11,
+        "tag": "nu14_Ar40__neutdcc_mono",
+        "channel": "nu14_Ar40",
+        "label": "NEUT / 5.8.0 / DCC",
+        "kind": "grid",
+        "delta_log_i": 7.428066730499268,
+        "theta_shape": [
+          0.0030117537826299667,
+          0.007828401401638985,
+          -0.0011116359382867813,
+          0.008268902078270912
+        ],
+        "theta_shape_l2": 0.011830680681672246,
+        "n_knots": 120,
+        "rms_rel_err": 0.016665287975818076,
+        "max_abs_rel_err": 0.18477202076410748,
+        "mean_rel_err": -0.010453474863412075,
+        "integral_rel_err": -0.011014591226210674
+      },
+      {
+        "world_idx": 13,
+        "tag": "nu14_Ar40__nuwro19_mono",
+        "channel": "nu14_Ar40",
+        "label": "NuWro / 19.02.2 / LFG_RPA",
+        "kind": "grid",
+        "delta_log_i": 7.375468730926514,
+        "theta_shape": [
+          0.005066370591521263,
+          0.002787623554468155,
+          0.001467420719563961,
+          0.004384474828839302
+        ],
+        "theta_shape_l2": 0.007403776005862699,
+        "n_knots": 120,
+        "rms_rel_err": 0.007298887146136386,
+        "max_abs_rel_err": 0.0645368663724836,
+        "mean_rel_err": -0.0011705856906690736,
+        "integral_rel_err": -0.0009707083599165967
+      },
+      {
+        "world_idx": 15,
+        "tag": "nu14_Ar40__nuwro25_mono",
+        "channel": "nu14_Ar40",
+        "label": "NuWro / 25.3.1 / default",
+        "kind": "grid",
+        "delta_log_i": 7.322031021118164,
+        "theta_shape": [
+          0.0030216388404369354,
+          0.0029605552554130554,
+          0.00021979957818984985,
+          0.005186067894101143
+        ],
+        "theta_shape_l2": 0.006696178071048442,
+        "n_knots": 120,
+        "rms_rel_err": 0.007730905091264546,
+        "max_abs_rel_err": 0.03685449631667074,
+        "mean_rel_err": 0.00473330396181673,
+        "integral_rel_err": 0.0060224318571291124
+      },
+      {
+        "world_idx": 17,
+        "tag": "nu14_Ar40__gibuu_mono",
+        "channel": "nu14_Ar40",
+        "label": "GiBUU / 2025p1 / default",
+        "kind": "grid_cc",
+        "delta_log_i": 7.362856864929199,
+        "theta_shape": [
+          0.005925154313445091,
+          0.0018013697117567062,
+          0.00878620333969593,
+          0.0005988758057355881
+        ],
+        "theta_shape_l2": 0.010766076715022553,
+        "n_knots": 118,
+        "rms_rel_err": 0.015517873787286333,
+        "max_abs_rel_err": 0.24776436247161393,
+        "mean_rel_err": -0.005119816536110589,
+        "integral_rel_err": -0.0040598280656543705
+      },
+      {
+        "world_idx": 19,
+        "tag": "nu-14_Ar40__nuis_g18_10a_mono",
+        "channel": "nu-14_Ar40",
+        "label": "GENIE / 3.2.0 / G18_10a_NUISANCE",
+        "kind": "grid",
+        "delta_log_i": 6.637841701507568,
+        "theta_shape": [
+          0.010240267962217331,
+          0.01705719716846943,
+          0.0025324877351522446,
+          0.013325182721018791
+        ],
+        "theta_shape_l2": 0.02407872612617392,
+        "n_knots": 108,
+        "rms_rel_err": 0.010423321131372773,
+        "max_abs_rel_err": 0.0321563586931326,
+        "mean_rel_err": 0.008549113720859711,
+        "integral_rel_err": 0.007718049407492813
+      },
+      {
+        "world_idx": 23,
+        "tag": "nu-14_Ar40__nuis_crpa21_mono",
+        "channel": "nu-14_Ar40",
+        "label": "GENIE / 3.2.0 / CRPA21_04a",
+        "kind": "grid",
+        "delta_log_i": 6.644358158111572,
+        "theta_shape": [
+          0.013534877449274063,
+          0.013634217903017998,
+          0.004664473235607147,
+          0.012938084080815315
+        ],
+        "theta_shape_l2": 0.023627021302775053,
+        "n_knots": 119,
+        "rms_rel_err": 0.017517022166550843,
+        "max_abs_rel_err": 0.11881670330722194,
+        "mean_rel_err": -0.014521888737013352,
+        "integral_rel_err": -0.01228908999072511
+      },
+      {
+        "world_idx": 25,
+        "tag": "nu-14_Ar40__neut580_mono",
+        "channel": "nu-14_Ar40",
+        "label": "NEUT / 5.8.0 / default",
+        "kind": "grid",
+        "delta_log_i": 6.551103591918945,
+        "theta_shape": [
+          0.02028835564851761,
+          0.002141844481229782,
+          0.0053915586322546005,
+          0.011050282046198845
+        ],
+        "theta_shape_l2": 0.023819792410684323,
+        "n_knots": 116,
+        "rms_rel_err": 0.013125410058217291,
+        "max_abs_rel_err": 0.17461564371502003,
+        "mean_rel_err": -0.00756380995470483,
+        "integral_rel_err": -0.007673565406333242
+      },
+      {
+        "world_idx": 27,
+        "tag": "nu-14_Ar40__neutdcc_mono",
+        "channel": "nu-14_Ar40",
+        "label": "NEUT / 5.8.0 / DCC",
+        "kind": "grid",
+        "delta_log_i": 6.6372222900390625,
+        "theta_shape": [
+          0.01474246010184288,
+          0.010081717744469643,
+          0.00054149329662323,
+          0.011903533712029457
+        ],
+        "theta_shape_l2": 0.021470176812436664,
+        "n_knots": 120,
+        "rms_rel_err": 0.01542172542188319,
+        "max_abs_rel_err": 0.2178013625165793,
+        "mean_rel_err": -0.00016937349201097342,
+        "integral_rel_err": -0.00013477887051759313
+      },
+      {
+        "world_idx": 29,
+        "tag": "nu-14_Ar40__nuwro19_mono",
+        "channel": "nu-14_Ar40",
+        "label": "NuWro / 19.02.2 / LFG_RPA",
+        "kind": "grid",
+        "delta_log_i": 6.571476459503174,
+        "theta_shape": [
+          0.010267127305269241,
+          0.013124095275998116,
+          0.0030553247779607773,
+          0.009880466386675835
+        ],
+        "theta_shape_l2": 0.019611588549455484,
+        "n_knots": 120,
+        "rms_rel_err": 0.011126030863217857,
+        "max_abs_rel_err": 0.1374561208006625,
+        "mean_rel_err": -0.00176716441374116,
+        "integral_rel_err": -0.0001592272842034728
+      },
+      {
+        "world_idx": 31,
+        "tag": "nu-14_Ar40__nuwro25_mono",
+        "channel": "nu-14_Ar40",
+        "label": "NuWro / 25.3.1 / default",
+        "kind": "grid",
+        "delta_log_i": 6.560734272003174,
+        "theta_shape": [
+          0.011720765382051468,
+          0.00874052383005619,
+          0.0008767619729042053,
+          0.010486876592040062
+        ],
+        "theta_shape_l2": 0.018014338460756334,
+        "n_knots": 119,
+        "rms_rel_err": 0.009677211373575797,
+        "max_abs_rel_err": 0.04315482493388982,
+        "mean_rel_err": 0.0012657522551499949,
+        "integral_rel_err": 0.001132152371201771
+      },
+      {
+        "world_idx": 33,
+        "tag": "nu-14_Ar40__gibuu_mono",
+        "channel": "nu-14_Ar40",
+        "label": "GiBUU / 2025p1 / default",
+        "kind": "grid_cc",
+        "delta_log_i": 6.804928779602051,
+        "theta_shape": [
+          0.0036003589630126953,
+          0.017382415011525154,
+          0.006371103227138519,
+          0.006889736279845238
+        ],
+        "theta_shape_l2": 0.020079102535524626,
+        "n_knots": 109,
+        "rms_rel_err": 0.016963764733111963,
+        "max_abs_rel_err": 0.07431478658415751,
+        "mean_rel_err": 0.008179201549209862,
+        "integral_rel_err": 0.010079337587321978
+      },
+      {
+        "world_idx": 35,
+        "tag": "nu12_Ar40__nuis_g18_10a_mono",
+        "channel": "nu12_Ar40",
+        "label": "GENIE / 3.2.0 / G18_10a_NUISANCE",
+        "kind": "grid",
+        "delta_log_i": 7.462039947509766,
+        "theta_shape": [
+          0.004113117232918739,
+          0.007722111418843269,
+          -0.0011464115232229233,
+          0.007380368188023567
+        ],
+        "theta_shape_l2": 0.011503600832266881,
+        "n_knots": 120,
+        "rms_rel_err": 0.010661864881144,
+        "max_abs_rel_err": 0.06207356804157725,
+        "mean_rel_err": -0.0038123899413062103,
+        "integral_rel_err": -0.0047772400667545735
+      },
+      {
+        "world_idx": 39,
+        "tag": "nu12_Ar40__nuis_crpa21_mono",
+        "channel": "nu12_Ar40",
+        "label": "GENIE / 3.2.0 / CRPA21_04a",
+        "kind": "grid",
+        "delta_log_i": 7.481730937957764,
+        "theta_shape": [
+          0.003182901069521904,
+          0.007626557722687721,
+          0.00022832117974758148,
+          0.0074010081589221954
+        ],
+        "theta_shape_l2": 0.011096048587015362,
+        "n_knots": 113,
+        "rms_rel_err": 0.013828445521617883,
+        "max_abs_rel_err": 0.16108023485580472,
+        "mean_rel_err": -0.0020456393883260264,
+        "integral_rel_err": 0.0012398054013708865
+      },
+      {
+        "world_idx": 41,
+        "tag": "nu12_Ar40__neut580_mono",
+        "channel": "nu12_Ar40",
+        "label": "NEUT / 5.8.0 / default",
+        "kind": "grid",
+        "delta_log_i": 7.430785179138184,
+        "theta_shape": [
+          0.009687552228569984,
+          -0.0009554717689752579,
+          0.00042727217078208923,
+          0.006290530785918236
+        ],
+        "theta_shape_l2": 0.01159805731832232,
+        "n_knots": 113,
+        "rms_rel_err": 0.01683284602033813,
+        "max_abs_rel_err": 0.15531851347691317,
+        "mean_rel_err": 0.007525223541363832,
+        "integral_rel_err": 0.007475640004567583
+      },
+      {
+        "world_idx": 43,
+        "tag": "nu12_Ar40__neutdcc_mono",
+        "channel": "nu12_Ar40",
+        "label": "NEUT / 5.8.0 / DCC",
+        "kind": "grid",
+        "delta_log_i": 7.446138381958008,
+        "theta_shape": [
+          0.0057536885142326355,
+          0.006429368630051613,
+          -0.002520493231713772,
+          0.007160685956478119
+        ],
+        "theta_shape_l2": 0.011492172205389293,
+        "n_knots": 118,
+        "rms_rel_err": 0.016208959189088712,
+        "max_abs_rel_err": 0.22906687970182804,
+        "mean_rel_err": -0.004653125342260592,
+        "integral_rel_err": -0.0019631908396385406
+      },
+      {
+        "world_idx": 45,
+        "tag": "nu12_Ar40__nuwro19_mono",
+        "channel": "nu12_Ar40",
+        "label": "NuWro / 19.02.2 / LFG_RPA",
+        "kind": "grid",
+        "delta_log_i": 7.3705549240112305,
+        "theta_shape": [
+          0.0053822752088308334,
+          0.0018346719443798065,
+          0.001046367920935154,
+          0.002764742821455002
+        ],
+        "theta_shape_l2": 0.006408868563314315,
+        "n_knots": 116,
+        "rms_rel_err": 0.023906699308893654,
+        "max_abs_rel_err": 0.1800018052523192,
+        "mean_rel_err": -0.021547361392490867,
+        "integral_rel_err": -0.01945101504027139
+      },
+      {
+        "world_idx": 47,
+        "tag": "nu12_Ar40__nuwro25_mono",
+        "channel": "nu12_Ar40",
+        "label": "NuWro / 25.3.1 / default",
+        "kind": "grid",
+        "delta_log_i": 7.335566520690918,
+        "theta_shape": [
+          0.002079911530017853,
+          0.0026843082159757614,
+          -0.002271842211484909,
+          0.0037595871835947037
+        ],
+        "theta_shape_l2": 0.005552234270632893,
+        "n_knots": 117,
+        "rms_rel_err": 0.00935055679723565,
+        "max_abs_rel_err": 0.07694162126347004,
+        "mean_rel_err": 0.006713321270546024,
+        "integral_rel_err": 0.006931008965531483
+      },
+      {
+        "world_idx": 49,
+        "tag": "nu12_Ar40__gibuu_mono",
+        "channel": "nu12_Ar40",
+        "label": "GiBUU / 2025p1 / default",
+        "kind": "grid_cc",
+        "delta_log_i": 7.376326560974121,
+        "theta_shape": [
+          0.009030265733599663,
+          4.689954221248627e-05,
+          0.010311152786016464,
+          0.0007264148443937302
+        ],
+        "theta_shape_l2": 0.013725722170043173,
+        "n_knots": 117,
+        "rms_rel_err": 0.01672642033523988,
+        "max_abs_rel_err": 0.10815469923535544,
+        "mean_rel_err": 9.905279396111213e-05,
+        "integral_rel_err": -0.0014368269675607353
+      },
+      {
+        "world_idx": 51,
+        "tag": "nu-12_Ar40__nuis_g18_10a_mono",
+        "channel": "nu-12_Ar40",
+        "label": "GENIE / 3.2.0 / G18_10a_NUISANCE",
+        "kind": "grid",
+        "delta_log_i": 6.652741432189941,
+        "theta_shape": [
+          0.012864414602518082,
+          0.012434864416718483,
+          0.0043268464505672455,
+          0.012748884037137032
+        ],
+        "theta_shape_l2": 0.022391397020436347,
+        "n_knots": 116,
+        "rms_rel_err": 0.012118936410833826,
+        "max_abs_rel_err": 0.032293463848609635,
+        "mean_rel_err": 0.00898249400731322,
+        "integral_rel_err": 0.010224215406647629
+      },
+      {
+        "world_idx": 55,
+        "tag": "nu-12_Ar40__nuis_crpa21_mono",
+        "channel": "nu-12_Ar40",
+        "label": "GENIE / 3.2.0 / CRPA21_04a",
+        "kind": "grid",
+        "delta_log_i": 6.664733409881592,
+        "theta_shape": [
+          0.0116647370159626,
+          0.013282230123877525,
+          0.005315350368618965,
+          0.012859245762228966
+        ],
+        "theta_shape_l2": 0.0224965970277682,
+        "n_knots": 119,
+        "rms_rel_err": 0.016426112276142567,
+        "max_abs_rel_err": 0.039486865460963916,
+        "mean_rel_err": -0.011759221419363728,
+        "integral_rel_err": -0.007921193197086803
+      },
+      {
+        "world_idx": 57,
+        "tag": "nu-12_Ar40__neut580_mono",
+        "channel": "nu-12_Ar40",
+        "label": "NEUT / 5.8.0 / default",
+        "kind": "grid",
+        "delta_log_i": 6.562176704406738,
+        "theta_shape": [
+          0.017982568591833115,
+          0.0022447630763053894,
+          0.003419683314859867,
+          0.009733429178595543
+        ],
+        "theta_shape_l2": 0.020852952116604328,
+        "n_knots": 116,
+        "rms_rel_err": 0.019003159250343054,
+        "max_abs_rel_err": 0.21212684527966036,
+        "mean_rel_err": -0.011970970765787767,
+        "integral_rel_err": -0.01216901117472951
+      },
+      {
+        "world_idx": 59,
+        "tag": "nu-12_Ar40__neutdcc_mono",
+        "channel": "nu-12_Ar40",
+        "label": "NEUT / 5.8.0 / DCC",
+        "kind": "grid",
+        "delta_log_i": 6.649997711181641,
+        "theta_shape": [
+          0.015307441353797913,
+          0.005919324234127998,
+          -0.0021399660035967827,
+          0.0092682596296072
+        ],
+        "theta_shape_l2": 0.018969350311675254,
+        "n_knots": 116,
+        "rms_rel_err": 0.021272911554365344,
+        "max_abs_rel_err": 0.29581282196645814,
+        "mean_rel_err": 0.0014095193591112667,
+        "integral_rel_err": 0.0029551935520961596
+      },
+      {
+        "world_idx": 61,
+        "tag": "nu-12_Ar40__nuwro19_mono",
+        "channel": "nu-12_Ar40",
+        "label": "NuWro / 19.02.2 / LFG_RPA",
+        "kind": "grid",
+        "delta_log_i": 6.601862907409668,
+        "theta_shape": [
+          0.007392168045043945,
+          0.013279492035508156,
+          0.0027535250410437584,
+          0.009454922750592232
+        ],
+        "theta_shape_l2": 0.018109845982189218,
+        "n_knots": 119,
+        "rms_rel_err": 0.016141011760711307,
+        "max_abs_rel_err": 0.02611388609438974,
+        "mean_rel_err": 0.015227536785760583,
+        "integral_rel_err": 0.015551549290622198
+      },
+      {
+        "world_idx": 63,
+        "tag": "nu-12_Ar40__nuwro25_mono",
+        "channel": "nu-12_Ar40",
+        "label": "NuWro / 25.3.1 / default",
+        "kind": "grid",
+        "delta_log_i": 6.580621719360352,
+        "theta_shape": [
+          0.009116340428590775,
+          0.008665578439831734,
+          -0.00028309132903814316,
+          0.009049765765666962
+        ],
+        "theta_shape_l2": 0.01549768736363105,
+        "n_knots": 115,
+        "rms_rel_err": 0.011816947393686515,
+        "max_abs_rel_err": 0.08117554148794252,
+        "mean_rel_err": -0.0036185216026604454,
+        "integral_rel_err": -0.0004522475747082039
+      },
+      {
+        "world_idx": 65,
+        "tag": "nu-12_Ar40__gibuu_mono",
+        "channel": "nu-12_Ar40",
+        "label": "GiBUU / 2025p1 / default",
+        "kind": "grid_cc",
+        "delta_log_i": 6.79103422164917,
+        "theta_shape": [
+          0.005335492081940174,
+          0.012127401307225227,
+          0.0045932866632938385,
+          0.004334652796387672
+        ],
+        "theta_shape_l2": 0.014677494181888098,
+        "n_knots": 116,
+        "rms_rel_err": 0.021938101846539083,
+        "max_abs_rel_err": 0.30916262612459056,
+        "mean_rel_err": -0.011166247921555655,
+        "integral_rel_err": -0.01559705816164544
+      },
+      {
+        "world_idx": 67,
+        "tag": "nu14_C12__tuneA",
+        "channel": "nu14_C12",
+        "label": "GENIE / ours-G18_10a_02_11a-bank / G18_10a_02_11a",
+        "kind": "integral",
+        "delta_log_i": 6.22131872177124,
+        "theta_shape": [
+          -0.010622108355164528,
+          0.002157514914870262,
+          -0.0018842527642846107,
+          0.00011766515672206879
+        ],
+        "theta_shape_l2": 0.011002195693840587,
+        "rate_total_true_1e38": 490.37723258168097,
+        "rate_total_pred_1e38": 497.26565990920994,
+        "integral_rel_err": 0.014047200542454986,
+        "diag_binned_rms_rel_err": 0.05292720902123495,
+        "diag_binned_max_abs_rel_err": 0.12715354574336088
+      },
+      {
+        "world_idx": 68,
+        "tag": "nu14_C12__nuis_g18_10a_mono",
+        "channel": "nu14_C12",
+        "label": "GENIE / 3.2.0 / G18_10a_NUISANCE",
+        "kind": "grid",
+        "delta_log_i": 6.223160266876221,
+        "theta_shape": [
+          -0.011112555861473083,
+          0.0077529046684503555,
+          -0.004382120445370674,
+          0.00235789455473423
+        ],
+        "theta_shape_l2": 0.014434648416273258,
+        "n_knots": 95,
+        "rms_rel_err": 0.016867669299573184,
+        "max_abs_rel_err": 0.10848162854741972,
+        "mean_rel_err": -0.0011723799592557585,
+        "integral_rel_err": -0.006368533659922157
+      },
+      {
+        "world_idx": 72,
+        "tag": "nu14_C12__nuis_crpa21_mono",
+        "channel": "nu14_C12",
+        "label": "GENIE / 3.2.0 / CRPA21_04a",
+        "kind": "grid",
+        "delta_log_i": 6.238786697387695,
+        "theta_shape": [
+          -0.010912150144577026,
+          0.007912306115031242,
+          -0.0023296326398849487,
+          0.0026290714740753174
+        ],
+        "theta_shape_l2": 0.013929063640042968,
+        "n_knots": 95,
+        "rms_rel_err": 0.009562400447681231,
+        "max_abs_rel_err": 0.02843565331868618,
+        "mean_rel_err": -0.006075724696405728,
+        "integral_rel_err": -0.0077455644171610825
+      },
+      {
+        "world_idx": 74,
+        "tag": "nu14_C12__neut580_mono",
+        "channel": "nu14_C12",
+        "label": "NEUT / 5.8.0 / default",
+        "kind": "grid",
+        "delta_log_i": 6.187946319580078,
+        "theta_shape": [
+          0.0013511031866073608,
+          -0.0036276858299970627,
+          0.002477711997926235,
+          0.003063281998038292
+        ],
+        "theta_shape_l2": 0.005523435312031375,
+        "n_knots": 96,
+        "rms_rel_err": 0.010048788724064488,
+        "max_abs_rel_err": 0.05311698258471326,
+        "mean_rel_err": -0.003173634359575285,
+        "integral_rel_err": -0.004459168567085222
+      },
+      {
+        "world_idx": 76,
+        "tag": "nu14_C12__neutdcc_mono",
+        "channel": "nu14_C12",
+        "label": "NEUT / 5.8.0 / DCC",
+        "kind": "grid",
+        "delta_log_i": 6.228937149047852,
+        "theta_shape": [
+          -0.0025815218687057495,
+          0.004278527572751045,
+          0.0010088365525007248,
+          0.0050215162336826324
+        ],
+        "theta_shape_l2": 0.007155657190237437,
+        "n_knots": 95,
+        "rms_rel_err": 0.012571437118732565,
+        "max_abs_rel_err": 0.0588783540207416,
+        "mean_rel_err": 0.005530387560843513,
+        "integral_rel_err": 0.003840042995959263
+      },
+      {
+        "world_idx": 78,
+        "tag": "nu14_C12__nuwro19_mono",
+        "channel": "nu14_C12",
+        "label": "NuWro / 19.02.2 / LFG_RPA",
+        "kind": "grid",
+        "delta_log_i": 6.127173900604248,
+        "theta_shape": [
+          -0.002991609275341034,
+          -0.0004991088062524796,
+          0.0011816713958978653,
+          -0.0012420322746038437
+        ],
+        "theta_shape_l2": 0.003483938448914689,
+        "n_knots": 96,
+        "rms_rel_err": 0.022558028388412747,
+        "max_abs_rel_err": 0.03323911174317346,
+        "mean_rel_err": -0.02096632469539536,
+        "integral_rel_err": -0.023022616829654993
+      },
+      {
+        "world_idx": 80,
+        "tag": "nu14_C12__nuwro25_mono",
+        "channel": "nu14_C12",
+        "label": "NuWro / 25.3.1 / default",
+        "kind": "grid",
+        "delta_log_i": 6.104707717895508,
+        "theta_shape": [
+          -0.010062670335173607,
+          0.006983766332268715,
+          -0.0002711815759539604,
+          0.002438751980662346
+        ],
+        "theta_shape_l2": 0.012492052558664422,
+        "n_knots": 93,
+        "rms_rel_err": 0.01875798000755772,
+        "max_abs_rel_err": 0.0566179326144689,
+        "mean_rel_err": 0.016059836966556894,
+        "integral_rel_err": 0.014744594190075112
+      },
+      {
+        "world_idx": 82,
+        "tag": "nu14_C12__gibuu_mono",
+        "channel": "nu14_C12",
+        "label": "GiBUU / 2025p1 / default",
+        "kind": "grid_cc",
+        "delta_log_i": 6.217801094055176,
+        "theta_shape": [
+          -0.012800086289644241,
+          0.013373540714383125,
+          0.015328262001276016,
+          0.005509296432137489
+        ],
+        "theta_shape_l2": 0.02465769176988241,
+        "n_knots": 96,
+        "rms_rel_err": 0.013233176862463107,
+        "max_abs_rel_err": 0.07144775257396552,
+        "mean_rel_err": 0.007637560337074864,
+        "integral_rel_err": 0.007260856315764337
+      },
+      {
+        "world_idx": 83,
+        "tag": "nu-14_C12__nuis_g18_10a_mono",
+        "channel": "nu-14_C12",
+        "label": "GENIE / 3.2.0 / G18_10a_NUISANCE",
+        "kind": "grid",
+        "delta_log_i": 5.463737487792969,
+        "theta_shape": [
+          0.006052415817975998,
+          0.006414879113435745,
+          0.0017752200365066528,
+          0.005865519866347313
+        ],
+        "theta_shape_l2": 0.01073955961640001,
+        "n_knots": 96,
+        "rms_rel_err": 0.00660108356842695,
+        "max_abs_rel_err": 0.03225442116399528,
+        "mean_rel_err": 0.0029101363320892725,
+        "integral_rel_err": 0.0020525859703170064
+      },
+      {
+        "world_idx": 87,
+        "tag": "nu-14_C12__nuis_crpa21_mono",
+        "channel": "nu-14_C12",
+        "label": "GENIE / 3.2.0 / CRPA21_04a",
+        "kind": "grid",
+        "delta_log_i": 5.4953179359436035,
+        "theta_shape": [
+          0.004925023764371872,
+          0.009285034611821175,
+          0.0028488319367170334,
+          0.006682349368929863
+        ],
+        "theta_shape_l2": 0.012776437817891227,
+        "n_knots": 92,
+        "rms_rel_err": 0.01068127298502786,
+        "max_abs_rel_err": 0.04726101400006134,
+        "mean_rel_err": 0.005136486228509763,
+        "integral_rel_err": 0.00485622110382799
+      },
+      {
+        "world_idx": 89,
+        "tag": "nu-14_C12__neut580_mono",
+        "channel": "nu-14_C12",
+        "label": "NEUT / 5.8.0 / default",
+        "kind": "grid",
+        "delta_log_i": 5.356376647949219,
+        "theta_shape": [
+          0.016100268810987473,
+          -0.004547933116555214,
+          0.007804090157151222,
+          0.007260305806994438
+        ],
+        "theta_shape_l2": 0.019837293540469106,
+        "n_knots": 93,
+        "rms_rel_err": 0.017996168490421967,
+        "max_abs_rel_err": 0.03205794431219898,
+        "mean_rel_err": 0.01613815294547915,
+        "integral_rel_err": 0.015142644950701887
+      },
+      {
+        "world_idx": 91,
+        "tag": "nu-14_C12__neutdcc_mono",
+        "channel": "nu-14_C12",
+        "label": "NEUT / 5.8.0 / DCC",
+        "kind": "grid",
+        "delta_log_i": 5.416152000427246,
+        "theta_shape": [
+          0.010266046971082687,
+          0.003214072436094284,
+          0.004171043634414673,
+          0.008116817101836205
+        ],
+        "theta_shape_l2": 0.014106817745394917,
+        "n_knots": 96,
+        "rms_rel_err": 0.014268917896879325,
+        "max_abs_rel_err": 0.09819621757580604,
+        "mean_rel_err": -0.006483603272131391,
+        "integral_rel_err": -0.006892298013658908
+      },
+      {
+        "world_idx": 93,
+        "tag": "nu-14_C12__nuwro19_mono",
+        "channel": "nu-14_C12",
+        "label": "NuWro / 19.02.2 / LFG_RPA",
+        "kind": "grid",
+        "delta_log_i": 5.395902156829834,
+        "theta_shape": [
+          0.004303209483623505,
+          0.004265626892447472,
+          0.0030442234128713608,
+          0.0032115522772073746
+        ],
+        "theta_shape_l2": 0.007502969336351334,
+        "n_knots": 94,
+        "rms_rel_err": 0.011881675189500255,
+        "max_abs_rel_err": 0.029859939718439425,
+        "mean_rel_err": 0.010207097501657502,
+        "integral_rel_err": 0.008978591666942658
+      },
+      {
+        "world_idx": 95,
+        "tag": "nu-14_C12__nuwro25_mono",
+        "channel": "nu-14_C12",
+        "label": "NuWro / 25.3.1 / default",
+        "kind": "grid",
+        "delta_log_i": 5.383795261383057,
+        "theta_shape": [
+          -0.0021224506199359894,
+          0.011592896655201912,
+          0.00029498524963855743,
+          0.005811993032693863
+        ],
+        "theta_shape_l2": 0.013144060590313963,
+        "n_knots": 95,
+        "rms_rel_err": 0.00952032259496663,
+        "max_abs_rel_err": 0.050300639030429355,
+        "mean_rel_err": 0.0020573902946380888,
+        "integral_rel_err": 0.0003081589560935649
+      },
+      {
+        "world_idx": 97,
+        "tag": "nu-14_C12__gibuu_mono",
+        "channel": "nu-14_C12",
+        "label": "GiBUU / 2025p1 / default",
+        "kind": "grid_cc",
+        "delta_log_i": 5.656651020050049,
+        "theta_shape": [
+          -0.008258379995822906,
+          0.01680883951485157,
+          0.008979745209217072,
+          0.0050185490399599075
+        ],
+        "theta_shape_l2": 0.021367254958940866,
+        "n_knots": 95,
+        "rms_rel_err": 0.015747586349966165,
+        "max_abs_rel_err": 0.08503341599416901,
+        "mean_rel_err": -0.0029411173251481315,
+        "integral_rel_err": 0.0035688337892367567
+      },
+      {
+        "world_idx": 98,
+        "tag": "nu12_C12__nuis_g18_10a_mono",
+        "channel": "nu12_C12",
+        "label": "GENIE / 3.2.0 / G18_10a_NUISANCE",
+        "kind": "grid",
+        "delta_log_i": 6.248464107513428,
+        "theta_shape": [
+          -0.011456338688731194,
+          0.011306071653962135,
+          -0.001878867857158184,
+          0.003900976851582527
+        ],
+        "theta_shape_l2": 0.016668014795310514,
+        "n_knots": 60,
+        "rms_rel_err": 0.003143102543083474,
+        "max_abs_rel_err": 0.0051566332165208905,
+        "mean_rel_err": -0.001367107528735226,
+        "integral_rel_err": -0.0018565260943464194
+      },
+      {
+        "world_idx": 99,
+        "tag": "nu12_C12__nuis_crpa21_mono",
+        "channel": "nu12_C12",
+        "label": "GENIE / 3.2.0 / CRPA21_04a",
+        "kind": "grid",
+        "delta_log_i": 6.273184776306152,
+        "theta_shape": [
+          -0.010584190487861633,
+          0.010086623951792717,
+          0.00021824054419994354,
+          0.0034188423305749893
+        ],
+        "theta_shape_l2": 0.015016696802049487,
+        "n_knots": 60,
+        "rms_rel_err": 0.007626600310120372,
+        "max_abs_rel_err": 0.012753746701727561,
+        "mean_rel_err": 0.007219942006639751,
+        "integral_rel_err": 0.006878866474946207
+      },
+      {
+        "world_idx": 100,
+        "tag": "nu12_C12__neut580_mono",
+        "channel": "nu12_C12",
+        "label": "NEUT / 5.8.0 / default",
+        "kind": "grid",
+        "delta_log_i": 6.200184345245361,
+        "theta_shape": [
+          0.007046321406960487,
+          -0.007893890142440796,
+          0.0031046979129314423,
+          0.0023164767771959305
+        ],
+        "theta_shape_l2": 0.01126806819028721,
+        "n_knots": 60,
+        "rms_rel_err": 0.0019010218458285506,
+        "max_abs_rel_err": 0.005586361670992906,
+        "mean_rel_err": 0.0010598273738380395,
+        "integral_rel_err": 0.000833508249508606
+      },
+      {
+        "world_idx": 101,
+        "tag": "nu12_C12__neutdcc_mono",
+        "channel": "nu12_C12",
+        "label": "NEUT / 5.8.0 / DCC",
+        "kind": "grid",
+        "delta_log_i": 6.2187066078186035,
+        "theta_shape": [
+          0.002812938764691353,
+          1.1846423149108887e-06,
+          0.000556659884750843,
+          0.0036231037229299545
+        ],
+        "theta_shape_l2": 0.0046205385737682625,
+        "n_knots": 60,
+        "rms_rel_err": 0.01206637254981999,
+        "max_abs_rel_err": 0.014833623011180085,
+        "mean_rel_err": -0.011945650932433662,
+        "integral_rel_err": -0.011818521752487937
+      },
+      {
+        "world_idx": 102,
+        "tag": "nu12_C12__nuwro19_mono",
+        "channel": "nu12_C12",
+        "label": "NuWro / 19.02.2 / LFG_RPA",
+        "kind": "grid",
+        "delta_log_i": 6.173695087432861,
+        "theta_shape": [
+          -0.0016727782785892487,
+          -6.622821092605591e-05,
+          0.003935551270842552,
+          0.00021305494010448456
+        ],
+        "theta_shape_l2": 0.004282117415272009,
+        "n_knots": 60,
+        "rms_rel_err": 0.012126350366443718,
+        "max_abs_rel_err": 0.014547169110505598,
+        "mean_rel_err": 0.01203615639354895,
+        "integral_rel_err": 0.01210877897548877
+      },
+      {
+        "world_idx": 103,
+        "tag": "nu12_C12__nuwro25_mono",
+        "channel": "nu12_C12",
+        "label": "NuWro / 25.3.1 / default",
+        "kind": "grid",
+        "delta_log_i": 6.102261066436768,
+        "theta_shape": [
+          -0.008445162326097488,
+          0.004551989957690239,
+          -0.0005208496004343033,
+          0.0012930762022733688
+        ],
+        "theta_shape_l2": 0.009694571143697251,
+        "n_knots": 60,
+        "rms_rel_err": 0.0036258582350016293,
+        "max_abs_rel_err": 0.011475301288285075,
+        "mean_rel_err": -9.146120526758484e-05,
+        "integral_rel_err": -0.0006655827943853856
+      },
+      {
+        "world_idx": 104,
+        "tag": "nu12_C12__gibuu_mono",
+        "channel": "nu12_C12",
+        "label": "GiBUU / 2025p1 / default",
+        "kind": "grid_cc",
+        "delta_log_i": 6.202695846557617,
+        "theta_shape": [
+          -0.011531548574566841,
+          0.01310889981687069,
+          0.015980804339051247,
+          0.005543410778045654
+        ],
+        "theta_shape_l2": 0.024309162414890787,
+        "n_knots": 60,
+        "rms_rel_err": 0.005787773052567326,
+        "max_abs_rel_err": 0.014843086860888685,
+        "mean_rel_err": -0.00026545291957994654,
+        "integral_rel_err": -0.0008705863453153196
+      },
+      {
+        "world_idx": 105,
+        "tag": "nu-12_C12__nuis_g18_10a_mono",
+        "channel": "nu-12_C12",
+        "label": "GENIE / 3.2.0 / G18_10a_NUISANCE",
+        "kind": "grid",
+        "delta_log_i": 5.468323707580566,
+        "theta_shape": [
+          0.002423059195280075,
+          0.007775353267788887,
+          8.077360689640045e-05,
+          0.004779450595378876
+        ],
+        "theta_shape_l2": 0.009443357807050688,
+        "n_knots": 60,
+        "rms_rel_err": 0.005288518002248955,
+        "max_abs_rel_err": 0.007854983547429228,
+        "mean_rel_err": -0.004841211322539498,
+        "integral_rel_err": -0.004898370854660949
+      },
+      {
+        "world_idx": 106,
+        "tag": "nu-12_C12__nuis_crpa21_mono",
+        "channel": "nu-12_C12",
+        "label": "GENIE / 3.2.0 / CRPA21_04a",
+        "kind": "grid",
+        "delta_log_i": 5.485429286956787,
+        "theta_shape": [
+          0.003364384174346924,
+          0.007712254300713539,
+          0.0012915749102830887,
+          0.004901288077235222
+        ],
+        "theta_shape_l2": 0.00982286810643365,
+        "n_knots": 60,
+        "rms_rel_err": 0.014922895303474898,
+        "max_abs_rel_err": 0.01879749273542262,
+        "mean_rel_err": -0.014451344819330471,
+        "integral_rel_err": -0.013712385818378883
+      },
+      {
+        "world_idx": 107,
+        "tag": "nu-12_C12__neut580_mono",
+        "channel": "nu-12_C12",
+        "label": "NEUT / 5.8.0 / default",
+        "kind": "grid",
+        "delta_log_i": 5.351704120635986,
+        "theta_shape": [
+          0.014769840985536575,
+          -0.006163300946354866,
+          0.006850820034742355,
+          0.00566566176712513
+        ],
+        "theta_shape_l2": 0.018307592405919067,
+        "n_knots": 60,
+        "rms_rel_err": 0.009280520470113436,
+        "max_abs_rel_err": 0.013985603866890607,
+        "mean_rel_err": -0.008703644102229123,
+        "integral_rel_err": -0.00902914529969425
+      },
+      {
+        "world_idx": 108,
+        "tag": "nu-12_C12__neutdcc_mono",
+        "channel": "nu-12_C12",
+        "label": "NEUT / 5.8.0 / DCC",
+        "kind": "grid",
+        "delta_log_i": 5.448258876800537,
+        "theta_shape": [
+          0.009573370218276978,
+          0.0006761457771062851,
+          0.002485053613781929,
+          0.006039554253220558
+        ],
+        "theta_shape_l2": 0.011608544158896774,
+        "n_knots": 60,
+        "rms_rel_err": 0.010753027472508732,
+        "max_abs_rel_err": 0.01603556926330917,
+        "mean_rel_err": 0.010518517923387477,
+        "integral_rel_err": 0.010635944401670702
+      },
+      {
+        "world_idx": 109,
+        "tag": "nu-12_C12__nuwro19_mono",
+        "channel": "nu-12_C12",
+        "label": "NuWro / 19.02.2 / LFG_RPA",
+        "kind": "grid",
+        "delta_log_i": 5.424375534057617,
+        "theta_shape": [
+          -0.001622900366783142,
+          0.010235453024506569,
+          0.004237126559019089,
+          0.005201594904065132
+        ],
+        "theta_shape_l2": 0.012345368979521302,
+        "n_knots": 60,
+        "rms_rel_err": 0.012573512422146514,
+        "max_abs_rel_err": 0.017955986017406455,
+        "mean_rel_err": 0.012437478424570277,
+        "integral_rel_err": 0.012539395813450031
+      },
+      {
+        "world_idx": 110,
+        "tag": "nu-12_C12__nuwro25_mono",
+        "channel": "nu-12_C12",
+        "label": "NuWro / 25.3.1 / default",
+        "kind": "grid",
+        "delta_log_i": 5.401240348815918,
+        "theta_shape": [
+          -0.0022098273038864136,
+          0.009933220222592354,
+          0.0017553959041833878,
+          0.005947563797235489
+        ],
+        "theta_shape_l2": 0.011916674477643904,
+        "n_knots": 60,
+        "rms_rel_err": 0.004430929449577416,
+        "max_abs_rel_err": 0.008864975520796292,
+        "mean_rel_err": -0.0031389105349572534,
+        "integral_rel_err": -0.0026834682703513386
+      },
+      {
+        "world_idx": 111,
+        "tag": "nu-12_C12__gibuu_mono",
+        "channel": "nu-12_C12",
+        "label": "GiBUU / 2025p1 / default",
+        "kind": "grid_cc",
+        "delta_log_i": 5.645194053649902,
+        "theta_shape": [
+          -0.005241628736257553,
+          0.009939813986420631,
+          0.007470954209566116,
+          0.00265703909099102
+        ],
+        "theta_shape_l2": 0.013753166450890218,
+        "n_knots": 60,
+        "rms_rel_err": 0.006682560645005834,
+        "max_abs_rel_err": 0.01601807175634153,
+        "mean_rel_err": -0.0017809834823999892,
+        "integral_rel_err": -0.0012045709737071506
+      },
+      {
+        "world_idx": 112,
+        "tag": "nu14_O16__nuis_g18_10a_mono",
+        "channel": "nu14_O16",
+        "label": "GENIE / 3.2.0 / G18_10a_NUISANCE",
+        "kind": "grid",
+        "delta_log_i": 6.518101215362549,
+        "theta_shape": [
+          -0.0006479769945144653,
+          0.00681718997657299,
+          -0.0014859968796372414,
+          0.004406534135341644
+        ],
+        "theta_shape_l2": 0.0082776616972627,
+        "n_knots": 110,
+        "rms_rel_err": 0.007979707907626143,
+        "max_abs_rel_err": 0.04462093088968533,
+        "mean_rel_err": -0.0035961271332262197,
+        "integral_rel_err": -0.0046290118796390315
+      },
+      {
+        "world_idx": 116,
+        "tag": "nu14_O16__nuis_crpa21_mono",
+        "channel": "nu14_O16",
+        "label": "GENIE / 3.2.0 / CRPA21_04a",
+        "kind": "grid",
+        "delta_log_i": 6.548994541168213,
+        "theta_shape": [
+          -0.0029809772968292236,
+          0.010203765705227852,
+          0.0005854722112417221,
+          0.005237661302089691
+        ],
+        "theta_shape_l2": 0.01186502987088273,
+        "n_knots": 120,
+        "rms_rel_err": 0.008780589212941104,
+        "max_abs_rel_err": 0.04178710994853074,
+        "mean_rel_err": 0.0036855814813183015,
+        "integral_rel_err": 0.005359993797664288
+      },
+      {
+        "world_idx": 118,
+        "tag": "nu14_O16__neut580_mono",
+        "channel": "nu14_O16",
+        "label": "NEUT / 5.8.0 / default",
+        "kind": "grid",
+        "delta_log_i": 6.430694103240967,
+        "theta_shape": [
+          0.03154567629098892,
+          -0.020987218245863914,
+          0.013893885537981987,
+          0.0013949796557426453
+        ],
+        "theta_shape_l2": 0.0403804289964565,
+        "n_knots": 115,
+        "rms_rel_err": 0.02211094476909712,
+        "max_abs_rel_err": 0.09773961989018096,
+        "mean_rel_err": -0.01388836667355088,
+        "integral_rel_err": -0.009493147883897853
+      },
+      {
+        "world_idx": 120,
+        "tag": "nu14_O16__neutdcc_mono",
+        "channel": "nu14_O16",
+        "label": "NEUT / 5.8.0 / DCC",
+        "kind": "grid",
+        "delta_log_i": 6.491911888122559,
+        "theta_shape": [
+          0.020022548735141754,
+          -0.00877452827990055,
+          0.010932471603155136,
+          0.004306649789214134
+        ],
+        "theta_shape_l2": 0.02481856104101591,
+        "n_knots": 117,
+        "rms_rel_err": 0.019085492715948487,
+        "max_abs_rel_err": 0.13916978582282633,
+        "mean_rel_err": 0.005516282291609369,
+        "integral_rel_err": 0.00893537887512509
+      },
+      {
+        "world_idx": 122,
+        "tag": "nu14_O16__nuwro19_mono",
+        "channel": "nu14_O16",
+        "label": "NuWro / 19.02.2 / LFG_RPA",
+        "kind": "grid",
+        "delta_log_i": 6.443647384643555,
+        "theta_shape": [
+          0.0011191293597221375,
+          -0.0017658155411481857,
+          0.0007029436528682709,
+          -0.0002149399369955063
+        ],
+        "theta_shape_l2": 0.002216051444523787,
+        "n_knots": 118,
+        "rms_rel_err": 0.010066183988513933,
+        "max_abs_rel_err": 0.04054965453027934,
+        "mean_rel_err": 0.009084118601991728,
+        "integral_rel_err": 0.008776218978306641
+      },
+      {
+        "world_idx": 124,
+        "tag": "nu14_O16__nuwro25_mono",
+        "channel": "nu14_O16",
+        "label": "NuWro / 25.3.1 / default",
+        "kind": "grid",
+        "delta_log_i": 6.38922643661499,
+        "theta_shape": [
+          -0.004260769113898277,
+          0.004311041906476021,
+          -0.00033584143966436386,
+          0.0030781906098127365
+        ],
+        "theta_shape_l2": 0.006806414817235065,
+        "n_knots": 115,
+        "rms_rel_err": 0.014048183307325058,
+        "max_abs_rel_err": 0.058637381001443965,
+        "mean_rel_err": 0.011993824432694897,
+        "integral_rel_err": 0.01268428116875768
+      },
+      {
+        "world_idx": 126,
+        "tag": "nu14_O16__gibuu_mono",
+        "channel": "nu14_O16",
+        "label": "GiBUU / 2025p1 / default",
+        "kind": "grid_cc",
+        "delta_log_i": 6.49151611328125,
+        "theta_shape": [
+          -0.004662163555622101,
+          0.008326487615704536,
+          0.017387405037879944,
+          0.0060334596782922745
+        ],
+        "theta_shape_l2": 0.02073139297477918,
+        "n_knots": 96,
+        "rms_rel_err": 0.010097685014907286,
+        "max_abs_rel_err": 0.0566923177688452,
+        "mean_rel_err": -0.0029412708629945094,
+        "integral_rel_err": 0.00030276983064823584
+      },
+      {
+        "world_idx": 128,
+        "tag": "nu-14_O16__nuis_g18_10a_mono",
+        "channel": "nu-14_O16",
+        "label": "GENIE / 3.2.0 / G18_10a_NUISANCE",
+        "kind": "grid",
+        "delta_log_i": 5.733028888702393,
+        "theta_shape": [
+          0.020927850157022476,
+          -9.872950613498688e-05,
+          0.004063142463564873,
+          0.005939478054642677
+        ],
+        "theta_shape_l2": 0.022130774635131353,
+        "n_knots": 108,
+        "rms_rel_err": 0.013774995131453041,
+        "max_abs_rel_err": 0.08464921418753583,
+        "mean_rel_err": -0.004263260021130544,
+        "integral_rel_err": -0.0027845984026220213
+      },
+      {
+        "world_idx": 132,
+        "tag": "nu-14_O16__nuis_crpa21_mono",
+        "channel": "nu-14_O16",
+        "label": "GENIE / 3.2.0 / CRPA21_04a",
+        "kind": "grid",
+        "delta_log_i": 5.777851104736328,
+        "theta_shape": [
+          0.019809551537036896,
+          0.0027911141514778137,
+          0.005031222477555275,
+          0.006794895976781845
+        ],
+        "theta_shape_l2": 0.02171848202013769,
+        "n_knots": 114,
+        "rms_rel_err": 0.014138114524148442,
+        "max_abs_rel_err": 0.0795215664424943,
+        "mean_rel_err": 0.0071008784147147406,
+        "integral_rel_err": 0.011305644454311323
+      },
+      {
+        "world_idx": 134,
+        "tag": "nu-14_O16__neut580_mono",
+        "channel": "nu-14_O16",
+        "label": "NEUT / 5.8.0 / default",
+        "kind": "grid",
+        "delta_log_i": 5.581968307495117,
+        "theta_shape": [
+          0.06834102421998978,
+          -0.04634391516447067,
+          0.020174382254481316,
+          -0.0030929110944271088
+        ],
+        "theta_shape_l2": 0.08505777955364721,
+        "n_knots": 115,
+        "rms_rel_err": 0.029504800715462163,
+        "max_abs_rel_err": 0.2575001822130276,
+        "mean_rel_err": 0.019629658170191196,
+        "integral_rel_err": 0.014018307562067678
+      },
+      {
+        "world_idx": 136,
+        "tag": "nu-14_O16__neutdcc_mono",
+        "channel": "nu-14_O16",
+        "label": "NEUT / 5.8.0 / DCC",
+        "kind": "grid",
+        "delta_log_i": 5.660146713256836,
+        "theta_shape": [
+          0.05464477092027664,
+          -0.03220030665397644,
+          0.016383904963731766,
+          0.00047679804265499115
+        ],
+        "theta_shape_l2": 0.06551007873429633,
+        "n_knots": 117,
+        "rms_rel_err": 0.025984868946378987,
+        "max_abs_rel_err": 0.17043545183621547,
+        "mean_rel_err": -0.002948045708007463,
+        "integral_rel_err": -0.009752324947836712
+      },
+      {
+        "world_idx": 138,
+        "tag": "nu-14_O16__nuwro19_mono",
+        "channel": "nu-14_O16",
+        "label": "NuWro / 19.02.2 / LFG_RPA",
+        "kind": "grid",
+        "delta_log_i": 5.664333343505859,
+        "theta_shape": [
+          0.012256216257810593,
+          -0.0003883782774209976,
+          0.003363913856446743,
+          0.0030683614313602448
+        ],
+        "theta_shape_l2": 0.013080383516993936,
+        "n_knots": 116,
+        "rms_rel_err": 0.00955153212297683,
+        "max_abs_rel_err": 0.04786451998638701,
+        "mean_rel_err": -0.00677501205446147,
+        "integral_rel_err": -0.00522294569978173
+      },
+      {
+        "world_idx": 140,
+        "tag": "nu-14_O16__nuwro25_mono",
+        "channel": "nu-14_O16",
+        "label": "NuWro / 25.3.1 / default",
+        "kind": "grid",
+        "delta_log_i": 5.661174774169922,
+        "theta_shape": [
+          0.005177885293960571,
+          0.006248943507671356,
+          5.148351192474365e-06,
+          0.005223596468567848
+        ],
+        "theta_shape_l2": 0.00965120602056736,
+        "n_knots": 115,
+        "rms_rel_err": 0.012629933357443798,
+        "max_abs_rel_err": 0.0415163942240396,
+        "mean_rel_err": -0.010112237689494794,
+        "integral_rel_err": -0.00842011594372355
+      },
+      {
+        "world_idx": 142,
+        "tag": "nu-14_O16__gibuu_mono",
+        "channel": "nu-14_O16",
+        "label": "GiBUU / 2025p1 / default",
+        "kind": "grid_cc",
+        "delta_log_i": 5.924179553985596,
+        "theta_shape": [
+          0.004588805139064789,
+          0.00863846205174923,
+          0.013346215710043907,
+          0.006236571818590164
+        ],
+        "theta_shape_l2": 0.01768322541425276,
+        "n_knots": 95,
+        "rms_rel_err": 0.016971511653101887,
+        "max_abs_rel_err": 0.08387337320770066,
+        "mean_rel_err": -0.004978317861570508,
+        "integral_rel_err": -0.0001861935887627821
+      },
+      {
+        "world_idx": 144,
+        "tag": "nu12_O16__nuis_g18_10a_mono",
+        "channel": "nu12_O16",
+        "label": "GENIE / 3.2.0 / G18_10a_NUISANCE",
+        "kind": "grid",
+        "delta_log_i": 6.543399333953857,
+        "theta_shape": [
+          0.000922124832868576,
+          0.008043387904763222,
+          0.0011646067723631859,
+          0.0054604969918727875
+        ],
+        "theta_shape_l2": 0.009834619439834474,
+        "n_knots": 118,
+        "rms_rel_err": 0.008264638753695963,
+        "max_abs_rel_err": 0.05570186912791218,
+        "mean_rel_err": 0.005831997005614413,
+        "integral_rel_err": 0.00503865742162179
+      },
+      {
+        "world_idx": 148,
+        "tag": "nu12_O16__nuis_crpa21_mono",
+        "channel": "nu12_O16",
+        "label": "GENIE / 3.2.0 / CRPA21_04a",
+        "kind": "grid",
+        "delta_log_i": 6.561762809753418,
+        "theta_shape": [
+          -0.001603495329618454,
+          0.011225434020161629,
+          0.0033962074667215347,
+          0.0058423373848199844
+        ],
+        "theta_shape_l2": 0.013200329446199083,
+        "n_knots": 116,
+        "rms_rel_err": 0.007750004245416916,
+        "max_abs_rel_err": 0.032403234819311136,
+        "mean_rel_err": 0.0036955982041414715,
+        "integral_rel_err": 0.003874261706234048
+      },
+      {
+        "world_idx": 150,
+        "tag": "nu12_O16__neut580_mono",
+        "channel": "nu12_O16",
+        "label": "NEUT / 5.8.0 / default",
+        "kind": "grid",
+        "delta_log_i": 6.435611724853516,
+        "theta_shape": [
+          0.034861791878938675,
+          -0.024627193808555603,
+          0.015440601855516434,
+          -5.869567394256592e-05
+        ],
+        "theta_shape_l2": 0.04539007423145848,
+        "n_knots": 114,
+        "rms_rel_err": 0.02302709891205003,
+        "max_abs_rel_err": 0.12163331262594015,
+        "mean_rel_err": -0.018087427244106773,
+        "integral_rel_err": -0.014946441542060518
+      },
+      {
+        "world_idx": 152,
+        "tag": "nu12_O16__neutdcc_mono",
+        "channel": "nu12_O16",
+        "label": "NEUT / 5.8.0 / DCC",
+        "kind": "grid",
+        "delta_log_i": 6.518764972686768,
+        "theta_shape": [
+          0.02337251417338848,
+          -0.011227527633309364,
+          0.012918751686811447,
+          0.003526231274008751
+        ],
+        "theta_shape_l2": 0.02918321859708524,
+        "n_knots": 118,
+        "rms_rel_err": 0.026623897577370135,
+        "max_abs_rel_err": 0.08425056717818255,
+        "mean_rel_err": 0.022695115907804368,
+        "integral_rel_err": 0.02605621939011952
+      },
+      {
+        "world_idx": 154,
+        "tag": "nu12_O16__nuwro19_mono",
+        "channel": "nu12_O16",
+        "label": "NuWro / 19.02.2 / LFG_RPA",
+        "kind": "grid",
+        "delta_log_i": 6.440014362335205,
+        "theta_shape": [
+          -0.00044457241892814636,
+          0.0028993282467126846,
+          0.004693116992712021,
+          0.0022746380418539047
+        ],
+        "theta_shape_l2": 0.0059835670169714784,
+        "n_knots": 116,
+        "rms_rel_err": 0.012079468218899414,
+        "max_abs_rel_err": 0.02728515995918864,
+        "mean_rel_err": -0.00872863173740294,
+        "integral_rel_err": -0.011913014882993676
+      },
+      {
+        "world_idx": 156,
+        "tag": "nu12_O16__nuwro25_mono",
+        "channel": "nu12_O16",
+        "label": "NuWro / 25.3.1 / default",
+        "kind": "grid",
+        "delta_log_i": 6.376641273498535,
+        "theta_shape": [
+          -0.0015027262270450592,
+          6.025843322277069e-05,
+          -0.0008715726435184479,
+          0.000882396474480629
+        ],
+        "theta_shape_l2": 0.0019493792866779724,
+        "n_knots": 117,
+        "rms_rel_err": 0.012460754528871389,
+        "max_abs_rel_err": 0.037987713832789274,
+        "mean_rel_err": -0.01158841551327371,
+        "integral_rel_err": -0.011824490362257746
+      },
+      {
+        "world_idx": 158,
+        "tag": "nu12_O16__gibuu_mono",
+        "channel": "nu12_O16",
+        "label": "GiBUU / 2025p1 / default",
+        "kind": "grid_cc",
+        "delta_log_i": 6.488645553588867,
+        "theta_shape": [
+          -0.0013407766819000244,
+          0.006828879937529564,
+          0.019082967191934586,
+          0.006289711222052574
+        ],
+        "theta_shape_l2": 0.02126385165996947,
+        "n_knots": 112,
+        "rms_rel_err": 0.013795263594357794,
+        "max_abs_rel_err": 0.11064915595866398,
+        "mean_rel_err": 0.0036079203494989707,
+        "integral_rel_err": 0.0024166174552270746
+      },
+      {
+        "world_idx": 160,
+        "tag": "nu-12_O16__nuis_g18_10a_mono",
+        "channel": "nu-12_O16",
+        "label": "GENIE / 3.2.0 / G18_10a_NUISANCE",
+        "kind": "grid",
+        "delta_log_i": 5.7557244300842285,
+        "theta_shape": [
+          0.01790342852473259,
+          0.002227386459708214,
+          0.005655388347804546,
+          0.007184009999036789
+        ],
+        "theta_shape_l2": 0.020225909631258716,
+        "n_knots": 116,
+        "rms_rel_err": 0.008618832464916591,
+        "max_abs_rel_err": 0.03523309663468532,
+        "mean_rel_err": 0.005035324766228117,
+        "integral_rel_err": 0.004373671204369032
+      },
+      {
+        "world_idx": 164,
+        "tag": "nu-12_O16__nuis_crpa21_mono",
+        "channel": "nu-12_O16",
+        "label": "GENIE / 3.2.0 / CRPA21_04a",
+        "kind": "grid",
+        "delta_log_i": 5.779867172241211,
+        "theta_shape": [
+          0.01546064019203186,
+          0.005753781646490097,
+          0.006693676114082336,
+          0.007606314495205879
+        ],
+        "theta_shape_l2": 0.01935971896756698,
+        "n_knots": 116,
+        "rms_rel_err": 0.00587986539922256,
+        "max_abs_rel_err": 0.019496708691158524,
+        "mean_rel_err": -0.0035107742392469173,
+        "integral_rel_err": -0.0025290487557514925
+      },
+      {
+        "world_idx": 166,
+        "tag": "nu-12_O16__neut580_mono",
+        "channel": "nu-12_O16",
+        "label": "NEUT / 5.8.0 / default",
+        "kind": "grid",
+        "delta_log_i": 5.601555824279785,
+        "theta_shape": [
+          0.06117965281009674,
+          -0.0397052988409996,
+          0.020929547026753426,
+          -0.0007872786372900009
+        ],
+        "theta_shape_l2": 0.07588231955083397,
+        "n_knots": 119,
+        "rms_rel_err": 0.015364190148116463,
+        "max_abs_rel_err": 0.08661207024575474,
+        "mean_rel_err": 0.01102260499855062,
+        "integral_rel_err": 0.009530004838525325
+      },
+      {
+        "world_idx": 168,
+        "tag": "nu-12_O16__neutdcc_mono",
+        "channel": "nu-12_O16",
+        "label": "NEUT / 5.8.0 / DCC",
+        "kind": "grid",
+        "delta_log_i": 5.669049263000488,
+        "theta_shape": [
+          0.05212586373090744,
+          -0.03305608034133911,
+          0.013569522649049759,
+          -0.00039013661444187164
+        ],
+        "theta_shape_l2": 0.06319884705219866,
+        "n_knots": 115,
+        "rms_rel_err": 0.01926190573372791,
+        "max_abs_rel_err": 0.07723464226203335,
+        "mean_rel_err": -0.011046123647140705,
+        "integral_rel_err": -0.012787105265079146
+      },
+      {
+        "world_idx": 170,
+        "tag": "nu-12_O16__nuwro19_mono",
+        "channel": "nu-12_O16",
+        "label": "NuWro / 19.02.2 / LFG_RPA",
+        "kind": "grid",
+        "delta_log_i": 5.693020343780518,
+        "theta_shape": [
+          0.0036215968430042267,
+          0.008026203140616417,
+          0.004209589213132858,
+          0.00593060627579689
+        ],
+        "theta_shape_l2": 0.011420535569295558,
+        "n_knots": 117,
+        "rms_rel_err": 0.005870123064511725,
+        "max_abs_rel_err": 0.02859659782453483,
+        "mean_rel_err": -1.502987524612618e-05,
+        "integral_rel_err": -0.0006128941316531829
+      },
+      {
+        "world_idx": 172,
+        "tag": "nu-12_O16__nuwro25_mono",
+        "channel": "nu-12_O16",
+        "label": "NuWro / 25.3.1 / default",
+        "kind": "grid",
+        "delta_log_i": 5.685182094573975,
+        "theta_shape": [
+          0.005475163459777832,
+          0.004521656781435013,
+          0.0014411993324756622,
+          0.0052569229155778885
+        ],
+        "theta_shape_l2": 0.008951820430316943,
+        "n_knots": 117,
+        "rms_rel_err": 0.010975701246848098,
+        "max_abs_rel_err": 0.03261182872543964,
+        "mean_rel_err": -0.006711310732844154,
+        "integral_rel_err": -0.004682036305250182
+      },
+      {
+        "world_idx": 174,
+        "tag": "nu-12_O16__gibuu_mono",
+        "channel": "nu-12_O16",
+        "label": "GiBUU / 2025p1 / default",
+        "kind": "grid_cc",
+        "delta_log_i": 5.953563690185547,
+        "theta_shape": [
+          0.002019154839217663,
+          0.009335556998848915,
+          0.012031875550746918,
+          0.005808955058455467
+        ],
+        "theta_shape_l2": 0.016423751060074855,
+        "n_knots": 109,
+        "rms_rel_err": 0.019286864005296347,
+        "max_abs_rel_err": 0.058839540104351516,
+        "mean_rel_err": 0.01625199327934406,
+        "integral_rel_err": 0.017795869476048203
+      }
+    ]
+  },
+  "ar40_world_rates_cross_check": {
+    "world_rates_npz": "data/experimental/microboone_2609_40237/m2_159M_step100k_world_rates.npz",
+    "worlds": [
+      {
+        "world_idx": 0,
+        "label": "GENIE / ours-G18_10a_02_11a-bank / G18_10a_02_11a",
+        "supervised_on_ar40": true,
+        "bnb_rate_true_1e38": 39.84818033304849,
+        "bnb_rate_pred_1e38": 41.32190854500001,
+        "bnb_rate_rel_err": 0.03698357615414789,
+        "rate_weighted_rms_02_50": 0.03961461186918439,
+        "rate_weighted_rms_02_90": 0.03954964081684871
+      },
+      {
+        "world_idx": 2,
+        "label": "GENIE / ours-G18_10a_02_11a-bank / G18_10a_no_res",
+        "supervised_on_ar40": true,
+        "bnb_rate_true_1e38": 26.902835014629222,
+        "bnb_rate_pred_1e38": 28.418084985626482,
+        "bnb_rate_rel_err": 0.056323059267668174,
+        "rate_weighted_rms_02_50": 0.058205458607586955,
+        "rate_weighted_rms_02_90": 0.05810169073041225
+      },
+      {
+        "world_idx": 3,
+        "label": "GENIE / 3.2.0 / G18_10a_NUISANCE",
+        "supervised_on_ar40": true,
+        "bnb_rate_true_1e38": 40.87304338466552,
+        "bnb_rate_pred_1e38": 40.955317203604125,
+        "bnb_rate_rel_err": 0.002012911496809898,
+        "rate_weighted_rms_02_50": 0.011888814498658825,
+        "rate_weighted_rms_02_90": 0.011874339574337114
+      },
+      {
+        "world_idx": 5,
+        "label": "GENIE / 3.2.0 / G18_10b_NUISANCE",
+        "supervised_on_ar40": false,
+        "bnb_rate_true_1e38": 40.67555401484508,
+        "bnb_rate_pred_1e38": 38.35564003422747,
+        "bnb_rate_rel_err": -0.057034600678602436,
+        "rate_weighted_rms_02_50": 0.05822422713064908,
+        "rate_weighted_rms_02_90": 0.05823931079527676
+      },
+      {
+        "world_idx": 6,
+        "label": "GENIE / 3.2.0 / G18_10c_NUISANCE",
+        "supervised_on_ar40": false,
+        "bnb_rate_true_1e38": 40.67434514844957,
+        "bnb_rate_pred_1e38": 34.86589886494163,
+        "bnb_rate_rel_err": -0.1428036828204313,
+        "rate_weighted_rms_02_50": 0.15041693138171444,
+        "rate_weighted_rms_02_90": 0.15018064222755417
+      },
+      {
+        "world_idx": 7,
+        "label": "GENIE / 3.2.0 / CRPA21_04a",
+        "supervised_on_ar40": true,
+        "bnb_rate_true_1e38": 42.72436747671684,
+        "bnb_rate_pred_1e38": 43.11759471330332,
+        "bnb_rate_rel_err": 0.009203816459091409,
+        "rate_weighted_rms_02_50": 0.016628137816989217,
+        "rate_weighted_rms_02_90": 0.016619863076528175
+      },
+      {
+        "world_idx": 9,
+        "label": "NEUT / 5.8.0 / default",
+        "supervised_on_ar40": true,
+        "bnb_rate_true_1e38": 38.214798545355244,
+        "bnb_rate_pred_1e38": 38.08280020803852,
+        "bnb_rate_rel_err": -0.0034541157441942555,
+        "rate_weighted_rms_02_50": 0.013750473013331422,
+        "rate_weighted_rms_02_90": 0.013734819290127747
+      },
+      {
+        "world_idx": 11,
+        "label": "NEUT / 5.8.0 / DCC",
+        "supervised_on_ar40": true,
+        "bnb_rate_true_1e38": 40.97745866357881,
+        "bnb_rate_pred_1e38": 40.36718504943281,
+        "bnb_rate_rel_err": -0.014892910249908036,
+        "rate_weighted_rms_02_50": 0.018740093133807808,
+        "rate_weighted_rms_02_90": 0.0187190080461864
+      },
+      {
+        "world_idx": 13,
+        "label": "NuWro / 19.02.2 / LFG_RPA",
+        "supervised_on_ar40": true,
+        "bnb_rate_true_1e38": 38.28215542321106,
+        "bnb_rate_pred_1e38": 38.25934638678266,
+        "bnb_rate_rel_err": -0.0005958137982630187,
+        "rate_weighted_rms_02_50": 0.005883854506249296,
+        "rate_weighted_rms_02_90": 0.0058863750932769705
+      },
+      {
+        "world_idx": 15,
+        "label": "NuWro / 25.3.1 / default",
+        "supervised_on_ar40": true,
+        "bnb_rate_true_1e38": 37.71069592662037,
+        "bnb_rate_pred_1e38": 37.625856603141614,
+        "bnb_rate_rel_err": -0.002249741655360561,
+        "rate_weighted_rms_02_50": 0.005953128252909769,
+        "rate_weighted_rms_02_90": 0.006001138215598044
+      },
+      {
+        "world_idx": 17,
+        "label": "GiBUU / 2025p1 / default",
+        "supervised_on_ar40": true,
+        "bnb_rate_true_1e38": 43.98624284740588,
+        "bnb_rate_pred_1e38": 43.97406118493717,
+        "bnb_rate_rel_err": -0.0002769425547658748,
+        "rate_weighted_rms_02_50": 0.008638798587529603,
+        "rate_weighted_rms_02_90": 0.008674523970800352
+      }
+    ]
+  },
+  "all_18_channels_smoke_ema": {
+    "nu-12_Ar40": {
+      "sample_world_idx": 51,
+      "sample_tag": "nu-12_Ar40__nuis_g18_10a_mono",
+      "sigma_1e38_at_0p5_1_3_7_gev": [
+        5.1114,
+        15.3424,
+        59.5526,
+        137.4069
+      ]
+    },
+    "nu-12_C12": {
+      "sample_world_idx": 105,
+      "sample_tag": "nu-12_C12__nuis_g18_10a_mono",
+      "sigma_1e38_at_0p5_1_3_7_gev": [
+        1.7357,
+        4.9526,
+        18.585,
+        40.3582
+      ]
+    },
+    "nu-12_O16": {
+      "sample_world_idx": 160,
+      "sample_tag": "nu-12_O16__nuis_g18_10a_mono",
+      "sigma_1e38_at_0p5_1_3_7_gev": [
+        2.292,
+        6.6612,
+        24.6732,
+        54.7733
+      ]
+    },
+    "nu-12_p": {
+      "sample_world_idx": 194,
+      "sample_tag": "nu-12_p__nuis_g18_10a_exp",
+      "sigma_1e38_at_0p5_1_3_7_gev": [
+        1.7918,
+        3.8481,
+        10.921,
+        23.8272
+      ]
+    },
+    "nu-14_Ar40": {
+      "sample_world_idx": 19,
+      "sample_tag": "nu-14_Ar40__nuis_g18_10a_mono",
+      "sigma_1e38_at_0p5_1_3_7_gev": [
+        4.7189,
+        14.6712,
+        59.0337,
+        136.557
+      ]
+    },
+    "nu-14_C12": {
+      "sample_world_idx": 83,
+      "sample_tag": "nu-14_C12__nuis_g18_10a_mono",
+      "sigma_1e38_at_0p5_1_3_7_gev": [
+        1.5837,
+        4.7037,
+        18.4103,
+        40.5193
+      ]
+    },
+    "nu-14_O16": {
+      "sample_world_idx": 128,
+      "sample_tag": "nu-14_O16__nuis_g18_10a_mono",
+      "sigma_1e38_at_0p5_1_3_7_gev": [
+        2.0597,
+        6.2615,
+        24.2963,
+        54.0744
+      ]
+    },
+    "nu-14_n": {
+      "sample_world_idx": 201,
+      "sample_tag": "nu-14_n__nuis_g18_10a_exp",
+      "sigma_1e38_at_0p5_1_3_7_gev": [
+        3.3985,
+        11.085,
+        49.2122,
+        114.6277
+      ]
+    },
+    "nu-14_p": {
+      "sample_world_idx": 182,
+      "sample_tag": "nu-14_p__nuis_g18_10a_exp",
+      "sigma_1e38_at_0p5_1_3_7_gev": [
+        1.6115,
+        3.4731,
+        10.0538,
+        21.643
+      ]
+    },
+    "nu12_Ar40": {
+      "sample_world_idx": 35,
+      "sample_tag": "nu12_Ar40__nuis_g18_10a_mono",
+      "sigma_1e38_at_0p5_1_3_7_gev": [
+        22.3307,
+        56.1633,
+        142.1354,
+        291.867
+      ]
+    },
+    "nu12_C12": {
+      "sample_world_idx": 98,
+      "sample_tag": "nu12_C12__nuis_g18_10a_mono",
+      "sigma_1e38_at_0p5_1_3_7_gev": [
+        6.7451,
+        16.6533,
+        42.1889,
+        83.8802
+      ]
+    },
+    "nu12_O16": {
+      "sample_world_idx": 144,
+      "sample_tag": "nu12_O16__nuis_g18_10a_mono",
+      "sigma_1e38_at_0p5_1_3_7_gev": [
+        8.9658,
+        22.1467,
+        56.0206,
+        115.8716
+      ]
+    },
+    "nu12_p": {
+      "sample_world_idx": 188,
+      "sample_tag": "nu12_p__nuis_g18_10a_exp",
+      "sigma_1e38_at_0p5_1_3_7_gev": [
+        3.1083,
+        10.821,
+        29.0076,
+        55.3747
+      ]
+    },
+    "nu14_Ar40": {
+      "sample_world_idx": 0,
+      "sample_tag": "nu14_Ar40__tuneA",
+      "sigma_1e38_at_0p5_1_3_7_gev": [
+        22.161,
+        54.7168,
+        146.7177,
+        296.5513
+      ]
+    },
+    "nu14_C12": {
+      "sample_world_idx": 67,
+      "sample_tag": "nu14_C12__tuneA",
+      "sigma_1e38_at_0p5_1_3_7_gev": [
+        6.3652,
+        15.5094,
+        42.157,
+        81.6376
+      ]
+    },
+    "nu14_O16": {
+      "sample_world_idx": 112,
+      "sample_tag": "nu14_O16__nuis_g18_10a_mono",
+      "sigma_1e38_at_0p5_1_3_7_gev": [
+        8.1047,
+        21.1587,
+        54.8145,
+        112.3916
+      ]
+    },
+    "nu14_n": {
+      "sample_world_idx": 200,
+      "sample_tag": "nu14_n__nuis_g18_10a_exp",
+      "sigma_1e38_at_0p5_1_3_7_gev": [
+        20.9197,
+        37.8298,
+        91.1645,
+        173.8219
+      ]
+    },
+    "nu14_p": {
+      "sample_world_idx": 176,
+      "sample_tag": "nu14_p__nuis_g18_10a_exp",
+      "sigma_1e38_at_0p5_1_3_7_gev": [
+        2.7422,
+        10.2277,
+        28.3045,
+        55.8926
+      ]
+    }
+  },
+  "strictly_masked_worlds": [
+    {
+      "world_idx": 1,
+      "tag": "nu14_Ar40__tuneA_dial",
+      "channel": "nu14_Ar40",
+      "label": "GENIE / ours-G18_10a_02_11a-bank / G18_10a_02_11a",
+      "s_mode": "stock",
+      "has_abs_rate": false,
+      "reason": "dial_world"
+    },
+    {
+      "world_idx": 4,
+      "tag": "nu14_Ar40__nuis_g18_10a_exp",
+      "channel": "nu14_Ar40",
+      "label": "GENIE / 3.2.0 / G18_10a_NUISANCE",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 5,
+      "tag": "nu14_Ar40__nuis_g18_10b_exp",
+      "channel": "nu14_Ar40",
+      "label": "GENIE / 3.2.0 / G18_10b_NUISANCE",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 6,
+      "tag": "nu14_Ar40__nuis_g18_10c_exp",
+      "channel": "nu14_Ar40",
+      "label": "GENIE / 3.2.0 / G18_10c_NUISANCE",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 8,
+      "tag": "nu14_Ar40__nuis_crpa21_exp",
+      "channel": "nu14_Ar40",
+      "label": "GENIE / 3.2.0 / CRPA21_04a",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 10,
+      "tag": "nu14_Ar40__neut580_exp",
+      "channel": "nu14_Ar40",
+      "label": "NEUT / 5.8.0 / default",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 12,
+      "tag": "nu14_Ar40__neutdcc_exp",
+      "channel": "nu14_Ar40",
+      "label": "NEUT / 5.8.0 / DCC",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 14,
+      "tag": "nu14_Ar40__nuwro19_exp",
+      "channel": "nu14_Ar40",
+      "label": "NuWro / 19.02.2 / LFG_RPA",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 16,
+      "tag": "nu14_Ar40__nuwro25_exp",
+      "channel": "nu14_Ar40",
+      "label": "NuWro / 25.3.1 / default",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 18,
+      "tag": "nu14_Ar40__gibuu_exp",
+      "channel": "nu14_Ar40",
+      "label": "GiBUU / 2025p1 / default",
+      "s_mode": "off",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:off"
+    },
+    {
+      "world_idx": 20,
+      "tag": "nu-14_Ar40__nuis_g18_10a_exp",
+      "channel": "nu-14_Ar40",
+      "label": "GENIE / 3.2.0 / G18_10a_NUISANCE",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 21,
+      "tag": "nu-14_Ar40__nuis_g18_10b_exp",
+      "channel": "nu-14_Ar40",
+      "label": "GENIE / 3.2.0 / G18_10b_NUISANCE",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 22,
+      "tag": "nu-14_Ar40__nuis_g18_10c_exp",
+      "channel": "nu-14_Ar40",
+      "label": "GENIE / 3.2.0 / G18_10c_NUISANCE",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 24,
+      "tag": "nu-14_Ar40__nuis_crpa21_exp",
+      "channel": "nu-14_Ar40",
+      "label": "GENIE / 3.2.0 / CRPA21_04a",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 26,
+      "tag": "nu-14_Ar40__neut580_exp",
+      "channel": "nu-14_Ar40",
+      "label": "NEUT / 5.8.0 / default",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 28,
+      "tag": "nu-14_Ar40__neutdcc_exp",
+      "channel": "nu-14_Ar40",
+      "label": "NEUT / 5.8.0 / DCC",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 30,
+      "tag": "nu-14_Ar40__nuwro19_exp",
+      "channel": "nu-14_Ar40",
+      "label": "NuWro / 19.02.2 / LFG_RPA",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 32,
+      "tag": "nu-14_Ar40__nuwro25_exp",
+      "channel": "nu-14_Ar40",
+      "label": "NuWro / 25.3.1 / default",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 34,
+      "tag": "nu-14_Ar40__gibuu_exp",
+      "channel": "nu-14_Ar40",
+      "label": "GiBUU / 2025p1 / default",
+      "s_mode": "off",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:off"
+    },
+    {
+      "world_idx": 36,
+      "tag": "nu12_Ar40__nuis_g18_10a_exp",
+      "channel": "nu12_Ar40",
+      "label": "GENIE / 3.2.0 / G18_10a_NUISANCE",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 37,
+      "tag": "nu12_Ar40__nuis_g18_10b_exp",
+      "channel": "nu12_Ar40",
+      "label": "GENIE / 3.2.0 / G18_10b_NUISANCE",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 38,
+      "tag": "nu12_Ar40__nuis_g18_10c_exp",
+      "channel": "nu12_Ar40",
+      "label": "GENIE / 3.2.0 / G18_10c_NUISANCE",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 40,
+      "tag": "nu12_Ar40__nuis_crpa21_exp",
+      "channel": "nu12_Ar40",
+      "label": "GENIE / 3.2.0 / CRPA21_04a",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 42,
+      "tag": "nu12_Ar40__neut580_exp",
+      "channel": "nu12_Ar40",
+      "label": "NEUT / 5.8.0 / default",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 44,
+      "tag": "nu12_Ar40__neutdcc_exp",
+      "channel": "nu12_Ar40",
+      "label": "NEUT / 5.8.0 / DCC",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 46,
+      "tag": "nu12_Ar40__nuwro19_exp",
+      "channel": "nu12_Ar40",
+      "label": "NuWro / 19.02.2 / LFG_RPA",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 48,
+      "tag": "nu12_Ar40__nuwro25_exp",
+      "channel": "nu12_Ar40",
+      "label": "NuWro / 25.3.1 / default",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 50,
+      "tag": "nu12_Ar40__gibuu_exp",
+      "channel": "nu12_Ar40",
+      "label": "GiBUU / 2025p1 / default",
+      "s_mode": "off",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:off"
+    },
+    {
+      "world_idx": 52,
+      "tag": "nu-12_Ar40__nuis_g18_10a_exp",
+      "channel": "nu-12_Ar40",
+      "label": "GENIE / 3.2.0 / G18_10a_NUISANCE",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 53,
+      "tag": "nu-12_Ar40__nuis_g18_10b_exp",
+      "channel": "nu-12_Ar40",
+      "label": "GENIE / 3.2.0 / G18_10b_NUISANCE",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 54,
+      "tag": "nu-12_Ar40__nuis_g18_10c_exp",
+      "channel": "nu-12_Ar40",
+      "label": "GENIE / 3.2.0 / G18_10c_NUISANCE",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 56,
+      "tag": "nu-12_Ar40__nuis_crpa21_exp",
+      "channel": "nu-12_Ar40",
+      "label": "GENIE / 3.2.0 / CRPA21_04a",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 58,
+      "tag": "nu-12_Ar40__neut580_exp",
+      "channel": "nu-12_Ar40",
+      "label": "NEUT / 5.8.0 / default",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 60,
+      "tag": "nu-12_Ar40__neutdcc_exp",
+      "channel": "nu-12_Ar40",
+      "label": "NEUT / 5.8.0 / DCC",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 62,
+      "tag": "nu-12_Ar40__nuwro19_exp",
+      "channel": "nu-12_Ar40",
+      "label": "NuWro / 19.02.2 / LFG_RPA",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 64,
+      "tag": "nu-12_Ar40__nuwro25_exp",
+      "channel": "nu-12_Ar40",
+      "label": "NuWro / 25.3.1 / default",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 66,
+      "tag": "nu-12_Ar40__gibuu_exp",
+      "channel": "nu-12_Ar40",
+      "label": "GiBUU / 2025p1 / default",
+      "s_mode": "off",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:off"
+    },
+    {
+      "world_idx": 69,
+      "tag": "nu14_C12__nuis_g18_10a_exp",
+      "channel": "nu14_C12",
+      "label": "GENIE / 3.2.0 / G18_10a_NUISANCE",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 70,
+      "tag": "nu14_C12__nuis_g18_10b_exp",
+      "channel": "nu14_C12",
+      "label": "GENIE / 3.2.0 / G18_10b_NUISANCE",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 71,
+      "tag": "nu14_C12__nuis_g18_10c_exp",
+      "channel": "nu14_C12",
+      "label": "GENIE / 3.2.0 / G18_10c_NUISANCE",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 73,
+      "tag": "nu14_C12__nuis_crpa21_exp",
+      "channel": "nu14_C12",
+      "label": "GENIE / 3.2.0 / CRPA21_04a",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 75,
+      "tag": "nu14_C12__neut580_exp",
+      "channel": "nu14_C12",
+      "label": "NEUT / 5.8.0 / default",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 77,
+      "tag": "nu14_C12__neutdcc_exp",
+      "channel": "nu14_C12",
+      "label": "NEUT / 5.8.0 / DCC",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 79,
+      "tag": "nu14_C12__nuwro19_exp",
+      "channel": "nu14_C12",
+      "label": "NuWro / 19.02.2 / LFG_RPA",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 81,
+      "tag": "nu14_C12__nuwro25_exp",
+      "channel": "nu14_C12",
+      "label": "NuWro / 25.3.1 / default",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 84,
+      "tag": "nu-14_C12__nuis_g18_10a_exp",
+      "channel": "nu-14_C12",
+      "label": "GENIE / 3.2.0 / G18_10a_NUISANCE",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 85,
+      "tag": "nu-14_C12__nuis_g18_10b_exp",
+      "channel": "nu-14_C12",
+      "label": "GENIE / 3.2.0 / G18_10b_NUISANCE",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 86,
+      "tag": "nu-14_C12__nuis_g18_10c_exp",
+      "channel": "nu-14_C12",
+      "label": "GENIE / 3.2.0 / G18_10c_NUISANCE",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 88,
+      "tag": "nu-14_C12__nuis_crpa21_exp",
+      "channel": "nu-14_C12",
+      "label": "GENIE / 3.2.0 / CRPA21_04a",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 90,
+      "tag": "nu-14_C12__neut580_exp",
+      "channel": "nu-14_C12",
+      "label": "NEUT / 5.8.0 / default",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 92,
+      "tag": "nu-14_C12__neutdcc_exp",
+      "channel": "nu-14_C12",
+      "label": "NEUT / 5.8.0 / DCC",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 94,
+      "tag": "nu-14_C12__nuwro19_exp",
+      "channel": "nu-14_C12",
+      "label": "NuWro / 19.02.2 / LFG_RPA",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 96,
+      "tag": "nu-14_C12__nuwro25_exp",
+      "channel": "nu-14_C12",
+      "label": "NuWro / 25.3.1 / default",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 113,
+      "tag": "nu14_O16__nuis_g18_10a_exp",
+      "channel": "nu14_O16",
+      "label": "GENIE / 3.2.0 / G18_10a_NUISANCE",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 114,
+      "tag": "nu14_O16__nuis_g18_10b_exp",
+      "channel": "nu14_O16",
+      "label": "GENIE / 3.2.0 / G18_10b_NUISANCE",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 115,
+      "tag": "nu14_O16__nuis_g18_10c_exp",
+      "channel": "nu14_O16",
+      "label": "GENIE / 3.2.0 / G18_10c_NUISANCE",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 117,
+      "tag": "nu14_O16__nuis_crpa21_exp",
+      "channel": "nu14_O16",
+      "label": "GENIE / 3.2.0 / CRPA21_04a",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 119,
+      "tag": "nu14_O16__neut580_exp",
+      "channel": "nu14_O16",
+      "label": "NEUT / 5.8.0 / default",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 121,
+      "tag": "nu14_O16__neutdcc_exp",
+      "channel": "nu14_O16",
+      "label": "NEUT / 5.8.0 / DCC",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 123,
+      "tag": "nu14_O16__nuwro19_exp",
+      "channel": "nu14_O16",
+      "label": "NuWro / 19.02.2 / LFG_RPA",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 125,
+      "tag": "nu14_O16__nuwro25_exp",
+      "channel": "nu14_O16",
+      "label": "NuWro / 25.3.1 / default",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 127,
+      "tag": "nu14_O16__gibuu_exp",
+      "channel": "nu14_O16",
+      "label": "GiBUU / 2025p1 / default",
+      "s_mode": "off",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:off"
+    },
+    {
+      "world_idx": 129,
+      "tag": "nu-14_O16__nuis_g18_10a_exp",
+      "channel": "nu-14_O16",
+      "label": "GENIE / 3.2.0 / G18_10a_NUISANCE",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 130,
+      "tag": "nu-14_O16__nuis_g18_10b_exp",
+      "channel": "nu-14_O16",
+      "label": "GENIE / 3.2.0 / G18_10b_NUISANCE",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 131,
+      "tag": "nu-14_O16__nuis_g18_10c_exp",
+      "channel": "nu-14_O16",
+      "label": "GENIE / 3.2.0 / G18_10c_NUISANCE",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 133,
+      "tag": "nu-14_O16__nuis_crpa21_exp",
+      "channel": "nu-14_O16",
+      "label": "GENIE / 3.2.0 / CRPA21_04a",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 135,
+      "tag": "nu-14_O16__neut580_exp",
+      "channel": "nu-14_O16",
+      "label": "NEUT / 5.8.0 / default",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 137,
+      "tag": "nu-14_O16__neutdcc_exp",
+      "channel": "nu-14_O16",
+      "label": "NEUT / 5.8.0 / DCC",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 139,
+      "tag": "nu-14_O16__nuwro19_exp",
+      "channel": "nu-14_O16",
+      "label": "NuWro / 19.02.2 / LFG_RPA",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 141,
+      "tag": "nu-14_O16__nuwro25_exp",
+      "channel": "nu-14_O16",
+      "label": "NuWro / 25.3.1 / default",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 143,
+      "tag": "nu-14_O16__gibuu_exp",
+      "channel": "nu-14_O16",
+      "label": "GiBUU / 2025p1 / default",
+      "s_mode": "off",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:off"
+    },
+    {
+      "world_idx": 145,
+      "tag": "nu12_O16__nuis_g18_10a_exp",
+      "channel": "nu12_O16",
+      "label": "GENIE / 3.2.0 / G18_10a_NUISANCE",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 146,
+      "tag": "nu12_O16__nuis_g18_10b_exp",
+      "channel": "nu12_O16",
+      "label": "GENIE / 3.2.0 / G18_10b_NUISANCE",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 147,
+      "tag": "nu12_O16__nuis_g18_10c_exp",
+      "channel": "nu12_O16",
+      "label": "GENIE / 3.2.0 / G18_10c_NUISANCE",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 149,
+      "tag": "nu12_O16__nuis_crpa21_exp",
+      "channel": "nu12_O16",
+      "label": "GENIE / 3.2.0 / CRPA21_04a",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 151,
+      "tag": "nu12_O16__neut580_exp",
+      "channel": "nu12_O16",
+      "label": "NEUT / 5.8.0 / default",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 153,
+      "tag": "nu12_O16__neutdcc_exp",
+      "channel": "nu12_O16",
+      "label": "NEUT / 5.8.0 / DCC",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 155,
+      "tag": "nu12_O16__nuwro19_exp",
+      "channel": "nu12_O16",
+      "label": "NuWro / 19.02.2 / LFG_RPA",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 157,
+      "tag": "nu12_O16__nuwro25_exp",
+      "channel": "nu12_O16",
+      "label": "NuWro / 25.3.1 / default",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 159,
+      "tag": "nu12_O16__gibuu_exp",
+      "channel": "nu12_O16",
+      "label": "GiBUU / 2025p1 / default",
+      "s_mode": "off",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:off"
+    },
+    {
+      "world_idx": 161,
+      "tag": "nu-12_O16__nuis_g18_10a_exp",
+      "channel": "nu-12_O16",
+      "label": "GENIE / 3.2.0 / G18_10a_NUISANCE",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 162,
+      "tag": "nu-12_O16__nuis_g18_10b_exp",
+      "channel": "nu-12_O16",
+      "label": "GENIE / 3.2.0 / G18_10b_NUISANCE",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 163,
+      "tag": "nu-12_O16__nuis_g18_10c_exp",
+      "channel": "nu-12_O16",
+      "label": "GENIE / 3.2.0 / G18_10c_NUISANCE",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 165,
+      "tag": "nu-12_O16__nuis_crpa21_exp",
+      "channel": "nu-12_O16",
+      "label": "GENIE / 3.2.0 / CRPA21_04a",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 167,
+      "tag": "nu-12_O16__neut580_exp",
+      "channel": "nu-12_O16",
+      "label": "NEUT / 5.8.0 / default",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 169,
+      "tag": "nu-12_O16__neutdcc_exp",
+      "channel": "nu-12_O16",
+      "label": "NEUT / 5.8.0 / DCC",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 171,
+      "tag": "nu-12_O16__nuwro19_exp",
+      "channel": "nu-12_O16",
+      "label": "NuWro / 19.02.2 / LFG_RPA",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 173,
+      "tag": "nu-12_O16__nuwro25_exp",
+      "channel": "nu-12_O16",
+      "label": "NuWro / 25.3.1 / default",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 175,
+      "tag": "nu-12_O16__gibuu_exp",
+      "channel": "nu-12_O16",
+      "label": "GiBUU / 2025p1 / default",
+      "s_mode": "off",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:off"
+    },
+    {
+      "world_idx": 176,
+      "tag": "nu14_p__nuis_g18_10a_exp",
+      "channel": "nu14_p",
+      "label": "GENIE / 3.2.0 / G18_10a_NUISANCE",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 177,
+      "tag": "nu14_p__nuis_g18_10b_exp",
+      "channel": "nu14_p",
+      "label": "GENIE / 3.2.0 / G18_10b_NUISANCE",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 178,
+      "tag": "nu14_p__nuis_g18_10c_exp",
+      "channel": "nu14_p",
+      "label": "GENIE / 3.2.0 / G18_10c_NUISANCE",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 179,
+      "tag": "nu14_p__nuis_crpa21_exp",
+      "channel": "nu14_p",
+      "label": "GENIE / 3.2.0 / CRPA21_04a",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 180,
+      "tag": "nu14_p__nuwro19_exp",
+      "channel": "nu14_p",
+      "label": "NuWro / 19.02.2 / LFG_RPA",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 181,
+      "tag": "nu14_p__nuwro25_exp",
+      "channel": "nu14_p",
+      "label": "NuWro / 25.3.1 / default",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 182,
+      "tag": "nu-14_p__nuis_g18_10a_exp",
+      "channel": "nu-14_p",
+      "label": "GENIE / 3.2.0 / G18_10a_NUISANCE",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 183,
+      "tag": "nu-14_p__nuis_g18_10b_exp",
+      "channel": "nu-14_p",
+      "label": "GENIE / 3.2.0 / G18_10b_NUISANCE",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 184,
+      "tag": "nu-14_p__nuis_g18_10c_exp",
+      "channel": "nu-14_p",
+      "label": "GENIE / 3.2.0 / G18_10c_NUISANCE",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 185,
+      "tag": "nu-14_p__nuis_crpa21_exp",
+      "channel": "nu-14_p",
+      "label": "GENIE / 3.2.0 / CRPA21_04a",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 186,
+      "tag": "nu-14_p__nuwro19_exp",
+      "channel": "nu-14_p",
+      "label": "NuWro / 19.02.2 / LFG_RPA",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 187,
+      "tag": "nu-14_p__nuwro25_exp",
+      "channel": "nu-14_p",
+      "label": "NuWro / 25.3.1 / default",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 188,
+      "tag": "nu12_p__nuis_g18_10a_exp",
+      "channel": "nu12_p",
+      "label": "GENIE / 3.2.0 / G18_10a_NUISANCE",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 189,
+      "tag": "nu12_p__nuis_g18_10b_exp",
+      "channel": "nu12_p",
+      "label": "GENIE / 3.2.0 / G18_10b_NUISANCE",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 190,
+      "tag": "nu12_p__nuis_g18_10c_exp",
+      "channel": "nu12_p",
+      "label": "GENIE / 3.2.0 / G18_10c_NUISANCE",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 191,
+      "tag": "nu12_p__nuis_crpa21_exp",
+      "channel": "nu12_p",
+      "label": "GENIE / 3.2.0 / CRPA21_04a",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 192,
+      "tag": "nu12_p__nuwro19_exp",
+      "channel": "nu12_p",
+      "label": "NuWro / 19.02.2 / LFG_RPA",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 193,
+      "tag": "nu12_p__nuwro25_exp",
+      "channel": "nu12_p",
+      "label": "NuWro / 25.3.1 / default",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 194,
+      "tag": "nu-12_p__nuis_g18_10a_exp",
+      "channel": "nu-12_p",
+      "label": "GENIE / 3.2.0 / G18_10a_NUISANCE",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 195,
+      "tag": "nu-12_p__nuis_g18_10b_exp",
+      "channel": "nu-12_p",
+      "label": "GENIE / 3.2.0 / G18_10b_NUISANCE",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 196,
+      "tag": "nu-12_p__nuis_g18_10c_exp",
+      "channel": "nu-12_p",
+      "label": "GENIE / 3.2.0 / G18_10c_NUISANCE",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 197,
+      "tag": "nu-12_p__nuis_crpa21_exp",
+      "channel": "nu-12_p",
+      "label": "GENIE / 3.2.0 / CRPA21_04a",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 198,
+      "tag": "nu-12_p__nuwro19_exp",
+      "channel": "nu-12_p",
+      "label": "NuWro / 19.02.2 / LFG_RPA",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 199,
+      "tag": "nu-12_p__nuwro25_exp",
+      "channel": "nu-12_p",
+      "label": "NuWro / 25.3.1 / default",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 200,
+      "tag": "nu14_n__nuis_g18_10a_exp",
+      "channel": "nu14_n",
+      "label": "GENIE / 3.2.0 / G18_10a_NUISANCE",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    },
+    {
+      "world_idx": 201,
+      "tag": "nu-14_n__nuis_g18_10a_exp",
+      "channel": "nu-14_n",
+      "label": "GENIE / 3.2.0 / G18_10a_NUISANCE",
+      "s_mode": "flux_tilt",
+      "has_abs_rate": false,
+      "reason": "non_rate_s_mode:flux_tilt"
+    }
+  ]
+}

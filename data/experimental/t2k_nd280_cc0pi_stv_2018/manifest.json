@@ -1,0 +1,240 @@
+{
+  "dataset_id": "t2k_nd280_cc0pi_stv_2018",
+  "citation": "K. Abe et al. (T2K Collaboration), Phys. Rev. D 98, 032003 (2018), arXiv:1802.05078",
+  "beamline": "t2k_nd280_fhc",
+  "target_material": "C8H8 (CH hydrocarbon, FGD1 plastic scintillator)",
+  "normalization_denominator": "per_nucleon_CH (1/13 of sigma_C12 + sigma_p; sigma_p_CC0pi == 0 by charge conservation)",
+  "ch_per_nucleon_factor_on_c12": 0.07692307692307693,
+  "source_urls": {
+    "data_release_page": "https://t2k-experiment.org/results/2018-transverse-cc0pi/",
+    "data_release_archive": "https://t2k-experiment.org/wp-content/uploads/cc0piWithProtonsDataRelease_v1p3.tar",
+    "flux_release_page": "https://t2k-experiment.org/results/neutrino-beam-flux-prediction-2016/",
+    "flux_release_archive": "https://t2k-experiment.org/wp-content/uploads/T2Kflux2016.tar"
+  },
+  "phase_space_cuts": {
+    "topology": "CC0piNp: 1 mu- (PDG=13), 0 other leptons, 0 final-state mesons, >=1 final-state proton (PDG=2212)",
+    "proton_choice": "highest_momentum_proton_overall (Table I of PRD 98, 032003; NUISANCE isT2K_CC0pi_STV)",
+    "p_mu_min_GeV": 0.25,
+    "cos_theta_mu_min": -0.6,
+    "p_p_min_GeV": 0.45,
+    "p_p_max_GeV": 1.0,
+    "cos_theta_p_min": 0.4
+  },
+  "recommended_quantitative_variant": "unregularized (_noreg.root, per T2K README.pdf)",
+  "flux": {
+    "file": "t2kflux_2016_plus250kA.root",
+    "histogram": "enu_nd280_numu",
+    "raw_unit": "nu_mu / cm^2 / 1e21 POT / 50 MeV (integrate bin_val * dE_GeV / 0.05)",
+    "n_bins_total": 220,
+    "e_range_total_GeV": [
+      0.0,
+      30.0
+    ],
+    "phi_total_per_cm2_per_1e21POT": 19179454321106.332,
+    "mean_e_total_GeV": 0.8522957080123088,
+    "model_support_GeV": [
+      0.2,
+      9.0
+    ],
+    "phi_frac_lt_02": 0.023345583657507128,
+    "phi_frac_02_90": 0.9750149162804246,
+    "phi_frac_ge_90": 0.0016395000620680856,
+    "mean_e_02_90_GeV": 0.8524682661335213,
+    "note": "Kinematic threshold for p_mu>0.25 & p_p>0.45 GeV/c is E_nu > 0.373 GeV, so sub-0.2 GeV flux contributes exactly 0 to numerator while entering full Phi_tot denominator."
+  },
+  "published_generator_chi2_refs_prd98_032003": {
+    "dpt": {
+      "ndof": 8,
+      "NEUT_5.3.2.2_SF_2p2h": 30.3,
+      "NEUT_5.3.2.2_SF_no2p2h": 91.5,
+      "NEUT_5.3.2.2_SF_noFSI": 111.6,
+      "NuWro_11q_SF_2p2h": 18.0,
+      "NuWro_11q_LFG_RPA_2p2h": 43.6,
+      "NuWro_11q_RFG_RPA_2p2h": 57.5,
+      "GiBUU_2016_2p2h": 33.7,
+      "NEUT_5.4.0_LFG_2p2h": 20.8
+    },
+    "dphit": {
+      "ndof": 8,
+      "NEUT_5.3.2.2_SF_2p2h": 17.0,
+      "NEUT_5.3.2.2_SF_no2p2h": 61.0,
+      "NEUT_5.3.2.2_SF_noFSI": 81.4,
+      "NuWro_11q_SF_2p2h": 9.7
+    },
+    "dat": {
+      "ndof": 8,
+      "NEUT_5.3.2.2_SF_2p2h": 23.0,
+      "NEUT_5.3.2.2_SF_no2p2h": 19.5,
+      "NEUT_5.3.2.2_SF_noFSI": 48.2,
+      "NuWro_11q_SF_2p2h": 16.6
+    }
+  },
+  "observables": {
+    "dpt_noreg": {
+      "file": "dptResults_noreg.root",
+      "n_bins": 8,
+      "edges": [
+        1e-07,
+        0.08,
+        0.12,
+        0.155,
+        0.2,
+        0.26,
+        0.36,
+        0.51,
+        1.1
+      ],
+      "units_scaled": "1e-38 cm^2 / (GeV/c) / nucleon",
+      "integrated_xsec_1e38_per_nucleon": 0.1307047203341779,
+      "min_eig_cov_1e38sq": 7.625201681421845e-06,
+      "min_eig_corr": 0.11065441030700038,
+      "cov_vs_corr_rel_err": 1.8687707207839152e-16
+    },
+    "dat_noreg": {
+      "file": "datResults_noreg.root",
+      "n_bins": 8,
+      "edges": [
+        1e-07,
+        0.47,
+        1.02,
+        1.54,
+        1.98,
+        2.34,
+        2.64,
+        2.89,
+        3.1416
+      ],
+      "units_scaled": "1e-38 cm^2 / rad / nucleon",
+      "integrated_xsec_1e38_per_nucleon": 0.13924410500920223,
+      "min_eig_cov_1e38sq": 1.1058859750763922e-05,
+      "min_eig_corr": 0.22118641217618126,
+      "cov_vs_corr_rel_err": 1.192489175548703e-16
+    },
+    "dphit_noreg": {
+      "file": "dphitResults_noreg.root",
+      "n_bins": 8,
+      "edges": [
+        1e-07,
+        0.067,
+        0.14,
+        0.225,
+        0.34,
+        0.52,
+        0.85,
+        1.5,
+        3.1416
+      ],
+      "units_scaled": "1e-38 cm^2 / rad / nucleon",
+      "integrated_xsec_1e38_per_nucleon": 0.13270674834592477,
+      "min_eig_cov_1e38sq": 4.1623697739972995e-07,
+      "min_eig_corr": 0.22997821252057815,
+      "cov_vs_corr_rel_err": 8.028587827013752e-17
+    },
+    "dpt_reg": {
+      "file": "dptResults.root",
+      "n_bins": 8,
+      "edges": [
+        1e-07,
+        0.08,
+        0.12,
+        0.155,
+        0.2,
+        0.26,
+        0.36,
+        0.51,
+        1.1
+      ],
+      "units_scaled": "1e-38 cm^2 / (GeV/c) / nucleon",
+      "integrated_xsec_1e38_per_nucleon": 0.13036567040527441,
+      "min_eig_cov_1e38sq": 7.46301686454221e-06,
+      "min_eig_corr": 0.25191401492201665,
+      "cov_vs_corr_rel_err": 1.5234971460756931e-16
+    },
+    "dat_reg": {
+      "file": "datResults.root",
+      "n_bins": 8,
+      "edges": [
+        1e-07,
+        0.47,
+        1.02,
+        1.54,
+        1.98,
+        2.34,
+        2.64,
+        2.89,
+        3.1416
+      ],
+      "units_scaled": "1e-38 cm^2 / rad / nucleon",
+      "integrated_xsec_1e38_per_nucleon": 0.13754776798958285,
+      "min_eig_cov_1e38sq": 1.0764333022901225e-05,
+      "min_eig_corr": 0.32533774480623817,
+      "cov_vs_corr_rel_err": 1.4653205704327102e-16
+    },
+    "dphit_reg": {
+      "file": "dphitResults.root",
+      "n_bins": 8,
+      "edges": [
+        1e-07,
+        0.067,
+        0.14,
+        0.225,
+        0.34,
+        0.52,
+        0.85,
+        1.5,
+        3.1416
+      ],
+      "units_scaled": "1e-38 cm^2 / rad / nucleon",
+      "integrated_xsec_1e38_per_nucleon": 0.13256094571781282,
+      "min_eig_cov_1e38sq": 3.852622791959685e-07,
+      "min_eig_corr": 0.2818227560546129,
+      "cov_vs_corr_rel_err": 1.839589500531691e-16
+    }
+  },
+  "files": {
+    "README.pdf": {
+      "bytes": 68094,
+      "sha256": "50d0e1d355c5ab906748aa2728bf6e4170bbdd41db6188eda10c36ec6e6138d8"
+    },
+    "datResults.root": {
+      "bytes": 5740,
+      "sha256": "876477601836ba5d5e2ab6c36453783bcc6161be984faa7ce4b32ed373003599"
+    },
+    "datResults_noreg.root": {
+      "bytes": 5717,
+      "sha256": "2c56258d288db3813fa74a122247e01df447a2f2ca62da9319680d9356dc4730"
+    },
+    "dphitResults.root": {
+      "bytes": 5739,
+      "sha256": "11e09d16b4c0d6d2bb111ea355415e9564699673eb129ddfc495289ded49c293"
+    },
+    "dphitResults_noreg.root": {
+      "bytes": 5706,
+      "sha256": "268496e5d2e7da379d0da41507eae185335b669752636e15fb256563e863adbb"
+    },
+    "dptResults.root": {
+      "bytes": 5734,
+      "sha256": "8a556f89fde1c0ed1142b12f41c6b72e60751d5b862903417a78e45a38cae4f3"
+    },
+    "dptResults_noreg.root": {
+      "bytes": 5698,
+      "sha256": "9d92c4fe1189fa25f3f4b24b9a8a9033a34991247b3c558c31be8c2bb73ddc8b"
+    },
+    "multidif_binMap.txt": {
+      "bytes": 4352,
+      "sha256": "5b5ed102c4c71a75519248fd4b5c930abfd2e2f215e39422e05bbbc030bd1f2a"
+    },
+    "multidif_results.root": {
+      "bytes": 82010,
+      "sha256": "142a8efafd700ca380e6f1f2e22f99d0ff6c8f9fc3e89808e272a21380267633"
+    },
+    "t2kflux_2016_nd280_plus250kA.txt": {
+      "bytes": 18036,
+      "sha256": "c0264f3d2e40742751e3b553172d02673465d0f4ab56387442700a51cc918341"
+    },
+    "t2kflux_2016_plus250kA.root": {
+      "bytes": 39159,
+      "sha256": "c863cfd39a56122ef027432529c3e3f2eb5b6451e3f7dc82e88318686e248b13"
+    }
+  }
+}

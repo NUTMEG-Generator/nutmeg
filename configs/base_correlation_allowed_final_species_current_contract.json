@@ -1,0 +1,27 @@
+{
+  "NULL": 0,
+  "classes": [
+    {"class_index": 1, "name": "anti_nu_e", "pdg": -12, "species_id": 2},
+    {"class_index": 2, "name": "nu_mu", "pdg": 14, "species_id": 3},
+    {"class_index": 3, "name": "e-", "pdg": 11, "species_id": 7},
+    {"class_index": 4, "name": "e+", "pdg": -11, "species_id": 8},
+    {"class_index": 5, "name": "mu-", "pdg": 13, "species_id": 9},
+    {"class_index": 6, "name": "mu+", "pdg": -13, "species_id": 10},
+    {"class_index": 7, "name": "gamma", "pdg": 22, "species_id": 11},
+    {"class_index": 8, "name": "p", "pdg": 2212, "species_id": 12},
+    {"class_index": 9, "name": "n", "pdg": 2112, "species_id": 13},
+    {"class_index": 10, "name": "pi+", "pdg": 211, "species_id": 14},
+    {"class_index": 11, "name": "pi-", "pdg": -211, "species_id": 15},
+    {"class_index": 12, "name": "pi0", "pdg": 111, "species_id": 16},
+    {"class_index": 13, "name": "K+", "pdg": 321, "species_id": 17},
+    {"class_index": 14, "name": "K-", "pdg": -321, "species_id": 18},
+    {"class_index": 15, "name": "K0", "pdg": 311, "species_id": 19},
+    {"class_index": 16, "name": "anti_p", "pdg": -2212, "species_id": 20},
+    {"class_index": 17, "name": "anti_n", "pdg": -2112, "species_id": 21},
+    {"class_index": 18, "name": "OTHER", "pdg": 999999999, "species_id": 25}
+  ],
+  "names": [
+    "anti_nu_e", "nu_mu", "e-", "e+", "mu-", "mu+", "gamma", "p", "n",
+    "pi+", "pi-", "pi0", "K+", "K-", "K0", "anti_p", "anti_n", "OTHER"
+  ]
+}

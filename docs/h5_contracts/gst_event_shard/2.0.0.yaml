@@ -1,0 +1,125 @@
+name: gst_event_shard
+version: 2.0.0
+title: GST-derived event shard with lossless particle identities
+status: active_stamped
+summary: >
+  NUTMEG event shard whose raw signed PDGs are preserved and whose named,
+  dynamic-nucleus, and OTHER tokens are backed by an exact per-shard property
+  signature table. Every produced file carries this contract stamp.
+
+identity:
+  canonical_hash_algorithm: sha256
+  required_root_attributes:
+    - nutmeg_h5_contract_name
+    - nutmeg_h5_contract_version
+    - nutmeg_h5_contract_hash
+    - nutmeg_h5_contract_json
+    - nutmeg_h5_writer
+    - nutmeg_h5_created_at_utc
+
+compatibility:
+  semantic_migration_from: gst_event_shard/1.0.0
+  exact_checkpoint_resume_from_v1: false
+  reader_policy:
+    unstamped_file: legacy_v1_only
+    unsupported_major: reject
+    registry_hash_mismatch: reject
+    property_schema_hash_mismatch: reject
+
+top_level:
+  reserved_groups: [rate, particle_signatures]
+  split_group_names: [train, val, test, audit]
+
+particle_identity:
+  registry:
+    version: 2.0.0
+    source: nutmeg/data/reference/particle_registry_v2.json
+    ordering: append_only_signed_pdg_records
+  token_types:
+    - named_particle
+    - DYNAMIC_NUCLEUS
+    - OTHER
+  invariants:
+    - initial_pdg and final_pdg contain original signed PDGs; writers never replace a raw identity with OTHER.
+    - Signature ID zero is padding only; every active initial and final slot has a nonzero signature ID.
+    - Named particles resolve through the immutable registry.
+    - Ion PDGs resolve to DYNAMIC_NUCLEUS with event-independent A, Z, N, charge, baryon number, and ground mass.
+    - A coherent final ion that exactly equals the validated initial-target ion is separated before ordinary-final counting, ranking, signatures, conservation ledgers, and four-vector closure; its explicit GENIE four-vector is retained only under diagnostics as an equality check on the anonymous remnant.
+    - Noncoherent target ions and coherent or noncoherent non-target nuclear fragments are not absorbed by the target-recoil policy and remain ordinary final particles.
+    - Unregistered non-ion PDGs resolve to OTHER only with an explicit complete property override.
+    - Exact conservation ledgers use integer charge_3 and baryon_3, never normalized neural features.
+
+particle_signatures:
+  root_group: /particle_signatures
+  required_datasets:
+    signature_id: {dtype: uint32, shape: [S]}
+    raw_pdg: {dtype: int64, shape: [S]}
+    registry_species_id: {dtype: int32, shape: [S]}
+    mass_GeV: {dtype: float64, shape: [S]}
+    width_GeV: {dtype: float64, shape: [S]}
+    spin: {dtype: float32, shape: [S]}
+    charge_3: {dtype: int32, shape: [S]}
+    baryon_3: {dtype: int32, shape: [S]}
+    lepton_e: {dtype: int16, shape: [S]}
+    lepton_mu: {dtype: int16, shape: [S]}
+    lepton_tau: {dtype: int16, shape: [S]}
+    strangeness: {dtype: int16, shape: [S]}
+    charm: {dtype: int16, shape: [S]}
+    bottomness: {dtype: int16, shape: [S]}
+    topness: {dtype: int16, shape: [S]}
+    A: {dtype: int32, shape: [S]}
+    Z: {dtype: int32, shape: [S]}
+    N: {dtype: int32, shape: [S]}
+    flags_mask: {dtype: uint32, shape: [S]}
+    validity_mask: {dtype: uint32, shape: [S]}
+
+split_group:
+  required_attrs:
+    nutmeg_shard_complete: {dtype: bool}
+    nutmeg_shard_events: {dtype: integer}
+  required_datasets:
+    initial_pdg: {dtype: int64, shape: [N, 2]}
+    initial_p4: {dtype: float32, shape: [N, 2, 4]}
+    initial_mask: {dtype: bool, shape: [N, 2]}
+    initial_property_signature_id: {dtype: uint32, shape: [N, 2]}
+    initial_instance_mass_GeV: {dtype: float32, shape: [N, 2]}
+    initial_instance_mass_valid: {dtype: bool, shape: [N, 2]}
+    final_pdg: {dtype: int64, shape: [N, K]}
+    final_p4: {dtype: float32, shape: [N, K, 4]}
+    final_p3: {dtype: float32, shape: [N, K, 3]}
+    final_mask: {dtype: bool, shape: [N, K]}
+    final_property_signature_id: {dtype: uint32, shape: [N, K]}
+    final_instance_mass_GeV: {dtype: float32, shape: [N, K]}
+    final_instance_mass_valid: {dtype: bool, shape: [N, K]}
+    remnant_present: {dtype: bool, shape: [N]}
+    remnant_A: {dtype: int64, shape: [N]}
+    remnant_Z: {dtype: int64, shape: [N]}
+    remnant_N: {dtype: int64, shape: [N]}
+    remnant_ground_mass: {dtype: float32, shape: [N]}
+    remnant_p3: {dtype: float32, shape: [N, 3]}
+    remnant_excitation: {dtype: float32, shape: [N]}
+    remnant_valid_AZ: {dtype: bool, shape: [N]}
+    remnant_valid_closure: {dtype: bool, shape: [N]}
+  optional_diagnostics:
+    target_recoil_present: {dtype: bool, shape: [N]}
+    target_recoil_pdg: {dtype: int64, shape: [N]}
+    target_recoil_p4: {dtype: float32, shape: [N, 4]}
+    target_recoil_closure_delta: {dtype: float32, shape: [N, 4]}
+    target_recoil_matches_closure: {dtype: bool, shape: [N]}
+  target_recoil_policy:
+    name: coherent_exact_initial_target_ion_v1
+    selection: coherent flag true, final PDG equals initial target PDG, and target ion decodes to the GST A and Z
+    fail_closed: missing fields, invalid target-ion decoding, multiple matches, or four-vector disagreement prevent broad absorption
+    closure_component_atol_GeV: 0.00005
+  ordering: lepton_slot0_ordinary_hadrons_momentum_desc_pre_h5_padding_v2
+
+instance_mass:
+  semantics: invariant mass reconstructed from the stored four-vector
+  purpose: preserve broad or off-shell per-instance mass without expanding every registry row
+  invalid_value: 0.0 on padding or a spacelike/invalid source four-vector
+  validity_datasets: [initial_instance_mass_valid, final_instance_mass_valid]
+  fallback: use the property-signature nominal mass when instance mass is invalid
+
+rate_contract:
+  optional: true
+  compatibility: event_intensity_v1 retained unchanged under /rate

@@ -1,0 +1,180 @@
+{
+  "profile": "uq-eval-fast-v1",
+  "scope": "Independent member generation, pool refresh, and Test 95 scoring for UQ / T2 on A100 GPUs",
+  "qualification": {
+    "epnu_a100_40gb": {
+      "report": "/srv/runs/agy_uq_fast_20261129/layer_a1/REPORT_A1.md",
+      "results": "/srv/runs/agy_uq_fast_20261129/layer_a1/RESULTS_A1.json",
+      "full_central_sA_503k_e2e": "3.89x (979.5s -> 251.5s; quiet-host GPU 164.5s = 5.4x)",
+      "full_central_sC_503k_e2e": "3.81x (979.5s -> 256.8s)",
+      "lora_R27G00_sA_503k_e2e": "4.55x (1073.2s -> 235.7s; quiet-host GPU 177.6s = 5.6x)",
+      "fast_c_sample_full": "12.71x (4.630s -> 0.364s per 7953-row batch)",
+      "fast_c_sample_hooked_lora": "8.91x (4.696s -> 0.527s per 7953-row batch)",
+      "standalone_fast_score95": "5.22x (105.3s -> 20.2s)",
+      "pool_refresh_projected_968k": "1.93x (1907s -> 987s)"
+    },
+    "nersc_a100_80gb_track_b3": {
+      "report": "${NUTMEG_WORK_DIR:-.}/runs/agy_uq_fast_20261129/track_b3/REPORT_B3.md",
+      "results": "${NUTMEG_WORK_DIR:-.}/runs/agy_uq_fast_20261129/track_b3/RESULTS_B3.json",
+      "mean_503k_sA_eval_and_score": "187.6s (3.1 min, 3300-3427 ev/s on 1 GPU; 46.9s/draw in 4-GPU parallel batch)",
+      "merged_lora_sA_503k_parity": "CC pi0 20.395% vs 20.395% (0.00000 pp), max scalar diff 0.0091 pp, all-1094-bin std(z)=0.208"
+    },
+    "parity": {
+      "fused_k91_vs_native_lab_p4_GeV": 0.0,
+      "fast_score95_shares_l1_target_ess": 0.0,
+      "fast_score95_max_abs_diff_all32": 1.735e-18,
+      "fast_c_sample_logp_fp32": 1.195e-05,
+      "sv_false_pass_audit": "0 / 251328 (0.0%)",
+      "full_503k_all1498_std_z": "0.91 - 0.96",
+      "max_lab_closure_GeV": 8.53e-14
+    },
+    "track1_100k_rate_shape": {
+      "base_checkpoint": "run_max159M_kbase/checkpoints/step_0100000.pt (EMA)",
+      "zmap_fisher_bundle": "data/experimental/microboone_2609_40237/zmap_fisher_159M_step100000_ema.npz",
+      "world_rates_bundle": "data/experimental/microboone_2609_40237/m2_159M_step100k_world_rates.npz",
+      "matern32_vs_gaussian_lowo": "Dipole-free C^1 Matern-3/2 (ell = 0.35 * median_dist, ridge = 1e-3) cuts W00/W01 max|c_coef| 34.04 -> 1.60 and unfitted W03 LOWO error 72.85% -> 0.84%",
+      "normalized_data_safety": "lock_norm_offset=true on shape-only targets locks theta_rate[0] == 0.0 identically while preserving world-rate BNB energy anchoring and 4 zero-mean shape modes"
+    },
+    "track3_rank_aware_shrinkage_and_ood_gate": {
+      "shrinkage_law": "rank_aware_neff (compute_rank_aware_t1_shrinkage, zero tuned hyperparameters, exact GL(d) invariance < 1e-12 at kappa ~ 1e12)",
+      "synthetic_mc_wins": "100 / 100 strict NLL wins vs raw across Wishart / spiked / power-law MC (d = 10..621, N_eff = 2..100)",
+      "real_11suite_replay_summed_dnll": "-10.63 nats vs raw (legacy fixed LW(0.10, 0.10): -7.84 nats; Track5a 112-pair fixed closure max|dNLL| = 8.81e-13)",
+      "exposure_invariant_ood_gate": "Frozen-reference (I - J_nuis K_{nu,ref}) at N_ref = 10,000 (build_exposure_invariant_nuisance_projector / run_exposure_invariant_v25_ood_gate): 0.00e+00 P_prof drift across 0.1x..100x DUNE-ND exposure, explicit-vs-opaque parity < 1.3e-13, null FAR <= 4.0% (FWER <= 5%)"
+    },
+    "track4_expanded_v2_lora_and_audit": {
+      "report_dir": "outputs/uq_track4_val_split_a_2402/",
+      "lora_profile": "expanded_v2 (enables attention out_proj, K xi_head [RMSInLinear+c2f52], and K q_head; 688,693 params = 31x smaller than full-weight; < 4e-5 hook-vs-merge parity)",
+      "epnu_joint_split_a_2402_lora": "t4_v2_lora = 185.09/187 (-137.3 vs legacy standard_v1 322.4, beating 21.5M full-wt 199.56), kl_audit/anchor = 0.889 (DisjointP0AuditBank N=8192, ess = 0.921), p_tension = 0.175 (1.00x), blind 55-DoF holdout Mode B = 158.80",
+      "epnu_joint_split_a_2402_full": "t4_v2_full = 199.56/187, decoupled z' Fisher step took 19/22 Block-A steps (sum|dz| = 3.054), kl_audit/anchor = 0.954, blind 55-DoF holdout Mode B = 151.25 (vs legacy 190.9); capped confirmations_paired closed #56 f_sig intercept with combined paired holdout JVP slope 0.89 +- 0.42"
+    },
+    "track4_lora_confirm_and_fperp_fix": {
+      "expanded_v2_lora_parity": "LORA_EXCLUDE_EXPANDED_V2 enables out_proj (via MHA forward-hook bridge), xi_head (RMSInLinear + c2f52), and q_head: < 1e-5 nat/row CPU hook-vs-merge parity across all 21C+79K / 22C+79K layers and 1.12e-4..7.85e-4 nat/row GPU merge parity across all 4 Phase 5B LoRA runs",
+      "capped_paired_jvp_confirmations": "||Delta z'||_2 <= 0.15-capped paired +/-0.5s & +/-1.0s central-difference linear JVP confirmations cancel zero-point MC offset and O(s^2) curvature (Phase 5B split_a p2_bma_lora +/-1s ho_r=+0.993, ho_slope=+0.977; full2609 p2_bma_lora +/-1s r=+0.9685, slope=+1.343; split_a win_full +/-1s r=+0.9508, ho_r=+0.9964)",
+      "scale_free_fperp_whitening_3261a9a3": "whiten_perp_fisher_scale_free + per-iteration central weight restore + ok_p & ok_m FD masking preserves all 12 modes across 10^14 variance span (max|W^T F W - I| = 4.95e-14), restores 100% d_tot_live == d_tot_saved across all 6 CH transfer runs (30/30, 26/26, 33/33; tr_live/tr_saved = 1.0119-1.0811 vs pre-fix 22/33, 0.693), and lifts full2609 p1_win_lora +/-0.5s JVP cd_corr from -0.1115 -> +0.8568 (slope=+0.779)"
+    },
+    "zero_retraining_ch_opener_100k": {
+      "report_dir": "outputs/cross_exp_opener_100k/",
+      "lam_kl_t2": 200.0,
+      "minerva_le_stv_ch": "Beats every generator/tune in PRD 101, 092001 (incl. MnvGENIE-v1.0.1 and #1 GiBUU 2019) on 5/6 observables with zero MINERvA & zero C12 data (full Native C12: dpTy 21.3/28, dpTx 29.5/28, dalphat 12.4/12, dphit 30.4/23, pn 66.7/24; lora Carried: pn 56.9/24, dpTx 26.3/28, mean 2.08/DoF); Mode A T1xT2(loc) = 0.85-0.98/DoF (Cov68/90 = 72-79% / 88-96%)",
+      "t2k_nd280_stv_ch": "PRD 98, 032003 v1p3: exp = 5.89-6.55/DoF (rate_ratio = 1.24-1.38 from out-of-hull ||z_cent|| = 4.94/5.85 RateHeadM2 extrapolation), absorbed by Mode A T1xT2(loc) to 0.99/DoF (Cov68/90 = 67/96% full Native; tension quiet p >= 0.024, 1.00x)",
+      "minerva_t1_norm_mode_diagnostic": "92-96% of model variance is T1 Term 1, of which 86-94% is a single rank-1 coherent overall-normalization mode (+-45-49%, median r=+0.90, ev1=91-96%); projecting out overall scale reduces shape-only T1 to +-14-22% (matching MINERvA +-16-19% data errors)"
+    },
+    "stream_a_step100k_phase5b": {
+      "base_checkpoint": "${NUTMEG_WORK_DIR:-.}/runs/m2_multichan_stream_a_20261203/run_8gpu_kbase_stream_a/checkpoints/step_0100000.pt (EMA, 177.3M rows, [0.11, 9.0) GeV)",
+      "zmap_fisher_bundle": "${NUTMEG_WORK_DIR:-.}/runs/m2_multichan_stream_a_20261203/uq_fisher/zmap_fisher_stream_a_step100k_ema.npz (W=15 clean worlds, 18/18 SPD, min_eig=2.892e-4)",
+      "world_rates_bundle": "${NUTMEG_WORK_DIR:-.}/runs/m2_multichan_stream_a_20261203/uq_fisher/m2_stream_a_step100k_world_rates.npz (178 BNB bins on [0.11, 9.0) GeV, sub02_tail_frac=0.0)",
+      "local_results_dir": "outputs/phase5b_stream_a_step100k/",
+      "stage1_ch_zero_shot_top1": "T2K (99.23% flux cov on [0.11, 9.0) GeV): #1 W14 NuWro/19.02.2/SF 2.072 (49.72/24); MINERvA (91.53% flux cov): #1 W12 GiBUU/2025p1 2.421 (215.52/83); nu14_p strictly_zero_stv=True (0/32768)",
+      "track2_split_a_blind_holdout_55dof": "p2_bma_lora (29-D) wins: T1xT2(A)=157.77, C68/90=50.9/78.2%, NLL=-143.21, 1.000x tension vs p1_win_lora (22-D: 157.30, 45.5/69.1%, NLL=-142.70, 1.000x) and win_full (31-D: 143.88, 54.5/76.4%, NLL=-146.65 with tension p=0.0034 -> 1.669x)",
+      "track2_full_238dof_uq": "p1_win_lora (30-D, 313.06/238, tens p=0.1118, ood deff=0.2160), p2_bma_lora (26-D, 467.46/238, tens p=0.1463, ood deff=0.6003), win_full (33-D, 333.57/238, tens p=0.1904, ood deff=0.3866); all 6/6 Track 2 bundles SPD with Woodbury closure <= 3.0e-13",
+      "transfer_ch_t2k_and_minerva": "All 6/6 CH transfer runs exact d_live==d_saved (30/30, 26/26, 33/33; tr_ratio=1.0119-1.0811) & 324/324 SPD covs; p2_bma_lora beats all 15 base worlds out-of-the-box on both T2K (native/carried exp=2.646/1.854 -> loc=0.848/0.731, C68/90=91.7/95.8%, ZERO tension p=0.129/0.094) and MINERvA (exp=2.344/1.953 -> loc=0.818/0.709, C68/90=73.7/88.5% & 83.1/89.5%); p1_win_lora T2K 3.952/3.748 -> loc 1.319/1.391, MINERvA 2.624/2.179 -> loc 1.311/1.226 (zero tension p=0.019/0.035); win_full T2K 3.560/3.461 -> loc 1.310/1.307, MINERvA 2.495/2.215 -> loc 1.261/1.141",
+      "track5a_blind_704bin_2402": "full2609_win_full (33-D): all_14_blocks (621 DoF) uB=1652.8 -> exp=1183.2 -> T2=921.8 -> T1xT2(LW)=587.2 (0.946/dof, C68/90=77.6/92.9%, ModeB=586.5), multidiff_7blocks (520 DoF) 470.7 (0.905/dof, 78.3/92.9%), 3d_Xp (242 DoF) 158.1 (0.653/dof, 81.0/94.2%); full2609_p2_bma_lora (32-D): all_14_blocks exp=1187.2 -> T2=1067.2 -> T1xT2(LW)=623.9 (1.005/dof, C68/90=77.9/92.3%, ModeB=613.2 [0.987/dof, 78.7/92.9%]), multidiff_7blocks exp=836.5 -> LW=499.5 (0.961/dof, 76.7/92.5%, ModeB=489.7), 3d_Xp exp=238.2 -> LW=198.8 (0.821/dof, 79.3/94.6%, ModeB=181.5); full2609_p1_win_lora (28-D): all_14_blocks exp=1272.2 -> T2=974.5 -> T1xT2(LW)=649.4 (1.046/dof, C68/90=75.4/92.4%, ModeB=651.5), multidiff_7blocks 509.6 (0.980/dof, 74.6/90.6%), 3d_Xp 170.5 (0.705/dof, 81.8/95.5%)"
+    },
+    "ws1_stage2_screen_and_spherical_bma": {
+      "promoted_default": "Proposal 1 (stage2-screen fast top-3 distinct families, blind J_2 selection -> ONE expanded_v2 LoRA fit; upgraded on Stream A W=15 with radial shell prior and --fit-policy transfer_safe in screen-select)",
+      "proposal1_split_a_2402": "Blind reversal W02 -> W10 GiBUU (+7.60 J_2): stage3-lora 129.3/187 (-55.8 vs W02 185.1; kl_audit = 0.0746, ess = 0.861); blind 704-bin Track 5a Mode B = 652.2/621 (Cov68/90 = 77.3%/92.1%)",
+      "proposal1_full2609_2402": "Confirmed W10 GiBUU (+61.66 J_2): stage3-lora 290.0/238 (kl_audit = 0.1066, ess = 0.811), blind 704-bin Track 5a Mode B = 600.8/621 (0.967/DoF, Cov68/90 = 77.3%/92.8%), MINERvA CH T1_norm = +-14.8% (2.5x tighter than legacy W02 +-36.9%)",
+      "proposal2_spherical_bma_opt_in": "Legacy 159M W=11 receipt (--init-mode spherical_bma): drops zero-CH T2K rate ratio 1.34x -> 0.944x (exp/DoF 6.06 -> 1.99) & lifts 3-way True-OOD (NuWro 25.11.1 71%/91%), but full2609 stage3-lora was stiff (600.2/238) and split_a kl_audit = 1.2064 (ess = 0.000); on Stream A W=15 Phase 5B, spherical_bma stayed on-shell and swept 3-for-3 blind/OOD benchmarks, motivating screen-select --fit-policy transfer_safe + radial shell prior"
+    },
+    "ws2_track5b1_cross_nucleus_joint": {
+      "fit_a_mb_plus_t2k_blind_minerva": "MINERvA blind T1_norm +-47% -> +-20.8% (shape +-16.8%), T1xT2(RA, loc) = 0.834/DoF (Cov68/90 = 76.9%/92.7%), Ar40/C12 kl_audit = 0.149/0.091 (ess = 0.769/0.847)",
+      "fit_b_mb_plus_minerva_blind_t2k": "Hardened dpt-only winner (lam_kl_c12=300, inc_kl=16384): th_c12[0]=+0.188, C12 kl=0.046/ess=0.915, blind T2K exp=2.12 (R=0.892x), T1xT2(RA)=0.97 (71/92%), T1_norm=+-12.5%, min p_tens=0.052 (1.00x); legacy 4-obs orig had C12 kl_audit = 0.422 (ess = 0.001)"
+    },
+    "ws3_track5b2_nd_fd_oscillation": {
+      "promoted_transfer_mode": "mode_a_t1xt2 (rank_aware_neff, w_ske_18ch)",
+      "headline_full2609_t4_v2_lora": "DUNE-like Mode A Toy Cov68/90 = 65.8%/89.2% (Asimov 100/100%, 6.0x lower |d dm2|, 25.3x lower ToyWink90 vs T2-only); T2K-like Mode A Toy Cov68/90 = 71.7%/93.2% (15.4x lower ToyWink90); robust across all 4 arms incl. p2_bma_full2609 (66.2%/89.5% DUNE, 70.2%/93.5% T2K); caveat: CPU bundle-replay uses synthetic migration banks pending --gpu-draw-fd"
+    },
+    "ws4_true_ood_holdout_evaluation": {
+      "w10_159M_three_holdouts": "Zero-leakage 415-world provenance & strict 9-10 GeV exclusion; 100% exposure-invariant OOD gate firing at 1x..100x, 0.0 P_prof drift, <=3.33% null FAR on G18_10a_hf_qel (Mode A 66.6%/88.6%, Mode B 65.6%/87.5%), NEUT 5.9.2 (73.0%/93.1%, 12/13 pure-C12 auto-scale), and NuWro 25.11.1 (62.5%/87.7%)",
+      "three_way_p2_bma_comparison": "p2_bma_full2609: hf_qel 66%/88% (99% fire), NEUT 5.9.2 75%/93% (100% fire), NuWro 25.11.1 71%/91% (100% fire)"
+    },
+    "universal_112d_tangent_basis": {
+      "promoted_recipe": "univ_exp_enu_rff (112D = 16 z' + 32 C + 64 K; 48 exp120 PCA + 56 raw E_nu-cell PCA + 24 topo-stratified Block-ANOVA RFF PCA = 128 formula-free probes, zero domain equations)",
+      "stream_a_blind_oos_verification": "Eliminates 2.0x-2.6x QE blind spot of flux-blind V80_exp: pure QE peak position doubles 16.3 -> 32.6 MeV/sigma (Delta(1232) W 49.2 MeV/sigma = 94% of physics oracle, lab-bin R^2=0.185, blind CC1pi inelasticity +39% over physics oracle); powers 1.31M-draw Riemannian geodesic QE extrapolation (+87 MeV past CRPA21, 99.99999% valid, anchors <=0.9 pp) and 112D Chimera surgery (G18_10a + GiBUU FSI v2 p_lep TVD 3.9%, NuWro SF + midpoint RES 86% median closure / 5% leak)"
+    }
+  },
+  "settings": {
+    "fused_inverse": true,
+    "open_remnant_fast_completion": true,
+    "gpu_particle_grids": true,
+    "fast_c_sample": true,
+    "vm_sync_stride": 8,
+    "merge_lora": false,
+    "score_check": "none",
+    "eval_chunk": 16384,
+    "pool_chunk": 8192,
+    "score95_vectorized": true,
+    "score95_fast_vcl": true,
+    "save_pt": true,
+    "write_h5": false,
+    "write_feat_cache": false,
+    "m2_multichan_base_step": 100000,
+    "m2_multichan_campaign_profile": "stream_a_v2",
+    "energy_support_min_gev": 0.11,
+    "energy_support_max_gev": 9.0,
+    "clean_base_worlds_count": 15,
+    "observable_mode": "rate_shape",
+    "rate_model": "blogspline_k5_matern32",
+    "rate_knots": 5,
+    "rate_kernel_kind": "matern32",
+    "rate_kernel_ell_median_frac": 0.35,
+    "rate_kernel_ridge": 0.001,
+    "include_sub02_tail": true,
+    "lock_norm_offset": false,
+    "lock_norm_offset_on_shape": true,
+    "rho_beam_same_beamline": 1.0,
+    "lora_profile": "expanded_v2",
+    "t1_shrinkage_mode": "rank_aware_neff",
+    "ood_projector_mode": "explicit_j_nuis_ref",
+    "ood_nuisance_projector": "frozen_ref",
+    "perp_fisher_whitening": "scale_free_corr",
+    "confirm_sigmas": "0.5,1.0",
+    "confirm_max_dz_l2": 0.15,
+    "confirm_paired_central_diff": true,
+    "kl_audit_events": 8192,
+    "stage2_zprime_workflow": "stage2_screen_top3_distinct_families",
+    "stage2_init_mode": "discrete",
+    "nd_fd_osc_transfer_mode": "mode_a_t1xt2",
+    "tangent_basis_recipe": "univ_exp_enu_rff",
+    "tangent_basis_n_z": 16,
+    "tangent_basis_n_c": 32,
+    "tangent_basis_n_k": 64,
+    "tangent_basis_dim": 112
+  },
+  "env_map": {
+    "fused_inverse": "FAST_UQ_FUSED_INVERSE",
+    "open_remnant_fast_completion": "OPEN_REMNANT_FAST_COMPLETION",
+    "gpu_particle_grids": "FAST_UQ_GPU_PARTICLE_GRIDS",
+    "fast_c_sample": "FAST_UQ_FAST_C_SAMPLE",
+    "vm_sync_stride": "FAST_UQ_VM_SYNC_STRIDE",
+    "merge_lora": "FAST_UQ_MERGE_LORA",
+    "score_check": "FAST_UQ_SCORE_CHECK",
+    "eval_chunk": "FAST_UQ_EVAL_CHUNK",
+    "pool_chunk": "FAST_UQ_POOL_CHUNK",
+    "score95_vectorized": "FAST_SCORE95_VECTORIZED",
+    "score95_fast_vcl": "FAST_SCORE95_FAST_VCL",
+    "save_pt": "FAST_UQ_SAVE_PT",
+    "write_h5": "FAST_UQ_WRITE_H5",
+    "write_feat_cache": "FAST_UQ_WRITE_FEAT_CACHE",
+    "observable_mode": "FAST_UQ_OBSERVABLE_MODE",
+    "rate_knots": "FAST_UQ_RATE_KNOTS",
+    "rate_kernel_kind": "FAST_UQ_RATE_KERNEL_KIND",
+    "lock_norm_offset": "FAST_UQ_LOCK_NORM_OFFSET",
+    "t1_shrinkage_mode": "FAST_UQ_T1_SHRINKAGE_MODE",
+    "ood_nuisance_projector": "FAST_UQ_OOD_NUISANCE_PROJECTOR",
+    "lora_profile": "FAST_UQ_LORA_PROFILE",
+    "kl_audit_events": "FAST_UQ_KL_AUDIT_EVENTS",
+    "stage2_zprime_workflow": "FAST_UQ_STAGE2_WORKFLOW",
+    "stage2_init_mode": "FAST_UQ_STAGE2_INIT_MODE",
+    "nd_fd_osc_transfer_mode": "FAST_UQ_ND_FD_OSC_TRANSFER_MODE",
+    "tangent_basis_recipe": "FAST_UQ_TANGENT_BASIS_RECIPE",
+    "tangent_basis_n_k": "FAST_UQ_TANGENT_BASIS_N_K"
+  },
+  "notes": {
+    "merge_lora_policy": "Kept false by default for safe compatibility with pre-2026-11-29 LoRA adapters trained without SC_LORA_RMS_FIX=1. For all new LoRA checkpoints trained with SC_LORA_RMS_FIX=1 (including expanded_v2 with out_proj, xi_head, q_head), setting FAST_UQ_MERGE_LORA=1 is verified to < 1e-5 nat/row CPU / 1.12e-4..7.85e-4 nat/row GPU parity and unlocks the full 12.71x unhooked C-sampler path.",
+    "rate_shape_and_normalized_data_policy": "Promotes Stream A stream_a_v2 step_0100000.pt (EMA, [0.11, 9.0) GeV, W=15 clean base worlds; legacy run_max159M_kbase [0.20, 9.0) GeV W=11 auto-detected from checkpoint metadata via resolve_pipeline_energy_support) with BLogSplineRateModel (blogspline_k5_matern32: K=5 = 1 norm + 4 zero-mean log-E cubic B-spline modes, C^1 Matern-3/2 world kernel ell=0.35*median_dist, ridge=1e-3, dynamic sub-0.2 GeV tail = 0.0 when e_lo <= 0.11). When evaluating normalized shape-only datasets (observable_mode='shape'), lock_norm_offset_on_shape=true automatically sets lock_norm_offset=true so theta_rate[0] == 0.0 is gauge-locked.",
+    "track3_and_track4_policy": "All Stage-4 UQ, Track 5a, and cross-experiment CH transfer runs default to Track 3 rank_aware_neff T1 shrinkage, exposure-invariant frozen-reference P_prof = I - J_nuis K_{nu,ref} OOD gating, scale-free Corr(f_perp) extra-mode whitening (whiten_perp_fisher_scale_free with per-iteration weight restore and ok_p & ok_m FD masking), expanded_v2 LoRA with automatic checkpoint metadata dispatch for standard_v1 legacy adapters, DisjointP0AuditBank (kl_audit_events=8192), radial z' hypersphere shell prior (--z-prior-mode shell, lam_z_shell=4.0), audit-gated screen-select (--kl-source audit, --fit-policy transfer_safe default with in_target_best/dual_envelope options), and ||Delta z'||_2 <= 0.15-capped paired +/-0.5s & +/-1.0s central-difference JVP confirmations.",
+    "ws1_and_track5b_policy": "Promotes multi-family Stage-2 screening (stage2-screen top-3 distinct families / screen-select with audit-gated --fit-policy transfer_safe and radial shell prior -> ONE expanded_v2 LoRA fit) and WS3 Mode A T1xT2 (mode_a_t1xt2) as production defaults; legacy 159M W=11 receipts kept Proposal 2 (--init-mode spherical_bma) opt-in due to full2609 stiffness (600.2/238) and split_a audit drift (kl_audit=1.2064, ess=0.000), while Stream A W=15 Phase 5B showed on-shell spherical_bma sweeping 3-for-3 blind/OOD benchmarks.",
+    "universal_112d_tangent_policy": "Promotes the formula-free 112-D universal tangent basis (16 z' + 32 C + 64 K, recipe='univ_exp_enu_rff' via nutmeg.uq.universal_tangent_probes & TangentBasisV112/TangentBasisV80) as the default JVP release basis to close the 2.0x-2.6x QE blind spot of flux-blind 80-D lab-bin bases. Legacy 80-D bundles (n_k=32, --basis-recipe release_cov) remain 100% load-compatible."
+  }
+}

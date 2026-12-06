@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  lint-and-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python-version: ["3.11", "3.12"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Set up Python ${{ matrix.python-version }}
+        run: uv python install ${{ matrix.python-version }}
+
+      - name: Install NUTMEG with dev extras
+        run: |
+          uv venv --python ${{ matrix.python-version }}
+          uv pip install -e ".[dev]"
+
+      - name: Lint (ruff)
+        run: uv run ruff check nutmeg scripts tests examples
+
+      - name: CLI smoke check
+        run: |
+          uv run nutmeg --version
+          uv run nutmeg --no-banner info
+          uv run nutmeg --no-banner models --offline
+          uv run nutmeg --banner ascii --help >/dev/null
+
+      - name: Unit tests
+        run: uv run pytest -m "not slow"

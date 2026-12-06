@@ -1,0 +1,17 @@
+cff-version: 1.2.0
+message: "If you use NUTMEG in your research, please cite this software and the specific model revision used."
+title: "NUTMEG: A Neural Neutrino Event Generator"
+type: software
+authors:
+  - family-names: "Barham Alzás"
+    given-names: "Pablo"
+repository-code: "https://github.com/NUTMEG-Generator/nutmeg"
+url: "https://huggingface.co/NUTMEG-Generator"
+license: MIT
+version: "0.1.0"
+keywords:
+  - neutrino physics
+  - event generator
+  - generative modeling
+  - uncertainty quantification
+  - high-energy physics

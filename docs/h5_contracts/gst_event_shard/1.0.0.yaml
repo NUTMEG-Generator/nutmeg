@@ -1,0 +1,242 @@
+name: gst_event_shard
+version: 1.0.0
+title: GST-derived event shard
+status: active_unstamped
+summary: >
+  NUTMEG HDF5 event shard produced from GENIE GST rows, with one split group
+  per file and optional event-intensity rate supervision metadata under /rate.
+
+identity:
+  canonical_hash_algorithm: sha256
+  canonical_json:
+    sort_keys: true
+    separators: [",", ":"]
+  recommended_root_attributes:
+    nutmeg_h5_contract_name: gst_event_shard
+    nutmeg_h5_contract_version: "1.0.0"
+    nutmeg_h5_contract_hash: sha256 of this canonical contract spec
+    nutmeg_h5_contract_json: canonical JSON for the contract actually stamped
+    nutmeg_h5_writer: writer script or module
+    nutmeg_h5_git_commit: source checkout commit, when available
+    nutmeg_h5_created_at_utc: ISO-8601 UTC timestamp
+    nutmeg_h5_migration_history_json: JSON list of copy-replace migrations
+  current_rollout_note: >
+    Stamping is intentionally deferred for active repair and sync work. Readers
+    should report unstamped current files as legacy_unstamped instead of
+    mutating them.
+
+compatibility:
+  semver:
+    major: incompatible layout or semantic interpretation change
+    minor: backward-compatible optional addition
+    patch: documentation or validator clarification only
+  reader_policy:
+    missing_root_contract: legacy_unstamped
+    unsupported_major: reject_for_training_without_explicit_override
+    unexpected_hash: reject_when_a_specific_hash_was_requested
+
+top_level:
+  reserved_groups:
+    - rate
+  split_group_names:
+    common:
+      - train
+      - val
+      - test
+      - audit
+    rule: >
+      A file normally contains exactly one split group. Split detection must not
+      treat /rate as an event split.
+
+split_group:
+  required_attrs:
+    nutmeg_shard_complete:
+      dtype: bool
+      semantics: true only after the writer or repair path fully validates the shard
+    nutmeg_shard_events:
+      dtype: integer
+      semantics: expected event-row count for this shard
+  optional_attrs:
+    nutmeg_shard_source_files:
+      dtype: integer
+      semantics: number of source GST files contributing rows
+    final_state_truncation:
+      dtype: string
+      current_value: lepton_slot0_hadrons_momentum_desc_pre_h5_padding_v1
+      semantics: outgoing lepton in slot 0, then highest-momentum hadrons before padding
+    final_state_truncation_source:
+      dtype: string
+      current_value: gst:pdgf/Ef/pxf/pyf/pzf
+  required_datasets:
+    initial_pdg:
+      dtype: int64
+      shape: [N, 2]
+      semantics: incoming projectile PDG and target PDG-or-ion code
+    initial_p4:
+      dtype: float32
+      shape: [N, 2, 4]
+      semantics: incoming projectile and target four-vectors
+    initial_mask:
+      dtype: bool
+      shape: [N, 2]
+      semantics: valid incoming particle mask
+    final_pdg:
+      dtype: int64
+      shape: [N, max_final_particles]
+      semantics: final-state PDGs after truncation and padding
+    final_p4:
+      dtype: float32
+      shape: [N, max_final_particles, 4]
+      semantics: final-state four-vectors after truncation and padding
+    final_p3:
+      dtype: float32
+      shape: [N, max_final_particles, 3]
+      semantics: final-state three-vectors after truncation and padding
+    final_mask:
+      dtype: bool
+      shape: [N, max_final_particles]
+      semantics: valid final-state slot mask
+    remnant_present:
+      dtype: bool
+      shape: [N]
+      semantics: whether a nuclear remnant is represented
+    remnant_A:
+      dtype: int64
+      shape: [N]
+      semantics: remnant mass number
+    remnant_Z:
+      dtype: int64
+      shape: [N]
+      semantics: remnant proton number
+    remnant_N:
+      dtype: int64
+      shape: [N]
+      semantics: remnant neutron number
+    remnant_ground_mass:
+      dtype: float32
+      shape: [N]
+      semantics: AME2020 ground-state mass used by the remnant contract
+    remnant_p3:
+      dtype: float32
+      shape: [N, 3]
+      semantics: remnant three-momentum
+    remnant_excitation:
+      dtype: float32
+      shape: [N]
+      semantics: non-negative excitation estimate when available
+    remnant_valid_AZ:
+      dtype: bool
+      shape: [N]
+      semantics: remnant A/Z bookkeeping is physically admissible
+    remnant_valid_closure:
+      dtype: bool
+      shape: [N]
+      semantics: remnant closure check is valid under the stored approximation
+  required_subgroups:
+    metadata:
+      required_datasets:
+        source_file:
+          dtype: utf8 string
+          shape: [N]
+          semantics: source GST basename
+        iev:
+          dtype: int64
+          shape: [N]
+          semantics: source GST event number
+      optional_datasets:
+        wght:
+          dtype: float
+          shape: [N]
+          semantics: preserved GENIE event weight
+        XSec:
+          dtype: float
+          shape: [N]
+          semantics: preserved GENIE event cross-section branch
+      optional_attrs:
+        wght_source:
+          dtype: string
+        XSec_source:
+          dtype: string
+    diagnostics:
+      optional_datasets:
+        n_final_raw:
+          dtype: int64
+          shape: [N]
+        n_final_kept:
+          dtype: int64
+          shape: [N]
+        was_truncated:
+          dtype: bool
+          shape: [N]
+        remnant_missing_mass:
+          dtype: float32
+          shape: [N]
+        remnant_missing_mass_minus_ground:
+          dtype: float32
+          shape: [N]
+        remnant_mass_approximated:
+          dtype: bool
+          shape: [N]
+
+rate_contract:
+  optional: true
+  root_group: /rate
+  root_attrs:
+    contract_version:
+      current_value: event_intensity_v1
+    rate_supervision:
+      current_value: event_intensity
+    rate_contract_hash:
+      semantics: 16-character canonical JSON hash of the normalized rate campaign spec
+    spec_json:
+      semantics: canonical JSON for the normalized rate campaign spec
+  split_subgroup: /<split>/rate
+  split_required_datasets:
+    rate_group_id:
+      dtype: int64
+      shape: [N]
+    rate_norm_group_id:
+      dtype: int64
+      shape: [N]
+    rate_learning_mask:
+      dtype: bool
+      shape: [N]
+    rate_event_weight:
+      dtype: float
+      shape: [N]
+  split_required_attrs:
+    rate_event_weight_kind:
+      allowed_values:
+        - unit_occurrence
+        - genie_wght
+        - generator_event_weight
+        - spline_xsec
+        - mixed
+      semantics: estimator-measure source, not decorative metadata
+  invariants:
+    - Active row (projectile_pdg, target_pdg_or_code) must map to the matching /rate/groups row.
+    - /rate/group_stats/<split> must recompute exactly from active split rows.
+    - Active rate groups must have positive-weight reference rows and valid normalization rows.
+    - unit_occurrence requires rows to already represent unit physical occurrences, or preserved generator weights audited to one.
+    - genie_wght and generator_event_weight require preserved source event weights.
+    - spline_xsec requires rows sampled from the declared reference or proposal measure.
+
+effective_contracts:
+  semantics: >
+    Dataset filters that change support, such as projectile-energy exclusions,
+    are config-level effective contracts unless the H5 rows themselves are
+    rewritten. They must be recorded in training or validation config and checked
+    against /rate, but they do not bump this H5 file contract by themselves.
+
+migration_policy:
+  repair_mode: copy_replace_preferred
+  required_history_fields:
+    - from_contract
+    - to_contract
+    - tool
+    - timestamp_utc
+    - changed_paths
+    - validation_summary
+  unsafe_mutation_note: >
+    Blind in-place mutation is discouraged for semantic repairs. Copy-replace
+    with full validation is the normal repair path.

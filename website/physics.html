@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ffc83d">
+  <meta name="description" content="How an incoming neutrino interacts with a nucleus, what emerges from the interaction, and how NUTMEG represents an event.">
+  <title>Neutrino–nucleus scattering · NUTMEG</title>
+  <link rel="icon" href="assets/tumble-blue.png">
+  <link rel="stylesheet" href="site.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="masthead">
+    <div class="mast frame">
+      <a class="brand" href="index.html" aria-label="NUTMEG home">NUTMEG</a>
+      <nav aria-label="Project">
+        <a href="physics.html" aria-current="page">Physics</a>
+        <a href="index.html#model-releases">Model releases</a>
+        <a href="https://huggingface.co/NUTMEG-Generator">Models <span aria-hidden="true">↗</span></a>
+        <a href="https://github.com/NUTMEG-Generator/nutmeg">GitHub <span aria-hidden="true">↗</span></a>
+      </nav>
+    </div>
+  </header>
+  <main id="main">
+    <article>
+      <header class="article-head">
+        <div class="frame">
+          <h1>Neutrino–nucleus scattering</h1>
+          <p>A neutrino transfers energy and momentum to a nucleus through the weak interaction. Even at a fixed neutrino energy, the particles that emerge can differ from one event to the next.</p>
+        </div>
+      </header>
+      <div class="article-body frame">
+        <section class="split">
+          <h2>Energy transfer</h2>
+          <div>
+            <p>In a charged-current interaction, the neutrino produces a charged lepton. For a muon neutrino, that lepton is a muon. In a neutral-current interaction, the outgoing lepton is a neutrino.</p>
+            <p>The difference between the incoming and outgoing lepton four-momenta gives the four-momentum transferred to the nuclear system. Its energy component is the energy transfer, ω.</p>
+          </div>
+        </section>
+        <section class="split">
+          <h2>The final state</h2>
+          <p>A struck nucleon can leave the nucleus. Other particles can scatter, lose energy, or be absorbed before they escape. An event record describes the emitted particles and the nuclear system left behind. Their momenta connect the different parts of the event through energy and momentum conservation.</p>
+        </section>
+        <section class="split">
+          <h2>Inside NUTMEG</h2>
+          <div>
+            <p>NUTMEG learns a factorized distribution over complete neutrino–nucleus final states from event records. The M2 multi-channel architecture samples total cross-section rates, particle species multiplicities, outgoing lepton kinematics, and hadronic momenta with exact four-momentum and nuclear-remnant conservation.</p>
+            <p>Pretrained foundation checkpoints and experimentally adapted uncertainty bundles are distributed on Hugging Face Hub. <a href="index.html#model-releases">Model releases</a></p>
+            <p><a href="https://github.com/NUTMEG-Generator/nutmeg/blob/HEAD/docs/architecture.md">Read the M2 architecture reference <span aria-hidden="true">↗</span></a></p>
+          </div>
+        </section>
+      </div>
+    </article>
+  </main>
+</body>
+</html>

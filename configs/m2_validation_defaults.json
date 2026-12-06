@@ -1,0 +1,17 @@
+{
+  "profile": "m2-headline-validation-v1",
+  "scope": "Held-out likelihood used for M2 training curves and checkpoint comparisons",
+  "production_reference": {
+    "site": "NERSC Perlmutter",
+    "path": "${NUTMEG_WORK_DIR:-.}/runs/zprime_front_e/runs/m2_nsm/results/train_G4m2.json",
+    "evidence": "log[].step, log[].val.rows, log[].val.draws, log[].val_ema.rows, log[].val_ema.draws",
+    "application": "The parent trained on a single channel. In a multi-channel comparison apply the row count to each reported channel."
+  },
+  "settings": {
+    "heldout_rows_per_channel": 8192,
+    "kinematics_parse_draws_per_row": 4,
+    "validation_interval_updates": 250,
+    "weight_sets": ["raw", "ema"],
+    "auxiliary_loss_weight": 0
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "reference": "zprime_front_e/runs/m2_nsm/train.log",
+  "record": "G4m2 START",
+  "gpu": "NVIDIA A100-SXM4-80GB",
+  "torch": "2.13.0+cu130",
+  "settings": {
+    "world": 4,
+    "batch": 4096,
+    "compile": true,
+    "tf32": true,
+    "bf16": false,
+    "fused": true,
+    "chunk": false,
+    "procbuild": true,
+    "flatgrad": true,
+    "c_flatgrad91": true,
+    "nosync": true,
+    "absent_cache": true,
+    "c_serial_prefix91": true,
+    "c_bucket91": true,
+    "reuse_chart91": true,
+    "live65": true,
+    "tr52": true,
+    "nodes52": true,
+    "pret52": true,
+    "idx52": true
+  }
+}

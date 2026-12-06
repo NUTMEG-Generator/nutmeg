@@ -1,0 +1,206 @@
+# Installation & Run Guide (macOS and Linux)
+
+This guide covers installing **NUTMEG** on macOS (Apple Silicon / Intel) and Linux (CPU or NVIDIA CUDA GPUs), verifying the installation offline, downloading checkpoints from Hugging Face Hub, sampling events, converting generator ROOT files to HDF5, and launching training.
+
+---
+
+## Requirements
+
+- **OS:** macOS 13+ (Apple Silicon M-series or Intel) or Linux (x86_64 / aarch64)
+- **Python:** 3.11 or 3.12 (`>=3.11,<3.13`)
+- **PyTorch:** `>=2.2`
+- **Disk:** ~1.5 GB for the Python environment; ~100–300 MB per M2 model checkpoint
+
+---
+
+## 1. Install on macOS
+
+### Option A: `uv` (fastest, recommended)
+
+```bash
+# Install uv if needed: https://docs.astral.sh/uv/
+curl -LsSf https://astral.sh/uv/install.sh | sh
+
+git clone https://github.com/NUTMEG-Generator/nutmeg.git
+cd nutmeg
+uv venv --python 3.12
+uv pip install -e ".[dev]"
+```
+
+### Option B: standard `venv` + `pip`
+
+```bash
+git clone https://github.com/NUTMEG-Generator/nutmeg.git
+cd nutmeg
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install --upgrade pip
+pip install -e ".[dev]"
+```
+
+> **Apple Silicon (MPS) note:** PyTorch MPS does not support `float64`, whereas NUTMEG's exact-closure kinematics uses `float64` for machine-precision four-momentum conservation ($\sim 10^{-14}\text{ GeV}$). Therefore `nutmeg sample --device auto` automatically selects `cpu` on macOS (exact and fast for thousands of events) and `cuda` on NVIDIA GPU systems.
+
+---
+
+## 2. Install on Linux (CPU or NVIDIA CUDA)
+
+### CPU-only Linux
+
+```bash
+git clone https://github.com/NUTMEG-Generator/nutmeg.git
+cd nutmeg
+uv venv --python 3.12
+uv pip install -e ".[dev]"
+```
+
+### Linux with NVIDIA GPU (CUDA 12.x / A100 / H100 / L40S)
+
+First install a CUDA-matched PyTorch build (adjust `cu124` to match your driver's CUDA version from `nvidia-smi`), then install NUTMEG:
+
+```bash
+git clone https://github.com/NUTMEG-Generator/nutmeg.git
+cd nutmeg
+uv venv --python 3.12
+uv pip install torch --index-url https://download.pytorch.org/whl/cu124
+uv pip install -e ".[dev]"
+```
+
+Verify CUDA visibility and architecture compatibility:
+
+```bash
+nutmeg info
+python scripts/check_cuda_runtime.py
+```
+
+For HPC clusters, see the dedicated community templates:
+- [CERN LXPLUS (HTCondor + EOS)](cluster_guides/lxplus.md)
+- [NERSC Perlmutter (Slurm + 4×/8×A100 DDP)](cluster_guides/nersc.md)
+
+---
+
+## 3. Verify Your Installation (Offline Smoke Test)
+
+Confirm the CLI, standalone kernel runtime, and unit tests work before downloading any models:
+
+```bash
+# Inspect environment and supported channels
+nutmeg info
+
+# Run the self-contained synthetic M2 + Born theory + UQ smoke test (~3s on CPU)
+python examples/smoke_synthetic_m2.py
+
+# Run the unit test suite
+pytest -m "not slow"
+```
+
+---
+
+## 4. Download Models from Hugging Face & Sample Events
+
+Pretrained NUTMEG models are hosted under **[https://huggingface.co/NUTMEG-Generator](https://huggingface.co/NUTMEG-Generator)**.
+
+### Download a model explicitly
+
+```bash
+# Inspect published and upcoming models
+nutmeg models
+
+# Download a full model snapshot (weights + worlds.json + model card)
+nutmeg download NUTMEG-Generator/nutmeg-m2-50gev --local-dir ./models/nutmeg-m2-50gev --sha256
+```
+
+If you need access to a gated or private prerelease repository, authenticate once via `huggingface-hub`:
+
+```bash
+export HF_TOKEN=hf_...
+# or: python -c "from huggingface_hub import login; login()"
+```
+
+### Sample events from the CLI
+
+```bash
+# 1) Uniform energy spectrum nu_mu + Ar40, saved to NUTMEG v2 HDF5
+nutmeg sample \
+  --model NUTMEG-Generator/nutmeg-m2-50gev \
+  --channel nu14_Ar40 \
+  --world 0 \
+  --energy-min 0.2 --energy-max 5.0 \
+  --events 5000 \
+  --out ./samples/numu_ar40.h5
+
+# 2) Mono-energetic 1.5 GeV anti-nu_mu + C12, saved to compressed NumPy (.npz)
+nutmeg sample \
+  --model NUTMEG-Generator/nutmeg-m2-50gev \
+  --channel nu-14_C12 \
+  --energy 1.5 \
+  --events 2000 \
+  --out ./samples/antinumu_c12_1p5gev.npz
+```
+
+### Sample events from Python
+
+See [`examples/quickstart_sample.py`](../examples/quickstart_sample.py) for a complete runnable script that downloads a checkpoint, draws events, verifies exact four-momentum conservation, and computes kinematic observables.
+
+---
+
+## 5. Convert GENIE / NuWro / NEUT / GiBUU Data to v2 HDF5
+
+NUTMEG reads standardized v2 HDF5 event shards (`gst_event_shard` v2.0.0):
+
+```bash
+# Convert GENIE GST ROOT files (*.gst.root)
+nutmeg convert-gst \
+  --input-dir /path/to/gst_root_dir \
+  --output-dir ./h5_v2/genie_ar40 \
+  --prefix genie_g18_10a_ar40 \
+  --target-events-per-shard 500000 \
+  --workers 4
+
+# Convert NUISANCE flat ROOT files (NuWro, NEUT, GiBUU, GENIE NUISFLAT)
+nutmeg convert-nuisflat \
+  --input-dir /path/to/nuisflat_root_dir \
+  --output-dir ./h5_v2/nuwro_ar40 \
+  --prefix nuwro_ar40 \
+  --nuisflat-rate auto \
+  --workers 4
+
+# Validate the output HDF5 contract
+nutmeg h5-contract ./h5_v2/genie_ar40/train/genie_g18_10a_ar40_train_0000.h5
+```
+
+See [`docs/cli_guide.md`](cli_guide.md) and [`examples/convert_generators_to_h5.sh`](../examples/convert_generators_to_h5.sh) for all conversion options (including energy-window filters, train/val/test split control, and cross-section rate metadata).
+
+---
+
+## 6. Train & Validate a Multi-Channel M2 Model
+
+Once you have converted v2 HDF5 banks and built multi-channel training shards (`nutmeg build-shards`):
+
+```bash
+# Single-GPU training
+nutmeg train \
+  --data-dir /path/to/m2_shards \
+  --run-dir ./runs/my_m2_run \
+  --k-backbone base \
+  --updates 100000 \
+  --global-batch 4096 \
+  --microbatch 1024 \
+  --theory-penalty-mode t1
+
+# Multi-GPU DDP training (4x GPU node)
+torchrun --standalone --nproc_per_node=4 \
+  -m nutmeg.m2.trainer \
+  --data-dir /path/to/m2_shards \
+  --run-dir ./runs/my_m2_run \
+  --k-backbone base \
+  --updates 100000 \
+  --global-batch 8192 \
+  --microbatch 1024 \
+  --theory-penalty-mode t1
+
+# Physics validation (writes master_plots.pdf, plot_data/manifest.csv, summary.json)
+nutmeg validate \
+  --checkpoint ./runs/my_m2_run/checkpoints/step_0100000.pt \
+  --data-dir /path/to/m2_shards \
+  --out-dir ./validation/step_0100000
+```

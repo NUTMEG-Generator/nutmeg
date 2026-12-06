@@ -1,0 +1,107 @@
+{
+  "dataset": "inclusive electron-scattering points used in arXiv:2009.07228",
+  "schema_version": "1.0.0",
+  "point_count": 3149,
+  "series_count": 25,
+  "target_point_counts": {
+    "Ar": 86,
+    "C": 518,
+    "Fe": 163,
+    "d": 1193,
+    "p": 1189
+  },
+  "paper_plot_window_point_count": 2739,
+  "beam_energy_range_GeV": [
+    0.24,
+    9.993
+  ],
+  "series_counts": {
+    "Ar40_E2p222_th15p541": 86,
+    "C12_E0p240_th60": 22,
+    "C12_E0p560_th36": 38,
+    "C12_E0p560_th60": 44,
+    "C12_E0p961_th37p5": 60,
+    "C12_E1p299_th37p5": 65,
+    "C12_E1p501_th37p5": 64,
+    "C12_E2p222_th15p541": 86,
+    "C12_E3p595_th16p02": 90,
+    "C12_E3p595_th20p016": 49,
+    "Fe56_E0p560_th60": 39,
+    "Fe56_E0p961_th37p5": 60,
+    "Fe56_E1p299_th37p5": 64,
+    "d_E2p445_th20p0": 121,
+    "d_E3p245_th26p98": 108,
+    "d_E4p499_th4": 352,
+    "d_E5p5_th41": 42,
+    "d_E6p999_th4": 393,
+    "d_E9p993_th4": 177,
+    "p_E2p445_th20p0": 114,
+    "p_E3p245_th26p98": 107,
+    "p_E4p499_th4": 352,
+    "p_E5p5_th41": 42,
+    "p_E6p999_th4": 392,
+    "p_E9p993_th4": 182
+  },
+  "raw_files": [
+    {
+      "path": "raw/cj_jam/10003.csv",
+      "sha256": "ed290000e763d80733d6e27d66ccb94137331bbf290979f2d2ddc8cd10c5291c",
+      "bytes": 54342
+    },
+    {
+      "path": "raw/cj_jam/10004.csv",
+      "sha256": "00515b98078f1e994bb30d6dc48d0710d271665aad81cb9cbbe8f69364f7b0bc",
+      "bytes": 53665
+    },
+    {
+      "path": "raw/cj_jam/e00116.md",
+      "sha256": "2149dfe4ec22117bd0c7fb23aeb92633533e9516bc14500598d50ca0619a6939",
+      "bytes": 874
+    },
+    {
+      "path": "raw/hallc/jlabd2.txt",
+      "sha256": "14a78a90fe8f1bef3ea9948573828532841e6fbaf9d4c3508f23520e8773a400",
+      "bytes": 88416
+    },
+    {
+      "path": "raw/hallc/jlabh2.txt",
+      "sha256": "834805c7fa6aaa19d991aae1f222e31b28f2b07b1bea0862890153f06297a342",
+      "bytes": 93833
+    },
+    {
+      "path": "raw/hepdata/hepdata_4669_record.json",
+      "sha256": "d18190c2b269394efc5a047337b1ea6aeb0f45615816f62f92d90691082b2595",
+      "bytes": 19809
+    },
+    {
+      "path": "raw/hepdata/hepdata_4669_selected_tables.json",
+      "sha256": "52bd6a0ac9983d857fbb7883a1c16f0e601ef2bb96bf712f6592c89029d57c3e",
+      "bytes": 120956
+    },
+    {
+      "path": "raw/qes/12C.dat",
+      "sha256": "0ac786fd465385b89368c1e37c2f394b2bc4551720eae0db81a5fb5fda453216",
+      "bytes": 204579
+    },
+    {
+      "path": "raw/qes/56Fe.dat",
+      "sha256": "97471b215f38d7614f2fb84001711d4b9da3a74b34c6cbddcce790d697891f26",
+      "bytes": 167037
+    },
+    {
+      "path": "raw/qes/E12_stat.dat",
+      "sha256": "a21b7e0973209fdfbfbe56157014d85bdc96403f2bc8289021c7341a64421614",
+      "bytes": 25466
+    },
+    {
+      "path": "raw/qes/E12_total.dat",
+      "sha256": "e73423b868f5c6060a64dd787ca080180251bf71cfceb9d33d540384b877789f",
+      "bytes": 25464
+    }
+  ],
+  "normalization_notes": [
+    "All cross sections are nb/sr/GeV; HEPData pb/sr/GeV rows are divided by 1000.",
+    "Uncertainty components remain in distinct columns according to each archive's contract.",
+    "Derived Q2, W2 and x use the electron kinematics and proton mass when the source does not publish them."
+  ]
+}

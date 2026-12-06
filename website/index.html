@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ffc83d">
+  <meta name="description" content="NUTMEG is a neural neutrino event generator with exact physical conservation, multi-channel coverage, and calibrated T1 x T2 uncertainty quantification.">
+  <title>NUTMEG · A neural neutrino event generator</title>
+  <link rel="icon" href="assets/tumble-blue.png">
+  <link rel="stylesheet" href="site.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="masthead">
+    <div class="mast frame">
+      <a class="brand" href="index.html" aria-label="NUTMEG home" aria-current="page">NUTMEG</a>
+      <nav aria-label="Project">
+        <a href="physics.html">Physics</a>
+        <a href="#model-releases">Model releases</a>
+        <a href="https://huggingface.co/NUTMEG-Generator">Models <span aria-hidden="true">↗</span></a>
+        <a href="https://github.com/NUTMEG-Generator/nutmeg">GitHub <span aria-hidden="true">↗</span></a>
+      </nav>
+    </div>
+  </header>
+  <main id="main">
+    <section class="cover" aria-labelledby="project-title">
+      <div class="cover-grid frame">
+        <div>
+          <h1 id="project-title">NUTMEG</h1>
+          <p class="subtitle">A neural neutrino<br>event generator.</p>
+        </div>
+        <img class="emblem" src="assets/tumble-blue.png" width="757" height="850" alt="Ouroboros Chipmunk curled around the blue NUTMEG lettering">
+      </div>
+    </section>
+    <section class="intro split frame" aria-labelledby="generator">
+      <h2 id="generator">The generator</h2>
+      <p>From an incoming neutrino and a target nucleus, NUTMEG samples complete final-state particles, momenta, nuclear remnants, and total cross-section rates with exact four-momentum and quantum-number conservation.</p>
+    </section>
+    <section class="reading split frame" aria-labelledby="contents">
+      <h2 id="contents">Contents</h2>
+      <div class="entries">
+        <a href="physics.html">
+          <strong>The physics <span aria-hidden="true">→</span></strong>
+          <span>Follow a neutrino into the nucleus.</span>
+        </a>
+        <a href="https://github.com/NUTMEG-Generator/nutmeg/blob/HEAD/docs/architecture.md">
+          <strong>M2 architecture <span aria-hidden="true">↗</span></strong>
+          <span>Exact-conservation multi-channel generation and Born theory constraints.</span>
+        </a>
+        <a href="https://github.com/NUTMEG-Generator/nutmeg#quick-start">
+          <strong>Quick start <span aria-hidden="true">↗</span></strong>
+          <span>Install NUTMEG on macOS or Linux and sample events.</span>
+        </a>
+      </div>
+    </section>
+    <section class="release split frame" aria-labelledby="model-releases">
+      <h2 id="model-releases">Model releases</h2>
+      <p>Pretrained multi-channel M2 checkpoints (starting with the 0.11–50 GeV foundation model and experimental tunes such as MicroBooNE with T1 × T2 UQ release bundles) are published on <a href="https://huggingface.co/NUTMEG-Generator">Hugging Face Hub</a>.</p>
+    </section>
+  </main>
+</body>
+</html>

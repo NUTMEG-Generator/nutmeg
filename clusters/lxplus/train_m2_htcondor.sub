@@ -1,0 +1,26 @@
+# HTCondor GPU submit template: NUTMEG multi-channel M2 training
+#
+# Example:
+#   condor_submit clusters/lxplus/train_m2_htcondor.sub \
+#     venv_dir=/afs/cern.ch/work/u/user/nutmeg/.venv-lxplus \
+#     data_dir=/eos/user/u/user/nutmeg_shards/m2_data \
+#     run_dir=/eos/user/u/user/nutmeg_runs/m2_run1 \
+#     job_flavour=nextweek
+
+universe              = vanilla
+executable            = clusters/lxplus/run_train_m2.sh
+arguments             = $(venv_dir) $(data_dir) $(run_dir)
+output                = logs/train_m2_$(ClusterId).$(ProcId).out
+error                 = logs/train_m2_$(ClusterId).$(ProcId).err
+log                   = logs/train_m2_$(ClusterId).log
+
+request_gpus          = 1
+request_cpus          = 8
+request_memory        = 48 GB
+request_disk          = 40 GB
++JobFlavour           = "$(job_flavour)"
+
+environment           = "HDF5_USE_FILE_LOCKING=FALSE NUTMEG_NO_BANNER=1 M2_FAST_TIER=exact"
+should_transfer_files = NO
+
+queue 1

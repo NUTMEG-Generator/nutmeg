@@ -1,0 +1,26 @@
+# HTCondor submit template: convert GENIE GST or NUISFLAT ROOT trees to NUTMEG v2 HDF5
+#
+# Example:
+#   condor_submit clusters/lxplus/convert_gst_htcondor.sub \
+#     venv_dir=/afs/cern.ch/work/u/user/nutmeg/.venv-lxplus \
+#     input_dir=/eos/user/u/user/genie_gst/numu_ar40 \
+#     output_dir=/eos/user/u/user/nutmeg_h5/numu_ar40 \
+#     prefix=numu_ar40 \
+#     input_format=gst
+
+universe              = vanilla
+executable            = clusters/lxplus/run_convert_gst_shard.sh
+arguments             = $(venv_dir) $(input_dir) $(output_dir) $(prefix) $(input_format)
+output                = logs/convert_$(prefix)_$(ClusterId).$(ProcId).out
+error                 = logs/convert_$(prefix)_$(ClusterId).$(ProcId).err
+log                   = logs/convert_$(prefix)_$(ClusterId).log
+
+request_cpus          = 4
+request_memory        = 12 GB
+request_disk          = 20 GB
++JobFlavour           = "workday"
+
+environment           = "HDF5_USE_FILE_LOCKING=FALSE NUTMEG_NO_BANNER=1"
+should_transfer_files = NO
+
+queue 1

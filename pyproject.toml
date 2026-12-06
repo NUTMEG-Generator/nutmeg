@@ -1,0 +1,116 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nutmeg-generator"
+version = "0.1.0"
+description = "NUTMEG: a neural neutrino event generator with exact conservation and T1 x T2 uncertainty quantification"
+readme = "README.md"
+license = { text = "MIT" }
+authors = [
+  { name = "Pablo Barham Alzás" },
+]
+requires-python = ">=3.11,<3.13"
+keywords = [
+  "neutrino-physics",
+  "event-generator",
+  "high-energy-physics",
+  "generative-models",
+  "uncertainty-quantification",
+  "pytorch",
+]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Science/Research",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: MacOS",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Scientific/Engineering :: Physics",
+]
+dependencies = [
+  "torch>=2.2",
+  "numpy>=1.24",
+  "scipy>=1.10",
+  "h5py>=3.9",
+  "PyYAML>=6.0",
+  "matplotlib>=3.7",
+  "scikit-learn>=1.3",
+  "uproot>=5.0",
+  "awkward>=2.0",
+  "tensorboard>=2.14",
+  "huggingface-hub>=0.25",
+]
+
+[project.optional-dependencies]
+dev = [
+  "particle>=0.26",
+  "pytest>=8.0",
+  "ruff>=0.6",
+]
+notebook = [
+  "jupyterlab>=4.0",
+  "ipywidgets>=8.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/NUTMEG-Generator/nutmeg"
+Repository = "https://github.com/NUTMEG-Generator/nutmeg"
+"Model Hub" = "https://huggingface.co/NUTMEG-Generator"
+Issues = "https://github.com/NUTMEG-Generator/nutmeg/issues"
+
+[project.scripts]
+nutmeg = "nutmeg.cli.main:main"
+nutmeg-banner = "nutmeg.cli.banner:banner_main"
+nutmeg-info = "nutmeg.cli.main:info_main"
+nutmeg-download = "nutmeg.cli.hf:download_main"
+nutmeg-models = "nutmeg.cli.hf:models_main"
+nutmeg-sample = "nutmeg.cli.sample:sample_main"
+nutmeg-train = "nutmeg.cli.train:train_main"
+nutmeg-validate = "nutmeg.cli.validate:validate_main"
+nutmeg-validate-matrix = "nutmeg.cli.validate:validate_matrix_main"
+nutmeg-convert-gst = "nutmeg.cli.convert:convert_gst_main"
+nutmeg-convert-nuisflat = "nutmeg.cli.convert:convert_nuisflat_main"
+nutmeg-build-shards = "nutmeg.cli.h5_tools:build_shards_main"
+nutmeg-h5-contract = "nutmeg.cli.h5_tools:h5_contract_main"
+nutmeg-h5-explorer = "nutmeg.cli.h5_tools:h5_explorer_main"
+nutmeg-uq = "nutmeg.cli.uq:uq_main"
+nutmeg-check-defaults = "nutmeg.cli.uq:check_defaults_main"
+nutmeg-config-dump = "nutmeg.cli.main:config_dump_main"
+nutmeg-log = "nutmeg.cli.main:log_main"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"
+markers = [
+  "slow: end-to-end / training / physics tests; deselect with -m 'not slow'",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+extend-exclude = ["nutmeg/_runtime", "private"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]
+ignore = ["E501", "E702", "E731", "E741"]
+
+[tool.ruff.lint.per-file-ignores]
+"__init__.py" = ["F401", "E402"]
+"nutmeg/uq/fast_evgen93.py" = ["E402"]
+"nutmeg/uq/fast_gen93.py" = ["E402"]
+"scripts/run_uq_jvp_release_pipeline.py" = ["E402"]
+"tests/test_uq_fast_defaults.py" = ["E402"]
+
+[tool.setuptools.packages.find]
+include = ["nutmeg*"]
+
+[tool.setuptools.package-data]
+nutmeg = [
+  "data/reference/ame2020/*.json",
+  "data/reference/particle_registry_v2.json",
+  "data/reference/h5_contracts/*/*.yaml",
+]
