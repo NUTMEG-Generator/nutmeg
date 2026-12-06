@@ -37,8 +37,6 @@ Trained jointly across diverse Monte Carlo neutrino event generators (GENIE, NuW
 
 ## At a Glance
 
-Click any slide thumbnail below to inspect full resolution, or expand each showcase card below the strip:
-
 | 1. Exclusive Kinematics | 2. Multi-Generator Manifold | 3. MicroBooNE Adaptation | 4. Cross-Nucleus Transfer | 5. Oscillation Impact |
 | :---: | :---: | :---: | :---: | :---: |
 | [<img src="assets/showcase/01_multichannel_kinematics.png" width="170" alt="Multi-channel exclusive kinematics">](assets/showcase/01_multichannel_kinematics.png) | [<img src="assets/showcase/02_generator_latent_manifold.png" width="170" alt="Multi-generator latent manifold">](assets/showcase/02_generator_latent_manifold.png) | [<img src="assets/showcase/03_experimental_adaptation_microboone.png" width="170" alt="MicroBooNE experimental adaptation">](assets/showcase/03_experimental_adaptation_microboone.png) | [<img src="assets/showcase/04_cross_experiment_transfer.png" width="170" alt="Cross-nucleus generalization">](assets/showcase/04_cross_experiment_transfer.png) | [<img src="assets/showcase/05_oscillation_uncertainty_coverage.png" width="170" alt="Long-baseline oscillation coverage">](assets/showcase/05_oscillation_uncertainty_coverage.png) |
