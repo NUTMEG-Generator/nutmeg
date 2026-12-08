@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/logos/nutmeg-tumble-gold-subtitle-on-any.png">
-    <img src="assets/logos/nutmeg-tumble-gold-subtitle-on-any.png" width="260" alt="NUTMEG — A Neural Neutrino Event Generator">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/banners/nutmeg-banner-dark.png">
+    <img src="assets/banners/nutmeg-banner-light.png" width="100%" alt="NUTMEG — A Neural Neutrino Event Generator">
   </picture>
 </p>
 
@@ -309,6 +309,7 @@ All NUTMEG logos and brand assets live under [`assets/`](assets/):
 
 - [`assets/logos/`](assets/logos/) — transparent chipmunk logos (Marquee, Hoard, and Tumble, in gold and blue) for talks, posters, and papers. Each comes without a subtitle and with a subtitle for light backgrounds (`-subtitle-on-light`), dark backgrounds (`-subtitle-on-dark`), or either (`-subtitle-on-any`, outlined text for pages that follow light/dark mode).
 - [`assets/logos/square/`](assets/logos/square/) — square, padded versions for avatars and profile pictures.
+- [`assets/banners/`](assets/banners/) — the README banners (2400×800 pixel-art event displays around the Tumble logo), one for dark mode and one for light mode.
 - [`assets/showcase/`](assets/showcase/) — the showcase figures used above.
 
 ---
