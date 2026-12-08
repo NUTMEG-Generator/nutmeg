@@ -1,6 +1,6 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/logos/nutmeg-tumble-gold.png">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logos/nutmeg-hoard-gold-subtitle-on-any.png">
     <img src="assets/logos/nutmeg-tumble-blue.png" width="260" alt="NUTMEG — A Neural Neutrino Event Generator">
   </picture>
 </p>
