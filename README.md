@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-<h1 align="center">A Neural Neutrino Event Generator</h1>
+<h1 align="center">NUTMEG: A Neural Neutrino Event Generator</h1>
 
 <p align="center">
   <a href="#at-a-glance">Showcase</a> ·
