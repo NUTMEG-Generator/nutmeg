@@ -82,12 +82,13 @@ def test_showcase_carousel_images_present():
     showcase_dir = REPO_ROOT / "assets" / "showcase"
     expected = [
         "01_multichannel_kinematics.png",
-        "02_generator_latent_manifold.png",
-        "03_latent_space_navigation.png",
-        "04_experimental_adaptation_microboone.png",
-        "05_cross_experiment_transfer.png",
-        "06_oscillation_uncertainty_coverage.png",
-        "07_theory_constrained_adaptation.png",
+        "02_multigenerator_fidelity.png",
+        "03_generator_latent_manifold.png",
+        "04_latent_space_navigation.png",
+        "05_experimental_adaptation_microboone.png",
+        "06_cross_experiment_transfer.png",
+        "07_oscillation_uncertainty_coverage.png",
+        "08_theory_constrained_adaptation.png",
     ]
     for fname in expected:
         p = showcase_dir / fname
