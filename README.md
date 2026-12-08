@@ -18,7 +18,7 @@
   <a href="docs/cluster_guides/nersc.md">NERSC &amp; LXPLUS</a>
 </p>
 
-**NUTMEG** is a generative deep-learning framework for simulating exclusive neutrino–nucleus and electron–nucleus interactions. Given an incoming neutrino, target nucleus, and energy, NUTMEG samples complete final-state particle lists, four-momenta, recoiling nuclear remnants, and total cross sections with **exact physical conservation** by construction — and evaluates an **exact, differentiable likelihood** $\log p_\theta(\text{event} \mid E_\nu, \text{channel}, z')$ for every complete event (covering both discrete particle composition and continuous four-momenta).
+**NUTMEG** is a generative deep-learning framework for simulating exclusive neutrino–nucleus and electron–nucleus interactions. Given an incoming neutrino, target nucleus, and energy, NUTMEG samples complete final-state particle lists, four-momenta, recoiling nuclear remnants, and total cross sections with **exact physical conservation** by construction — and evaluates an **exact, differentiable likelihood** $`\log p_\theta(\text{event} \mid E_\nu, \text{channel}, z')`$ for every complete event (covering both discrete particle composition and continuous four-momenta).
 
 Trained jointly across diverse Monte Carlo neutrino event generators (GENIE, NuWro, NEUT, and GiBUU), NUTMEG learns a unified, continuous physics-model representation that generates events at GPU speeds, supports exact event-level likelihood-ratio reweighting and gradient-based inference, **adapts directly to real experimental cross-section data releases**, generalizes across nuclei and beamlines, and propagates calibrated **experimental and nuclear-model uncertainties** all the way to downstream oscillation analyses.
 
@@ -27,8 +27,8 @@ Trained jointly across diverse Monte Carlo neutrino event generators (GENIE, NuW
 ## Key Capabilities
 
 - **Exact physical conservation by construction:** Enforces electric charge, baryon number, lepton-flavor conservation, on-shell particle masses, and exact four-momentum closure ($\max|\Delta P_{\mathrm{lab}}| < 10^{-13}\text{ GeV}$), including unrestricted recoiling nuclear remnants.
-- **Exact, differentiable per-event likelihood:** Unlike diffusion, GAN, or implicit generative models, NUTMEG computes the exact, closed-form, differentiable joint log-likelihood $\log p_\theta(\text{event} \mid E_\nu, \text{channel}, z') = \log p_C + \log p_K + \log|\det J|$ for every exclusive final state without variational ELBO approximations — enabling exact event-by-event likelihood-ratio reweighting, analytic Fisher/score uncertainty propagation, and direct gradient-based experimental and theory optimization.
-- **Multi-channel & broadband energy coverage:** A single unified model spanning 18 neutrino–nucleus reaction channels ($\nu_\mu, \bar{\nu}_\mu, \nu_e, \bar{\nu}_e$ on $^{40}\mathrm{Ar}$, $^{12}\mathrm{C}$, $^{16}\mathrm{O}$, $p$, $n$) from $0.11\text{ GeV}$ to $50\text{ GeV}$ (up to 120 final-state particles per event).
+- **Exact, differentiable per-event likelihood:** Unlike diffusion, GAN, or implicit generative models, NUTMEG computes the exact, closed-form, differentiable joint log-likelihood $`\log p_\theta(\text{event} \mid E_\nu, \text{channel}, z') = \log p_C + \log p_K + \log|\det J|`$ for every exclusive final state without variational ELBO approximations — enabling exact event-by-event likelihood-ratio reweighting, analytic Fisher/score uncertainty propagation, and direct gradient-based experimental and theory optimization.
+- **Multi-channel & broadband energy coverage:** A single unified model spanning 18 neutrino–nucleus reaction channels ($`\nu_\mu, \bar{\nu}_\mu, \nu_e, \bar{\nu}_e`$ on $^{40}\mathrm{Ar}$, $^{12}\mathrm{C}$, $^{16}\mathrm{O}$, $p$, $n$) from $0.11\text{ GeV}$ to $50\text{ GeV}$ (up to 120 final-state particles per event).
 - **Continuous multi-generator latent space & built-in cross sections:** Embeds multiple interaction generators and nuclear-model tunes (GENIE, NuWro, NEUT, GiBUU) into a smooth, physically calibrated latent manifold paired with a native total cross-section head — allowing direct navigation in latent space for smooth generator interpolation, zero-shot transfer to unseen generators, Riemannian geodesic extrapolation, and modular physics surgery.
 - **Direct adaptation to experimental data releases:** Fine-tune pretrained checkpoints directly on published or custom differential cross-section measurements (`nutmeg adapt`) via latent-space, parameter-efficient LoRA, or full-weight adaptation — with built-in loaders for **MicroBooNE**, **T2K ND280**, and **MINERvA LE**, plus a simple custom-dataset API for any experiment.
 - **Theory-guided adaptation & weak-scattering constraints:** Enforces model-independent scattering physics during both training and experimental adaptation — including Born one-boson-exchange energy scaling, finite-lepton-mass response-tensor positivity, lepton-flavor universality ($\nu_\mu \leftrightarrow \nu_e$), and charge symmetry ($\nu \leftrightarrow \bar{\nu}$) — preventing unphysical drift on narrow-beam fits while improving blind holdout and cross-energy generalization. Penalties are enforced softly allowing the model to learn departures from approximate rules.
@@ -39,9 +39,9 @@ Trained jointly across diverse Monte Carlo neutrino event generators (GENIE, NuW
 
 ## At a Glance
 
-| 1. Exclusive Kinematics | 2. 8-Generator Fidelity | 3. Generator Manifold | 4. Latent Navigation |
+| 1. Exclusive Kinematics | 2. Cross-Generator Fidelity | 3. Generator Manifold | 4. Latent Navigation |
 | :---: | :---: | :---: | :---: |
-| [<img src="assets/showcase/01_multichannel_kinematics.png" width="195" alt="Multi-channel exclusive kinematics">](assets/showcase/01_multichannel_kinematics.png) | [<img src="assets/showcase/02_multigenerator_fidelity.png" width="195" alt="Single shared model reproducing 8 generators">](assets/showcase/02_multigenerator_fidelity.png) | [<img src="assets/showcase/03_generator_latent_manifold.png" width="195" alt="Multi-generator latent manifold">](assets/showcase/03_generator_latent_manifold.png) | [<img src="assets/showcase/04_latent_space_navigation.png" width="195" alt="Moving in latent physics space">](assets/showcase/04_latent_space_navigation.png) |
+| [<img src="assets/showcase/01_multichannel_kinematics.png" width="195" alt="Multi-channel exclusive kinematics">](assets/showcase/01_multichannel_kinematics.png) | [<img src="assets/showcase/02_multigenerator_fidelity.png" width="195" alt="Single shared model across diverse generators">](assets/showcase/02_multigenerator_fidelity.png) | [<img src="assets/showcase/03_generator_latent_manifold.png" width="195" alt="Multi-generator latent manifold">](assets/showcase/03_generator_latent_manifold.png) | [<img src="assets/showcase/04_latent_space_navigation.png" width="195" alt="Moving in latent physics space">](assets/showcase/04_latent_space_navigation.png) |
 
 | 5. MicroBooNE Adaptation | 6. Cross-Nucleus Transfer | 7. Oscillation Impact | 8. Theory-Guided Adaptation |
 | :---: | :---: | :---: | :---: |
@@ -59,12 +59,12 @@ Compared directly against held-out GENIE, NuWro, NEUT, and GiBUU Monte Carlo tru
 </details>
 
 <details open>
-<summary><strong>Slide 2 / 8 — Single Shared Model Across 8 Distinct Generators ($\delta p_T$ &amp; Pion Momentum)</strong></summary>
+<summary><strong>Slide 2 / 8 — Single Shared Model Across Diverse Generators ($\delta p_T$ &amp; Pion Momentum)</strong></summary>
 
-Evaluating the **same shared 21.5M-parameter model** at each generator's 16-dimensional $z'$ embedding reproduces 8 distinct physics generators across GENIE (`hA`, `hN`, `INCL++`, `CRPA21`), NEUT (`5.8 default`, `5.8 DCC`), and NuWro (`25.3`, `19.02 LFG+RPA`) — accurately capturing both $\nu_\mu\text{--}{}^{40}\mathrm{Ar}$ transverse momentum imbalance ($\delta p_T$) and $\bar{\nu}_\mu\text{--}{}^{12}\mathrm{C}$ leading pion momentum ($p_\pi$) with `KS = 0.003–0.014` across 131,072 held-out events per generator.
+Evaluating the **same shared 21.5M-parameter model** at each generator's 16-dimensional $`z'`$ embedding accurately reproduces a wide range of physics models and nuclear tunes — showcased here across representative GENIE (`hA`, `hN`, `INCL++`, `CRPA21`), NEUT (`5.8 default`, `5.8 DCC`), and NuWro (`25.3`, `19.02 LFG+RPA`) configurations on both $`\nu_\mu`$–$`^{40}\mathrm{Ar}`$ transverse momentum imbalance ($`\delta p_T`$) and $`\bar{\nu}_\mu`$–$`^{12}\mathrm{C}`$ leading pion momentum ($`p_\pi`$) with `KS = 0.003–0.014` across 131,072 held-out events per generator.
 
 <p align="center">
-  <img src="assets/showcase/02_multigenerator_fidelity.png" width="96%" alt="Cross-generator fidelity across 8 neutrino event generators">
+  <img src="assets/showcase/02_multigenerator_fidelity.png" width="96%" alt="Cross-generator fidelity showcase across diverse neutrino event generators">
 </p>
 
 </details>
@@ -83,7 +83,7 @@ NUTMEG organizes GENIE tunes, NEUT, NuWro, and GiBUU into a smooth latent manifo
 <details open>
 <summary><strong>Slide 4 / 8 — Moving in Latent Physics Space: Interpolation, Zero-Shot Transfer, Extrapolation &amp; Surgery</strong></summary>
 
-Because NUTMEG learns a smooth, calibrated latent manifold paired with an exact per-event likelihood, moving in latent space enables four distinct capabilities: (A) continuous interpolation between generators without dead valleys (tracking exact mixtures within $\pm 0.15\text{ nats/event}$), (B) zero-shot adaptation to a completely unseen generator (held-out GiBUU fitted on 384 $\nu_\mu$–$^{40}\mathrm{Ar}$ events, transferring blindly across $\bar{\nu}_\mu$, $\nu_e$, $^{12}\mathrm{C}$, and $^{16}\mathrm{O}$), (C) Riemannian geodesic extrapolation pushing the QE binding peak from $+30\text{ MeV}$ to $+173\text{ MeV}$ past all 17 training models at $100\%$ validity, and (D) modular physics surgery grafting GiBUU final-state interactions onto GENIE G18\_10a while keeping the QE peak invariant.
+Because NUTMEG learns a smooth, calibrated latent manifold paired with an exact per-event likelihood, moving in latent space enables four distinct capabilities: (A) continuous interpolation between generators without dead valleys (tracking exact mixtures within $\pm 0.15\text{ nats/event}$), (B) zero-shot adaptation to a completely unseen generator (held-out GiBUU fitted on 384 $`\nu_\mu`$–$`^{40}\mathrm{Ar}`$ events, transferring blindly across $`\bar{\nu}_\mu`$, $`\nu_e`$, $`^{12}\mathrm{C}`$, and $`^{16}\mathrm{O}`$), (C) Riemannian geodesic extrapolation pushing the QE binding peak from $+30\text{ MeV}$ to $+173\text{ MeV}$ past all 17 training models at $100\%$ validity, and (D) modular physics surgery grafting GiBUU final-state interactions onto GENIE G18\_10a while keeping the QE peak invariant.
 
 <p align="center">
   <img src="assets/showcase/04_latent_space_navigation.png" width="96%" alt="Moving in latent physics space">
@@ -116,7 +116,7 @@ Propagates calibrated experimental + nuclear-model uncertainties blindly across 
 <details>
 <summary><strong>Slide 7 / 8 — Downstream Long-Baseline Oscillation Sensitivity &amp; Coverage (DUNE-like)</strong></summary>
 
-In a DUNE-like ($L = 1300\text{ km}$, $^{40}\mathrm{Ar}$) near-to-far detector benchmark across 8 held-out truth generators with exact 2D profile-likelihood contours, data-only near-detector fits severely under-cover ($\sin^2\theta_{23},\,\Delta m^2_{32}$) (`8.4%` at 68% CL, `22.9%` at 90% CL), whereas NUTMEG's combined experimental + nuclear-model uncertainty achieves calibrated **`70.1%` / `92.0%`** frequentist 2D coverage.
+In a DUNE-like ($L = 1300\text{ km}$, $^{40}\mathrm{Ar}$) near-to-far detector benchmark across 8 held-out truth generators with exact 2D profile-likelihood contours, data-only near-detector fits severely under-cover ($`\sin^2\theta_{23},\,\Delta m^2_{32}`$) (`8.4%` at 68% CL, `22.9%` at 90% CL), whereas NUTMEG's combined experimental + nuclear-model uncertainty achieves calibrated **`70.1%` / `92.0%`** frequentist 2D coverage.
 
 <p align="center">
   <img src="assets/showcase/07_oscillation_uncertainty_coverage.png" width="96%" alt="DUNE-like oscillation contours and coverage">
@@ -127,7 +127,7 @@ In a DUNE-like ($L = 1300\text{ km}$, $^{40}\mathrm{Ar}$) near-to-far detector b
 <details>
 <summary><strong>Slide 8 / 8 — Theory-Guided Adaptation (Weak-Scattering Constraints)</strong></summary>
 
-Enforcing differentiable Born one-boson-exchange scaling, finite-lepton-mass response-tensor positivity, lepton-flavor universality ($\nu_\mu \leftrightarrow \nu_e$), and charge symmetry ($\nu \leftrightarrow \bar{\nu}$) during experimental adaptation cuts symmetry violations by 89–94% (eliminating positivity-cone violations completely with `0 / 12,000` false positives) while **improving** blind MicroBooNE holdout $\chi^2 / \mathrm{ndf}$ by `14%` and cross-energy MINERvA → T2K transfer by `32%`.
+Enforcing differentiable Born one-boson-exchange scaling, finite-lepton-mass response-tensor positivity, lepton-flavor universality ($`\nu_\mu \leftrightarrow \nu_e`$), and charge symmetry ($`\nu \leftrightarrow \bar{\nu}`$) during experimental adaptation cuts symmetry violations by 89–94% (eliminating positivity-cone violations completely with `0 / 12,000` false positives) while **improving** blind MicroBooNE holdout $`\chi^2 / \mathrm{ndf}`$ by `14%` and cross-energy MINERvA → T2K transfer by `32%`.
 
 <p align="center">
   <img src="assets/showcase/08_theory_constrained_adaptation.png" width="96%" alt="Theory-guided adaptation with weak-scattering constraints">
