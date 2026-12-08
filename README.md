@@ -305,7 +305,11 @@ Every tool is available both as `nutmeg <command>` and as a standalone `nutmeg-<
 
 ## Logos & Brand Assets
 
-Final transparent NUTMEG chipmunk logos (Marquee, Hoard, and Tumble in gold and blue, with and without subtitle for light and dark backgrounds) are included in [`assets/logos/`](assets/logos/) for talks, posters, and papers.
+All NUTMEG logos and brand assets live under [`assets/`](assets/):
+
+- [`assets/logos/`](assets/logos/) — transparent chipmunk logos (Marquee, Hoard, and Tumble, in gold and blue) for talks, posters, and papers. Each comes without a subtitle and with a subtitle for light backgrounds (`-subtitle-on-light`), dark backgrounds (`-subtitle-on-dark`), or either (`-subtitle-on-any`, outlined text for pages that follow light/dark mode).
+- [`assets/logos/square/`](assets/logos/square/) — square, padded versions for avatars and profile pictures.
+- [`assets/showcase/`](assets/showcase/) — the showcase figures used above.
 
 ---
 
