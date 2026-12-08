@@ -1,6 +1,6 @@
 # NUTMEG Architecture (Multi-Channel M2)
 
-NUTMEG generates exclusive neutrino–nucleus and electron–nucleus final states via a **two-stage exact-conservation autoregressive architecture ($C + K$)** conditioned on a continuous 16-dimensional physics-model embedding $z' \in \mathbb{R}^{16}$.
+NUTMEG generates exclusive neutrino–nucleus and electron–nucleus final states via a **two-stage exact-conservation autoregressive architecture ($C + K$)** conditioned on a continuous 16-dimensional physics-model embedding $z' \in \mathbb{R}^{16}$. Because both the discrete composition stage $C$ and the continuous recoil-cascade kinematics stage $K$ are autoregressive with exact change-of-variables Jacobians, NUTMEG evaluates an **exact, differentiable joint log-likelihood** $\log p_\theta(\text{event} \mid E_\nu, \text{channel}, z') = \log p_C + \log p_K + \log|\det J|$ for every complete event without latent marginalization or ELBO approximations.
 
 ---
 

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#ffc83d">
-  <meta name="description" content="NUTMEG is a neural neutrino event generator with exact physical conservation, multi-channel coverage, experimental data adaptation, and calibrated experimental + nuclear-model uncertainties.">
+  <meta name="description" content="NUTMEG is a neural neutrino event generator with exact physical conservation, an exact differentiable per-event likelihood, multi-channel coverage, experimental data adaptation, and calibrated experimental + nuclear-model uncertainties.">
   <title>NUTMEG · A neural neutrino event generator</title>
   <link rel="icon" href="assets/tumble-blue.png">
   <link rel="stylesheet" href="site.css">
@@ -35,18 +35,18 @@
     </section>
     <section class="intro split frame" aria-labelledby="generator">
       <h2 id="generator">The generator</h2>
-      <p>From an incoming neutrino and a target nucleus, NUTMEG samples complete final-state particles, momenta, nuclear remnants, and total cross sections with exact four-momentum and quantum-number conservation — and adapts directly to experimental data releases with calibrated experimental and nuclear-model uncertainties.</p>
+      <p>From an incoming neutrino and a target nucleus, NUTMEG samples complete final-state particles, momenta, nuclear remnants, and total cross sections with exact four-momentum and quantum-number conservation, while evaluating an <strong>exact, differentiable likelihood</strong> for every exclusive event — enabling latent-space navigation, direct adaptation to experimental data releases, and calibrated experimental and nuclear-model uncertainties.</p>
     </section>
 
     <section class="showcase frame" id="showcase" aria-labelledby="showcase-heading">
       <div class="showcase-head">
         <div>
           <h2 id="showcase-heading">At a glance</h2>
-          <p class="showcase-sub">Six verified physics capabilities across generation, experimental adaptation, cross-nucleus transfer, oscillation analyses, and theory-guided constraints.</p>
+          <p class="showcase-sub">Seven verified physics capabilities across generation, latent navigation, experimental adaptation, cross-nucleus transfer, oscillation analyses, and theory-guided constraints.</p>
         </div>
         <div class="carousel-controls" aria-label="Carousel controls">
           <button type="button" class="carousel-btn" id="carousel-prev" aria-label="Previous slide">← Prev</button>
-          <span class="carousel-counter" id="carousel-counter">1 / 6</span>
+          <span class="carousel-counter" id="carousel-counter">1 / 7</span>
           <button type="button" class="carousel-btn" id="carousel-next" aria-label="Next slide">Next →</button>
         </div>
       </div>
@@ -54,36 +54,41 @@
       <div class="carousel-tabs" role="tablist" aria-label="Showcase slides">
         <button type="button" role="tab" class="carousel-tab is-active" data-index="0" aria-selected="true">1. Exclusive Kinematics</button>
         <button type="button" role="tab" class="carousel-tab" data-index="1" aria-selected="false">2. Generator Manifold</button>
-        <button type="button" role="tab" class="carousel-tab" data-index="2" aria-selected="false">3. MicroBooNE Adaptation</button>
-        <button type="button" role="tab" class="carousel-tab" data-index="3" aria-selected="false">4. Cross-Nucleus Transfer</button>
-        <button type="button" role="tab" class="carousel-tab" data-index="4" aria-selected="false">5. Oscillation Coverage</button>
-        <button type="button" role="tab" class="carousel-tab" data-index="5" aria-selected="false">6. Theory-Guided Adaptation</button>
+        <button type="button" role="tab" class="carousel-tab" data-index="2" aria-selected="false">3. Latent Navigation</button>
+        <button type="button" role="tab" class="carousel-tab" data-index="3" aria-selected="false">4. MicroBooNE Adaptation</button>
+        <button type="button" role="tab" class="carousel-tab" data-index="4" aria-selected="false">5. Cross-Nucleus Transfer</button>
+        <button type="button" role="tab" class="carousel-tab" data-index="5" aria-selected="false">6. Oscillation Coverage</button>
+        <button type="button" role="tab" class="carousel-tab" data-index="6" aria-selected="false">7. Theory-Guided Adaptation</button>
       </div>
 
       <div class="carousel-track" id="carousel-track" tabindex="0">
         <figure class="carousel-slide">
-          <img src="assets/showcase/01_multichannel_kinematics.png" alt="Multi-channel exclusive neutrino-nucleus kinematics across Ar40, C12, and O16">
-          <figcaption><strong>1. Multi-Channel Exclusive Event Fidelity.</strong> Single unified neural generator reproducing lepton, hadronic, resonance, and transverse imbalance distributions across neutrino flavors and nuclear targets with exact 4-momentum conservation.</figcaption>
+          <img src="assets/showcase/01_multichannel_kinematics.png" alt="Multi-channel exclusive neutrino-nucleus kinematics across Ar40, C12, and O16 plus narrow pi0 decay line">
+          <figcaption><strong>1. Multi-Channel Exclusive Event Fidelity &amp; Narrow Decay Features.</strong> Compared against held-out GENIE, NuWro, NEUT, and GiBUU Monte Carlo truth, a single unified model reproduces inclusive kinematics, resonance peaks, and razor-sharp 0.25 MeV π⁰ → γγ decay lines with exact 4-momentum conservation.</figcaption>
         </figure>
         <figure class="carousel-slide">
           <img src="assets/showcase/02_generator_latent_manifold.png" alt="Continuous multi-generator latent manifold across GENIE, NEUT, NuWro, and GiBUU">
           <figcaption><strong>2. Continuous Multi-Generator Physics Latent Space.</strong> Embeds 11 interaction models across GENIE, NEUT, NuWro, and GiBUU into a smooth, physically metric-calibrated manifold (Pearson r = 0.967).</figcaption>
         </figure>
         <figure class="carousel-slide">
-          <img src="assets/showcase/03_experimental_adaptation_microboone.png" alt="Direct experimental adaptation and blind prediction on MicroBooNE liquid argon data">
-          <figcaption><strong>3. Direct Experimental Adaptation (MicroBooNE).</strong> Adapted on CC0π Np measurements and evaluated blindly on 93-bin CC-inclusive 0p/Np data, cutting joint χ²/ndf from 148.9/93 (GENIE μB tune) to 70.3/93 with 93.5% coverage at 90% CL.</figcaption>
+          <img src="assets/showcase/03_latent_space_navigation.png" alt="Moving in latent physics space: smooth interpolation, zero-shot transfer, geodesic extrapolation, and modular surgery">
+          <figcaption><strong>3. Moving in Latent Physics Space.</strong> Smoothly interpolates between generators with no dead valleys, transfers zero-shot to unseen generators (held-out GiBUU), extrapolates geodesically past all 17 training worlds, and performs modular physics surgery (GENIE + GiBUU FSI).</figcaption>
         </figure>
         <figure class="carousel-slide">
-          <img src="assets/showcase/04_cross_experiment_transfer.png" alt="Cross-nucleus transfer from argon to hydrocarbon and out-of-distribution coverage">
-          <figcaption><strong>4. Cross-Nucleus Generalization (Ar → CH) &amp; Unseen-Generator Coverage.</strong> Transfers calibrated experimental + nuclear-model uncertainties blindly to real MINERvA and T2K hydrocarbon data and maintains nominal 68% / 90% coverage under unseen generators.</figcaption>
+          <img src="assets/showcase/04_experimental_adaptation_microboone.png" alt="Direct experimental adaptation and blind prediction on MicroBooNE liquid argon data">
+          <figcaption><strong>4. Direct Experimental Adaptation (MicroBooNE).</strong> Adapted on CC0π Np measurements and evaluated blindly on 93-bin CC-inclusive 0p/Np data, cutting joint χ²/ndf from 148.9/93 (GENIE μB tune) to 70.3/93 with 93.5% coverage at 90% CL.</figcaption>
         </figure>
         <figure class="carousel-slide">
-          <img src="assets/showcase/05_oscillation_uncertainty_coverage.png" alt="DUNE-like oscillation contours and frequentist 2D coverage across held-out generators">
-          <figcaption><strong>5. Downstream Oscillation Impact (DUNE-like, L = 1300 km).</strong> Data-only near-detector fits severely under-cover oscillation parameters under nuclear-model mismatch (8.4% / 22.9%), while NUTMEG achieves calibrated 70.1% / 92.0% frequentist 2D coverage.</figcaption>
+          <img src="assets/showcase/05_cross_experiment_transfer.png" alt="Cross-nucleus transfer from argon to hydrocarbon and out-of-distribution coverage">
+          <figcaption><strong>5. Cross-Nucleus Generalization (Ar → CH) &amp; Unseen-Generator Coverage.</strong> Transfers calibrated experimental + nuclear-model uncertainties blindly to real MINERvA and T2K hydrocarbon data and maintains nominal 68% / 90% coverage under unseen generators.</figcaption>
         </figure>
         <figure class="carousel-slide">
-          <img src="assets/showcase/06_theory_constrained_adaptation.png" alt="Theory-guided adaptation enforcing weak-scattering Born, positivity-cone, LFU, and charge-symmetry constraints">
-          <figcaption><strong>6. Theory-Guided Adaptation (Weak-Scattering Constraints).</strong> Differentiable Born scaling, response-tensor positivity, lepton-flavor universality, and charge-symmetry penalties cut symmetry violations by 89–94% while improving blind MicroBooNE holdout χ²/ndf by 14% and cross-energy MINERvA → T2K transfer by 32%.</figcaption>
+          <img src="assets/showcase/06_oscillation_uncertainty_coverage.png" alt="DUNE-like exact 2D profile-likelihood oscillation contours and frequentist coverage across held-out generators">
+          <figcaption><strong>6. Downstream Oscillation Impact (DUNE-like, L = 1300 km).</strong> Exact 2D profile-likelihood contours show data-only near-detector fits severely under-cover oscillation parameters under nuclear-model mismatch (8.4% / 22.9%), while NUTMEG achieves calibrated 70.1% / 92.0% frequentist 2D coverage.</figcaption>
+        </figure>
+        <figure class="carousel-slide">
+          <img src="assets/showcase/07_theory_constrained_adaptation.png" alt="Theory-guided adaptation enforcing weak-scattering Born, positivity-cone, LFU, and charge-symmetry constraints">
+          <figcaption><strong>7. Theory-Guided Adaptation (Weak-Scattering Constraints).</strong> Differentiable Born scaling, response-tensor positivity, lepton-flavor universality, and charge-symmetry penalties cut symmetry violations by 89–94% while improving blind MicroBooNE holdout χ²/ndf by 14% and cross-energy MINERvA → T2K transfer by 32%.</figcaption>
         </figure>
       </div>
     </section>

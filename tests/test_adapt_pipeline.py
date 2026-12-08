@@ -83,10 +83,11 @@ def test_showcase_carousel_images_present():
     expected = [
         "01_multichannel_kinematics.png",
         "02_generator_latent_manifold.png",
-        "03_experimental_adaptation_microboone.png",
-        "04_cross_experiment_transfer.png",
-        "05_oscillation_uncertainty_coverage.png",
-        "06_theory_constrained_adaptation.png",
+        "03_latent_space_navigation.png",
+        "04_experimental_adaptation_microboone.png",
+        "05_cross_experiment_transfer.png",
+        "06_oscillation_uncertainty_coverage.png",
+        "07_theory_constrained_adaptation.png",
     ]
     for fname in expected:
         p = showcase_dir / fname
