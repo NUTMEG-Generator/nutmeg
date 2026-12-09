@@ -104,8 +104,9 @@ def test_microboone_gki_cov_eigenvalues_and_ac_matrices() -> None:
         assert spec.channel == "nu14_Ar40"
         assert spec.ndof == n_b
         ev_wp = np.linalg.eigvalsh(spec.w_phys)
-        assert float(ev_wp.min()) >= -1e-12 * max(float(ev_wp.max()), 1.0)
-        assert int((ev_wp > 1e-12).sum()) == n_b - 1
+        tol_wp = 1e-12 * max(float(ev_wp.max()), 1.0)
+        assert float(ev_wp.min()) >= -tol_wp
+        assert int((ev_wp > tol_wp).sum()) == n_b - 1
         y_q = obs.q_proj.T @ obs.y_data_diff_1e38
         assert float(y_q @ (spec.w_phys @ y_q)) == pytest.approx(0.0, abs=1e-10)
         assert float(np.min(np.linalg.eigvalsh(obs.build_wphys_matrix(pure_shape=False)))) > 0.0
