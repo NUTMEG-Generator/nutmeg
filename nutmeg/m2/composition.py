@@ -2804,6 +2804,9 @@ def make_multichan_composition(
     allow_high_e_beyond_9_gev: bool = False,
 ):
     """Build SharedC76Multi with unified catalog, per-channel tables, FusedSupport, and ZTopoM2."""
+    from .kinematics import ensure_m2_standalone_env
+
+    ensure_m2_standalone_env()
     import lb67
     import topo76
     from night_draws import exact_topology

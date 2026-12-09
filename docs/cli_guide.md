@@ -71,13 +71,14 @@ nutmeg adapt list-releases
 # Run an instant offline CPU demo on bundled T2K ND280 data
 nutmeg adapt demo --release t2k_nd280_cc0pi_stv
 
-# Adapt a pretrained model with LoRA + blind cross-experiment transfer
+# Adapt a pretrained model with LoRA + blind cross-experiment transfer (bundled T2K/MINERvA data)
+# (For MicroBooNE, download DataRelease.root per data/experimental/microboone_2609_40237/README.md and use --release microboone_cc0pi_np)
 nutmeg adapt run \
   --model NUTMEG-Generator/nutmeg-m2-50gev \
-  --release microboone_cc0pi_np \
-  --holdout-release t2k_nd280_cc0pi_stv \
+  --release t2k_nd280_cc0pi_stv \
+  --holdout-release minerva_le_cc0pi_stv \
   --mode lora \
-  --out-dir ./adapted_microboone
+  --out-dir ./adapted_t2k
 ```
 
 ---

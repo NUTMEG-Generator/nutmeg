@@ -8,27 +8,11 @@ Every optimization has an explicit opt-out environment variable for legacy repro
 """
 from __future__ import annotations
 
+import importlib
 import json
 from pathlib import Path
+from typing import Any
 
-import nutmeg._runtime  # noqa: F401  # ensure standalone kernel runtime
-from nutmeg.uq.fast_lora_zp import (
-    LORA_EXCLUDE_EXPANDED_V2,
-    LORA_EXCLUDE_STANDARD_V1,
-    LORA_PROFILE_DEFAULT,
-    LORA_PROFILES,
-    LORA_RMS_FIX_VERSION,
-    RMSFixedLoRAAdapter,
-    check_lora_rms_fix_compatibility,
-    inject_rms_fixed_lora,
-    load_lora_checkpoint_into_models,
-    load_lora_state_dict,
-    lora_state_dict,
-    merge_and_strip_lora,
-    resolve_lora_checkpoint_spec,
-    resolve_lora_exclude_substrings,
-    stamp_lora_metadata,
-)
 from nutmeg.uq.jvp_release import (
     JVP_RELEASE_SCHEMA_VERSION,
     CustomObservableUQResult,
@@ -139,24 +123,6 @@ from nutmeg.uq.t1_bounds import (
     run_exposure_invariant_v25_ood_gate,
     verify_gauss_markov_excess_risk,
 )
-from nutmeg.uq.theory_adaptation import (
-    DEFAULT_ADAPTATION_THEORY_CHANNELS,
-    DEFAULT_ADAPTATION_THEORY_E_HI,
-    DEFAULT_ADAPTATION_THEORY_E_LO,
-    DEFAULT_ADAPTATION_THEORY_FLUX_MODE,
-    DEFAULT_ADAPTATION_THEORY_LAM_SCALE,
-    DEFAULT_ADAPTATION_THEORY_MAX_DOF_SCALE,
-    DEFAULT_ADAPTATION_THEORY_POOL_EVENTS,
-    DEFAULT_ADAPTATION_THEORY_RECIPE,
-    Stage23RuntimeTheoryHook,
-    Stage23TheoryAdapter,
-    TheoryRecipeSpec,
-    add_theory_adaptation_cli_args,
-    build_default_stage23_theory_adapter,
-    get_recipe,
-    list_recipes,
-    resolve_adaptation_theory_recipe,
-)
 from nutmeg.uq.universal_tangent_probes import (
     DEFAULT_ENU_BANDS_9GEV,
     DEFAULT_ENU_BANDS_50GEV,
@@ -204,6 +170,58 @@ def load_eval_defaults() -> dict:
 def load_solver_defaults() -> dict:
     """Return the registered uq-solver-fast-v1 profile dictionary."""
     return json.loads(SOLVER_PROFILE_PATH.read_text())
+
+
+_LAZY_TORCH_EXPORTS: dict[str, str] = {
+    # nutmeg.uq.fast_lora_zp
+    "LORA_EXCLUDE_EXPANDED_V2": "nutmeg.uq.fast_lora_zp",
+    "LORA_EXCLUDE_STANDARD_V1": "nutmeg.uq.fast_lora_zp",
+    "LORA_PROFILE_DEFAULT": "nutmeg.uq.fast_lora_zp",
+    "LORA_PROFILES": "nutmeg.uq.fast_lora_zp",
+    "LORA_RMS_FIX_VERSION": "nutmeg.uq.fast_lora_zp",
+    "RMSFixedLoRAAdapter": "nutmeg.uq.fast_lora_zp",
+    "check_lora_rms_fix_compatibility": "nutmeg.uq.fast_lora_zp",
+    "inject_rms_fixed_lora": "nutmeg.uq.fast_lora_zp",
+    "load_lora_checkpoint_into_models": "nutmeg.uq.fast_lora_zp",
+    "load_lora_state_dict": "nutmeg.uq.fast_lora_zp",
+    "lora_state_dict": "nutmeg.uq.fast_lora_zp",
+    "merge_and_strip_lora": "nutmeg.uq.fast_lora_zp",
+    "resolve_lora_checkpoint_spec": "nutmeg.uq.fast_lora_zp",
+    "resolve_lora_exclude_substrings": "nutmeg.uq.fast_lora_zp",
+    "stamp_lora_metadata": "nutmeg.uq.fast_lora_zp",
+    # nutmeg.uq.theory_adaptation
+    "DEFAULT_ADAPTATION_THEORY_CHANNELS": "nutmeg.uq.theory_adaptation",
+    "DEFAULT_ADAPTATION_THEORY_E_HI": "nutmeg.uq.theory_adaptation",
+    "DEFAULT_ADAPTATION_THEORY_E_LO": "nutmeg.uq.theory_adaptation",
+    "DEFAULT_ADAPTATION_THEORY_FLUX_MODE": "nutmeg.uq.theory_adaptation",
+    "DEFAULT_ADAPTATION_THEORY_LAM_SCALE": "nutmeg.uq.theory_adaptation",
+    "DEFAULT_ADAPTATION_THEORY_MAX_DOF_SCALE": "nutmeg.uq.theory_adaptation",
+    "DEFAULT_ADAPTATION_THEORY_POOL_EVENTS": "nutmeg.uq.theory_adaptation",
+    "DEFAULT_ADAPTATION_THEORY_RECIPE": "nutmeg.uq.theory_adaptation",
+    "Stage23RuntimeTheoryHook": "nutmeg.uq.theory_adaptation",
+    "Stage23TheoryAdapter": "nutmeg.uq.theory_adaptation",
+    "TheoryRecipeSpec": "nutmeg.uq.theory_adaptation",
+    "add_theory_adaptation_cli_args": "nutmeg.uq.theory_adaptation",
+    "build_default_stage23_theory_adapter": "nutmeg.uq.theory_adaptation",
+    "get_recipe": "nutmeg.uq.theory_adaptation",
+    "list_recipes": "nutmeg.uq.theory_adaptation",
+    "resolve_adaptation_theory_recipe": "nutmeg.uq.theory_adaptation",
+}
+
+
+def __getattr__(name: str) -> Any:
+    mod_name = _LAZY_TORCH_EXPORTS.get(name)
+    if mod_name is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    importlib.import_module("nutmeg._runtime")
+    mod = importlib.import_module(mod_name)
+    val = getattr(mod, name)
+    globals()[name] = val
+    return val
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals().keys()) | set(__all__))
 
 
 __all__ = [

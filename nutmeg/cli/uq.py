@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import sys
 
+from nutmeg.cli._scripts import load_repo_script
 from nutmeg.cli.banner import print_banner
 
 
@@ -12,7 +13,7 @@ def uq_main(argv: list[str] | None = None) -> int:
     if sys.argv[0].endswith("nutmeg-uq"):
         print_banner(stream=sys.stderr)
     import nutmeg._runtime  # noqa: F401
-    from scripts import run_uq_jvp_release_pipeline as _mod
+    _mod = load_repo_script("run_uq_jvp_release_pipeline")
 
     args = list(sys.argv[1:] if argv is None else argv)
     prev = sys.argv
@@ -40,16 +41,16 @@ def check_defaults_main(argv: list[str] | None = None) -> int:
     prev = sys.argv
     try:
         if args.suite == "m2-train":
-            from scripts import check_m2_train_defaults as mod
+            mod = load_repo_script("check_m2_train_defaults")
 
             sys.argv = ["nutmeg check-defaults m2-train", *rest]
             return int(mod.main() or 0)
         if args.suite == "m2-val":
-            from scripts import check_m2_validation_settings as mod
+            mod = load_repo_script("check_m2_validation_settings")
 
             sys.argv = ["nutmeg check-defaults m2-val", *rest]
             return int(mod.main() or 0)
-        from scripts import check_uq_defaults as mod
+        mod = load_repo_script("check_uq_defaults")
 
         sys.argv = ["nutmeg check-defaults uq", *rest]
         return int(mod.main() or 0)

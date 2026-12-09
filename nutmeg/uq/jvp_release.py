@@ -386,6 +386,11 @@ class UQReleaseBundle:
     energy_edges: Optional[np.ndarray] = None
     metadata: Dict[str, Any] = field(default_factory=dict)
 
+    @property
+    def tangent_dim(self) -> int:
+        """Return tangent basis dimensionality K (e.g. 112 for V_112 or 80 for legacy V_80)."""
+        return int(self.psi_80.shape[1])
+
     def save(self, path: str | Path) -> Path:
         out = Path(path)
         out.parent.mkdir(parents=True, exist_ok=True)

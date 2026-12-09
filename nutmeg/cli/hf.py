@@ -25,9 +25,13 @@ CATALOG_MODELS: tuple[dict[str, str], ...] = (
     {
         "repo_id": f"{HF_ORG}/nutmeg-m2-microboone-tune",
         "status": "upcoming",
-        "energy_range": "0.11 - 9.0 GeV",
+        "energy_range": "0.11 - 50.0 GeV",
         "channels": "Ar40 + cross-nucleus CH transfer",
-        "description": "Experimental tune adapted to MicroBooNE Ar40 measurements with calibrated experimental + nuclear-model uncertainty bundle.",
+        "description": (
+            "Experimental tune adapted to MicroBooNE Ar40 measurements on QMAX=60 "
+            "(R10_full + p2_bma_lora default and R10_full + p2_bma_full variant) "
+            "with a 112D universal JVP UQReleaseBundle."
+        ),
     },
 )
 

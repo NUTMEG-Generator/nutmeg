@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 
 import pytest
 
@@ -44,6 +47,13 @@ def test_cli_models_offline_json(capsys: pytest.CaptureFixture[str]):
     repo_ids = {entry["repo_id"] for entry in payload["catalog"]}
     for item in CATALOG_MODELS:
         assert item["repo_id"] in repo_ids
+    by_id = {entry["repo_id"]: entry for entry in payload["catalog"]}
+    ub = by_id[f"{HF_ORG}/nutmeg-m2-microboone-tune"]
+    assert ub["energy_range"] == "0.11 - 50.0 GeV"
+    assert ub["status"] == "upcoming"
+    assert "p2_bma_lora" in ub["description"]
+    assert "p2_bma_full" in ub["description"]
+    assert "112D" in ub["description"]
 
 
 def test_cli_banner_ascii_subcommand(capsys: pytest.CaptureFixture[str]):
@@ -83,3 +93,23 @@ def test_hf_repo_id_detection(tmp_path):
     local = tmp_path / "local.pt"
     local.write_bytes(b"stub")
     assert not is_hf_repo_id(str(local))
+
+
+@pytest.mark.parametrize(
+    "cmd_args",
+    [
+        ["check-defaults", "m2-train", "--tier", "exact"],
+        ["check-defaults", "uq", "eval", "--print-profile"],
+    ],
+)
+def test_cli_check_defaults_works_outside_repo_cwd(tmp_path, cmd_args: list[str]):
+    env = dict(os.environ)
+    env.pop("PYTHONPATH", None)
+    proc = subprocess.run(
+        [sys.executable, "-m", "nutmeg.cli.main", "--no-banner", *cmd_args],
+        cwd=str(tmp_path),
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 0, f"stderr:\n{proc.stderr}\nstdout:\n{proc.stdout}"

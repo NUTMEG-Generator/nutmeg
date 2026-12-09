@@ -12,12 +12,46 @@ A **software version** identifies code; a **model revision** (Hugging Face repo 
 
 ## Planned Model Releases
 
-1. **`NUTMEG-Generator/nutmeg-m2-50gev`** *(flagship foundation model, upcoming upon completion of training)*
-   - Multi-channel M2 (`k_backbone=base`, `slot_cap=120`), energy support `0.11–50.0 GeV`
+1. **`NUTMEG-Generator/nutmeg-m2-50gev`** *(flagship foundation model, `step=80,000` EMA)*
+   - Multi-channel M2 (`k_backbone=base`, `slot_cap=120`, `qmax=60.0`), energy support `0.11–50.0 GeV`
    - 18 neutrino–nucleus channels ($\nu_\mu, \bar{\nu}_\mu, \nu_e, \bar{\nu}_e$ on $^{40}\mathrm{Ar}$, $^{12}\mathrm{C}$, $^{16}\mathrm{O}$, $p$, $n$)
-   - Multi-world $z'$ embedding across GENIE, NuWro, NEUT, and GiBUU priors, native total cross-section `RateHeadM2`, and Born `T1` + `T3-Extrap` theory regularization
-2. **`NUTMEG-Generator/nutmeg-m2-microboone-tune`** *(experimental tune & UQ bundle, upcoming)*
-   - Adapted to published MicroBooNE $^{40}\mathrm{Ar}$ cross-section measurements with accompanying 112D universal tangent JVP release bundle for $\mathrm{T1} \times \mathrm{T2}$ uncertainty propagation and zero-retraining cross-nucleus transfer.
+   - 16-world $z'$ embedding across GENIE, NuWro, NEUT, and GiBUU priors, native 16-knot total cross-section `RateHeadM2` (`direct_log_sigma_over_e`), and Born `T1` theory regularization
+   - Includes sanitized UQ prior artifacts (`uq/zmap_fisher.npz`, `uq/world_rates_bnb.npz`)
+2. **`NUTMEG-Generator/nutmeg-m2-microboone-tune`** *(experimental tune & 112D UQ bundle, unified `0.11–50.0 GeV` `QMAX=60` base)*
+   - Adapted with `R10_full` theory regularization to published MicroBooNE BNB $^{40}\mathrm{Ar}$ cross-section measurements (`arXiv:2402.19216`, `arXiv:2609.40237`)
+   - Ships both `p2_bma_lora` (`model.pt`, LoRA-merged EMA default + standalone `lora_adapter_r10_bma.pt`) and `p2_bma_full` (`model_r10_bma_full.pt`, full-weight EMA)
+   - Accompanied by 112D universal tangent JVP `UQReleaseBundle` packs (`jvp_release_112d.npz` + `uq_central_events_lora.npz` and `jvp_release_112d_full.npz` + `uq_central_events_full.npz`) and Track 2 covariance bundles (`uq/track2_uq_bundle_r10_bma_{lora,full}.npz`) for pure-CPU $\mathrm{T1} \times \mathrm{T2}$ uncertainty propagation and zero-retraining cross-nucleus transfer
+
+Example sampling commands:
+
+```bash
+nutmeg sample \
+  --model NUTMEG-Generator/nutmeg-m2-50gev \
+  --channel nu14_Ar40 \
+  --events 25000 \
+  --energy-min 0.2 \
+  --energy-max 10.0 \
+  --out samples_50gev.h5
+
+# MicroBooNE-tuned default (R10_full + p2_bma_lora EMA-merged; auto-selects adapted z_cent)
+nutmeg sample \
+  --model NUTMEG-Generator/nutmeg-m2-microboone-tune \
+  --channel nu14_Ar40 \
+  --events 25000 \
+  --energy-min 0.2 \
+  --energy-max 5.0 \
+  --out samples_microboone_lora.h5
+
+# MicroBooNE full-weight arm (R10_full + p2_bma_full EMA)
+nutmeg sample \
+  --model NUTMEG-Generator/nutmeg-m2-microboone-tune \
+  --filename model_r10_bma_full.pt \
+  --channel nu14_Ar40 \
+  --events 25000 \
+  --energy-min 0.2 \
+  --energy-max 5.0 \
+  --out samples_microboone_full.h5
+```
 
 ---
 

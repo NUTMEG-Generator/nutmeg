@@ -7,8 +7,12 @@ K NLL extraction (stripping unobservable last-split remnant-mass terms for MDS D
 """
 from __future__ import annotations
 
+import json
 import os
+import sys
+import tempfile
 from contextlib import contextmanager
+from pathlib import Path
 from types import SimpleNamespace
 
 import torch
@@ -393,6 +397,109 @@ def k_geometry_multichan(
     return out, geometry
 
 
+def _standalone_cache_dir() -> Path:
+    base = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "nutmeg"
+    try:
+        base.mkdir(parents=True, exist_ok=True)
+        return base
+    except OSError:
+        fb = Path(tempfile.gettempdir()) / "nutmeg_cache"
+        fb.mkdir(parents=True, exist_ok=True)
+        return fb
+
+
+def ensure_m2_standalone_env() -> None:
+    """Populate default standalone ``SC_*`` runtime environment variables and cache files when unset."""
+    ref_dir = Path(__file__).resolve().parent / "reference"
+    cache_dir = _standalone_cache_dir()
+    lb67_cache = str(cache_dir / "nutmeg_lb67_tables_v2.pt")
+    defaults = {
+        "SC_SIG61": str(ref_dir / "SIG65.json"),
+        "SC_VOC62": str(ref_dir / "VOC65.json"),
+        "SC_TOPO76": "1",
+        "SC_K90": "1",
+        "SC_CHART91": "1",
+        "SC_AZ91": "vm",
+        "SC_PRECISION91": "9",
+        "SC_EXACT_TOPOLOGY91": "1",
+        "SC_OPEN_REMNANT91": "1",
+        "SC_CHOOSER91": "0",
+        "SC_K88_PARTS": "none",
+        "SC_CONFIG": "O65B",
+        "SC_LIVE65": "1",
+        "SC_XSCLS62": "1",
+        "SC_CH62": "0",
+        "SC_NO_CLUSTER": "1",
+        "SC_NO_TR": "1",
+        "SC_CH_HIDDEN": "512",
+        "SC_AUX_HEADS": "0",
+        "SC_AUX_FLOOR": "0",
+        "SC_TRUNK_W": "2",
+        "SC_HEAD_W": "2",
+        "SC_TOPO67": "1",
+        "SC_TOPO67_D": "256",
+        "SC_RMS70": "1",
+        "SC_TANH70": "1",
+        "SC_DMAX70": "300",
+        "SC_AUX_COS70": "1",
+        "SC_TRAIN_PARTNER_WIDTH91": "broad_clip_v1",
+        "SC_GLOBAL_LOSS91": "1",
+        "SC_REUSE_CHART91": "1",
+        "SC_C_BUCKET91": "1",
+        "SC_C_SERIAL_PREFIX91": "1",
+        "SC_C_FLATGRAD91": "1",
+        "LB67_CACHE": lb67_cache,
+    }
+    for key, val in defaults.items():
+        os.environ.setdefault(key, val)
+
+    # Materialize catalog_cache.pt from vendored stock_open_catalog_v1.json if legacy path is absent
+    stock_cat_json = ref_dir / "stock_open_catalog_v1.json"
+    if stock_cat_json.is_file():
+        import bld61
+        import lb65
+
+        cat_pt = cache_dir / "nutmeg_stock_open_catalog_v1.pt"
+        if not cat_pt.is_file():
+            raw = json.loads(stock_cat_json.read_text(encoding="utf-8"))
+            tmp_pt = cat_pt.with_suffix(f".pt.tmp{os.getpid()}")
+            torch.save(
+                {
+                    "pdg": torch.tensor(raw["pdg"], dtype=torch.long),
+                    "reference_mass": torch.tensor(raw["reference_mass"], dtype=torch.float64),
+                },
+                tmp_pt,
+            )
+            os.replace(tmp_pt, cat_pt)
+        os.environ.setdefault("SC_CATALOG61", str(cat_pt))
+        for mod in (lb65, bld61):
+            if not os.path.exists(getattr(mod, "CATALOG", "")):
+                mod.CATALOG = str(cat_pt)
+        for mod_name in ("lb67", "bld63"):
+            if mod_name in sys.modules:
+                mod = sys.modules[mod_name]
+                if not os.path.exists(getattr(mod, "CATALOG", "")):
+                    mod.CATALOG = str(cat_pt)
+                if mod_name == "lb67" and not os.path.exists(getattr(mod, "CACHE", "")):
+                    mod.CACHE = os.environ["LB67_CACHE"]
+
+    # Provide t29.load_v3() options fallback when legacy stage_a_selected_v3.pt is absent (warm=False only)
+    import t29
+
+    if not Path(t29.V3).is_file():
+        _v3_options = {
+            "components": 64,
+            "width": 64,
+            "hidden": 512,
+            "gru": 128,
+            "encoder_layers": 1,
+            "K": 64,
+            "loc": (2.9557791136709564, 2.845755939552883),
+            "scale": (2.493754982902718, 4.0768896749774415),
+        }
+        t29.load_v3 = lambda: {"options": dict(_v3_options)}
+
+
 def build_multichan_k(
     label_map: nn.Module,
     seed: int,
@@ -405,6 +512,7 @@ def build_multichan_k(
     qmax: float = DEFAULT_QMAX,
 ):
     """Build K91 + ZScalar + optional TargetedLargeTrunk90 + slot_cap (33/64/120) + qmax + M2_FAST_TIER=exact."""
+    ensure_m2_standalone_env()
     import cfg62
     import cfg63
     import cfg65
@@ -574,10 +682,10 @@ def build_multichan_k(
 
         model.encoder.forward = _enc_with_trunk_z
 
-    if device.type == "cuda":
+    if dev.type == "cuda":
         from .fast_inference import install_fast_m2_k_sample
 
-        install_fast_m2_k_sample(device)
+        install_fast_m2_k_sample(dev)
 
     return model, trainer
 

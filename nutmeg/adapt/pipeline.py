@@ -217,7 +217,7 @@ def adapt_to_experimental_release(
     (``latent``, ``lora``, or ``full``), propagates experimental + nuclear-model
     uncertainties, and optionally evaluates blind transfer on held-out experiments.
     """
-    from nutmeg.cli.sample import load_m2_generator, sample_events
+    from nutmeg.cli.sample import _resolve_world_index, load_m2_generator, sample_events
 
     t0 = time.perf_counter()
     cfg = config or AdaptationConfig()
@@ -241,8 +241,10 @@ def adapt_to_experimental_release(
         )
 
     rng = np.random.default_rng(cfg.seed)
-    e_lo = max(float(bundle["e_lo"]), float(loaded.flux_e_lo.min()))
-    e_hi = min(float(bundle["e_hi"]), float(loaded.flux_e_hi.max()))
+    bundle_e_lo = float(bundle.get("e_lo", bundle["contract"]["e_lo"]))
+    bundle_e_hi = float(bundle.get("e_hi", bundle["contract"]["e_hi"]))
+    e_lo = max(bundle_e_lo, float(loaded.flux_e_lo.min()))
+    e_hi = min(bundle_e_hi, float(loaded.flux_e_hi.max()))
 
     # Sample unweighted flux-folded events from the base generator
     energies = loaded.sample_flux_energies(cfg.n_events, rng=rng, e_min=e_lo, e_max=e_hi)
@@ -251,7 +253,7 @@ def adapt_to_experimental_release(
         bundle,
         channel=loaded.channel,
         n_events=cfg.n_events,
-        world_spec=cfg.world_spec,
+        world=cfg.world_spec,
         energy_min=e_lo,
         energy_max=e_hi,
         seed=cfg.seed,
@@ -270,11 +272,18 @@ def adapt_to_experimental_release(
     if getattr(bundle["c"], "rate_head", None) is not None:
         with torch.no_grad():
             e_t = torch.from_numpy(energies).to(device=bundle["device"], dtype=torch.float32)
-            z_idx = int(cfg.world_spec) if str(cfg.world_spec).isdigit() else 0
-            z_vec = bundle["zmap"].all_z()[z_idx : z_idx + 1].expand(len(e_t), -1)
-            ch_id = bundle["channels"].index(loaded.channel)
-            ch_t = torch.full((len(e_t),), ch_id, device=bundle["device"], dtype=torch.long)
-            log_sig = bundle["c"].predict_log_sigma_tot(e_t, ch_t, z_vec)
+            adapted_meta = bundle.get("adapted_meta")
+            if (
+                str(cfg.world_spec).strip().lower() == "adapted"
+                and isinstance(adapted_meta, Mapping)
+                and adapted_meta.get("z_cent") is not None
+            ):
+                z_vec = torch.as_tensor(adapted_meta["z_cent"], device=bundle["device"], dtype=torch.float32).reshape(-1)
+            else:
+                w_idx, _ = _resolve_world_index(bundle["registry"], str(cfg.world_spec))
+                z_idx_t = torch.tensor([w_idx], device=bundle["device"], dtype=torch.long)
+                z_vec = bundle["zmap"].label_z(z_idx_t)[0]
+            log_sig, _ = bundle["c"].predict_log_sigma_tot(loaded.channel, e_t, z_vec)
             mean_sigma = float(torch.exp(log_sig).mean().item())
 
     before = evaluate_events_on_release(loaded, base_events, mean_sigma_tot_1e38=mean_sigma, weights=flux_w)
@@ -302,11 +311,13 @@ def adapt_to_experimental_release(
     pred_cur = pred_before.copy()
     post_cov_pred = np.zeros((loaded.n_bins, loaded.n_bins), dtype=np.float64)
 
+    c_lora_handles: list[Any] = []
+    k_lora_handles: list[Any] = []
     if cfg.mode != "zero-shot":
         if cfg.mode == "lora":
             # Prepare RMS-normalized LoRA adapters on composition & kinematics modules
-            inject_rms_fixed_lora(bundle["c"], rank=cfg.lora_rank, alpha=cfg.lora_alpha)
-            inject_rms_fixed_lora(bundle["k"], rank=cfg.lora_rank, alpha=cfg.lora_alpha)
+            _, c_lora_handles, _ = inject_rms_fixed_lora(bundle["c"], rank=cfg.lora_rank, alpha=cfg.lora_alpha)
+            _, k_lora_handles, _ = inject_rms_fixed_lora(bundle["k"], rank=cfg.lora_rank, alpha=cfg.lora_alpha)
 
         for _ in range(max(int(cfg.steps), 1)):
             log_rw = np.clip(basis @ theta, -4.0, 4.0)
@@ -372,9 +383,9 @@ def adapt_to_experimental_release(
             bundle,
             channel=h_loaded.channel,
             n_events=min(cfg.n_events, 8192),
-            world_spec=cfg.world_spec,
-            energy_min=max(float(bundle["e_lo"]), float(h_loaded.flux_e_lo.min())),
-            energy_max=min(float(bundle["e_hi"]), float(h_loaded.flux_e_hi.max())),
+            world=cfg.world_spec,
+            energy_min=max(bundle_e_lo, float(h_loaded.flux_e_lo.min())),
+            energy_max=min(bundle_e_hi, float(h_loaded.flux_e_hi.max())),
             seed=cfg.seed + 17,
         )
         h_eval = evaluate_events_on_release(h_loaded, h_events, mean_sigma_tot_1e38=mean_sigma * scale_factor)
@@ -390,8 +401,8 @@ def adapt_to_experimental_release(
         out_path = Path(out_dir)
         out_path.mkdir(parents=True, exist_ok=True)
         if cfg.mode == "lora" and cfg.merge_lora_on_save:
-            merge_and_strip_lora(bundle["c"])
-            merge_and_strip_lora(bundle["k"])
+            merge_and_strip_lora(bundle["c"], c_lora_handles)
+            merge_and_strip_lora(bundle["k"], k_lora_handles)
         ckpt_file = out_path / "adapted_model.pt"
         torch.save(
             {

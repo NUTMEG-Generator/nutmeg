@@ -1,9 +1,11 @@
 """Physical reaction channels, target metadata, and unified open nuclear catalog."""
 from __future__ import annotations
 
+import json
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
+from pathlib import Path
 
 import torch
 
@@ -438,16 +440,28 @@ def build_unified_open_catalog(*, force_rebuild: bool = False) -> dict:
     if _UNIFIED_CATALOG_CACHE is not None and not force_rebuild:
         return _UNIFIED_CATALOG_CACHE
 
-    from zp.build_world import _ar
+    from .kinematics import ensure_m2_standalone_env
 
-    base = _ar().env("cpu")["m"].catalog
+    ensure_m2_standalone_env()
+
+    stock_cat_path = Path(__file__).resolve().parent / "reference" / "stock_open_catalog_v1.json"
+    if stock_cat_path.is_file():
+        stock_data = json.loads(stock_cat_path.read_text(encoding="utf-8"))
+        mapping = {
+            "pdg": torch.tensor(stock_data["pdg"], dtype=torch.long),
+            "reference_mass": torch.tensor(stock_data["reference_mass"], dtype=torch.float64),
+        }
+    else:
+        from zp.build_world import _ar
+
+        base = _ar().env("cpu")["m"].catalog
+        mapping = {"pdg": base.pdg.detach().cpu(), "reference_mass": base.reference_mass.detach().cpu()}
     import lb65
     from open_remnant91 import catalog as orc
 
     # Ensure lb65.PARTICLE_Q registers nu_e (12) cleanly.
     lb65.PARTICLE_Q.setdefault(12, (0, 0, 1, 0))
 
-    mapping = {"pdg": base.pdg.detach().cpu(), "reference_mass": base.reference_mass.detach().cpu()}
     orig_count = len(orc.build_catalog(mapping, lb65.PARTICLE_Q).pdg)
     original_reach = orc.reachable_identities
 

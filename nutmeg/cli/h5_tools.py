@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import sys
 
+from nutmeg.cli._scripts import load_repo_script
 from nutmeg.cli.banner import print_banner
 
 
@@ -30,7 +31,7 @@ def build_shards_main(argv: list[str] | None = None) -> int:
     """Build multi-channel M2 training/validation shards and world registry."""
     if sys.argv[0].endswith("nutmeg-build-shards"):
         print_banner(stream=sys.stderr)
-    from scripts import build_m2_multichan_shards as _mod
+    _mod = load_repo_script("build_m2_multichan_shards")
 
     args = list(sys.argv[1:] if argv is None else argv)
     prev = sys.argv

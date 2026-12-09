@@ -196,6 +196,7 @@ Released checkpoints and experimental tunes are hosted at **[huggingface.co/NUTM
 nutmeg models
 
 # Download a model release from Hugging Face Hub
+# (Behind strict HTTP proxies, prefix with `HF_HUB_DISABLE_XET=1` if Xet stalls)
 nutmeg download NUTMEG-Generator/nutmeg-m2-50gev --sha256
 ```
 
@@ -234,14 +235,14 @@ nutmeg adapt list-releases
 # Run an instant offline adaptation & uncertainty demo on bundled T2K ND280 data
 nutmeg adapt demo --release t2k_nd280_cc0pi_stv
 
-# Adapt a pretrained checkpoint with LoRA + cross-experiment blind holdout evaluation
+# Adapt a pretrained checkpoint directly on bundled T2K ND280 data with blind MINERvA LE holdout
+# (To also include MicroBooNE, first download DataRelease.root per data/experimental/microboone_2609_40237/README.md and pass --release microboone_cc0pi_np)
 nutmeg adapt run \
   --model NUTMEG-Generator/nutmeg-m2-50gev \
-  --release microboone_cc0pi_np \
-  --holdout-release t2k_nd280_cc0pi_stv \
+  --release t2k_nd280_cc0pi_stv \
   --holdout-release minerva_le_cc0pi_stv \
   --mode lora \
-  --out-dir ./adapted_microboone
+  --out-dir ./adapted_t2k
 ```
 
 ### 4. Convert GENIE or NUISANCE ROOT files to NUTMEG HDF5

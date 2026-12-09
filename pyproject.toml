@@ -114,4 +114,7 @@ nutmeg = [
   "data/reference/ame2020/*.json",
   "data/reference/particle_registry_v2.json",
   "data/reference/h5_contracts/*/*.yaml",
+  "m2/reference/*.json",
+  "_runtime/open_remnant91/*.csv",
+  "_runtime/zp/*.json",
 ]

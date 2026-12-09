@@ -6,7 +6,7 @@ Usage:
         --model NUTMEG-Generator/nutmeg-m2-50gev \
         --channel nu14_Ar40 \
         --events 2000 \
-        --out numu_ar40_demo.h5
+        --out numu_ar40_demo.npz
 """
 from __future__ import annotations
 
