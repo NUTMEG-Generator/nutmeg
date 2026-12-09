@@ -1722,7 +1722,9 @@ def run_exposure_invariant_v25_ood_gate(
     syst_profiled = proj.mode != "identity"
 
     # Global experimental precision from actual C_tot (for statistical gate)
-    w_ex = np.linalg.inv(ct)
+    ev_ct, vec_ct = np.linalg.eigh(ct)
+    keep_ct = ev_ct > (eig_rel_tol * max(float(ev_ct[-1]), 1e-30))
+    w_ex = (vec_ct[:, keep_ct] / ev_ct[keep_ct][None, :]) @ vec_ct[:, keep_ct].T
     w_ex = 0.5 * (w_ex + w_ex.T)
 
     r_prof_obs = p_prof @ r_vec
@@ -1834,6 +1836,9 @@ def run_exposure_invariant_v25_ood_gate(
     if return_projector:
         out["p_prof"] = p_prof
         out["k_nu_ref"] = proj.k_nu_ref
+        out["boot_q_global"] = boot_q_global
+        out["boot_q_blocks"] = boot_q_blocks
+        out["boot_e2_blocks"] = boot_e2_blocks
     return out
 
 

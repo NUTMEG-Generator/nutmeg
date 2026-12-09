@@ -47,6 +47,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 from nutmeg.uq.joint_rate_shape import (
+    DatasetTensionResult,
     ExperimentBlockSpec,
     MultiExperimentRateShapeTarget,
     compute_dataset_tension_diagnostic,
@@ -59,8 +60,10 @@ from nutmeg.uq.rate_flux import (
     compute_same_beamline_transfer_cov,
 )
 from nutmeg.uq.t1_bounds import (
+    DEFAULT_T1_SHRINKAGE_MODE,
     DEFAULT_T1XT2_V25_MIN_DELTA_CAL,
     calibrate_term2_logfo,
+    compute_invariant_v25_t1_cov,
 )
 
 # ---------------------------------------------------------------------------
@@ -149,6 +152,36 @@ MINERVA_PUBLISHED_GENERATOR_CHI2: Dict[str, Dict[str, float]] = {
 # ---------------------------------------------------------------------------
 # Scale-Free Corr(C) SPD Projection & Whitened Scoring Primitives
 # ---------------------------------------------------------------------------
+def apply_unfold_corr_floor(
+    cov: np.ndarray,
+    eta_unfold: float = 0.02,
+) -> np.ndarray:
+    """Apply a soft spectral floor to an unfolded covariance matrix's correlation matrix.
+
+    Forms ``corr_reg = (1 - eta_unfold) * corr + eta_unfold * I`` and rescales by
+    ``np.outer(sd, sd)`` so diagonal variances remain unchanged while ill-conditioned
+    unfolding correlation eigenvectors are bounded below by ``eta_unfold``. Returns an
+    exact copy when ``eta_unfold <= 0.0``.
+    """
+    c = 0.5 * (np.asarray(cov, dtype=np.float64) + np.asarray(cov, dtype=np.float64).T)
+    if c.ndim != 2 or c.shape[0] != c.shape[1] or c.shape[0] == 0:
+        raise ValueError(f"cov must be a non-empty square 2-D matrix, got shape {c.shape}")
+    eta = float(eta_unfold)
+    if not math.isfinite(eta) or eta > 1.0:
+        raise ValueError(f"eta_unfold must be finite and <= 1.0, got {eta_unfold!r}")
+    if eta <= 0.0:
+        return c.copy()
+    diag = np.maximum(np.diag(c), 0.0)
+    sd = np.sqrt(diag)
+    inv_sd = np.where(sd > 0.0, 1.0 / np.maximum(sd, 1e-300), 0.0)
+    corr = (c * inv_sd[:, None]) * inv_sd[None, :]
+    corr = 0.5 * (corr + corr.T)
+    np.fill_diagonal(corr, np.where(sd > 0.0, 1.0, 0.0))
+    corr_reg = (1.0 - eta) * corr + eta * np.eye(c.shape[0], dtype=np.float64)
+    c_reg = corr_reg * np.outer(sd, sd)
+    return 0.5 * (c_reg + c_reg.T)
+
+
 def corr_spd_projection(
     cov: np.ndarray,
     *,
@@ -330,6 +363,48 @@ def compute_shared_event_kish_cov(
         gram += (z_c.T * w2_c[None, :]) @ z_c
 
     cov = gram - np.outer(w2_mean, r_hat) - np.outer(r_hat, w2_mean) + w2_sum * np.outer(r_hat, r_hat)
+    cov = 0.5 * (cov + cov.T)
+    return r_hat, cov, ess
+
+
+def compute_shared_event_kish_cov_from_bin_ids(
+    bin_ids: np.ndarray,
+    n_bins: int,
+    *,
+    weights: Optional[np.ndarray] = None,
+) -> Tuple[np.ndarray, np.ndarray, float]:
+    """Exact O(N) 1-hot Kish ratio-estimator covariance from ``bin_ids`` (zero dense ``(N, M)`` matrix)."""
+    b = np.asarray(bin_ids, dtype=np.int64).reshape(-1)
+    n_ev = int(b.shape[0])
+    m_bins = int(n_bins)
+    if n_ev == 0:
+        return np.zeros(m_bins, dtype=np.float64), np.zeros((m_bins, m_bins), dtype=np.float64), 0.0
+
+    if weights is None:
+        w = np.ones(n_ev, dtype=np.float64)
+    else:
+        w = np.asarray(weights, dtype=np.float64).reshape(-1)
+        if w.shape != (n_ev,):
+            raise ValueError(f"weights shape {w.shape} != ({n_ev},)")
+        w = np.where(w > 0.0, w, 0.0)
+    w_sum = float(np.sum(w))
+    if w_sum <= 0.0:
+        raise ValueError("weights must have positive total sum")
+    w_tilde = w / w_sum
+    w2_tilde = w_tilde * w_tilde
+    w2_sum = float(np.sum(w2_tilde))
+    ess = float(1.0 / max(w2_sum, 1e-300))
+
+    valid = (b >= 0) & (b < m_bins)
+    if np.any(valid):
+        b_v = b[valid]
+        r_hat = np.bincount(b_v, weights=w_tilde[valid], minlength=m_bins).astype(np.float64, copy=False)
+        w2_mean = np.bincount(b_v, weights=w2_tilde[valid], minlength=m_bins).astype(np.float64, copy=False)
+    else:
+        r_hat = np.zeros(m_bins, dtype=np.float64)
+        w2_mean = np.zeros(m_bins, dtype=np.float64)
+
+    cov = np.diag(w2_mean) - np.outer(w2_mean, r_hat) - np.outer(r_hat, w2_mean) + w2_sum * np.outer(r_hat, r_hat)
     cov = 0.5 * (cov + cov.T)
     return r_hat, cov, ess
 
@@ -571,6 +646,7 @@ def clip_bnb_flux_support(
     *,
     e_lo: float = MODEL_E_MIN_GEV,
     e_hi: float = MODEL_E_MAX_GEV,
+    allow_high_e_beyond_9_gev: bool = False,
 ) -> Dict[str, np.ndarray]:
     """Slice a ``BNBFluxSpectrum`` onto ``[e_lo, e_hi)`` matching ``extract_m2_world_rates.load_bnb_flux_grids``.
 
@@ -579,12 +655,13 @@ def clip_bnb_flux_support(
     - For Stream A ``(0.11, 9.0)``: yields exact ``178`` total bins (``140`` positive-flux bins),
       clipping the ``[0.10, 0.15)`` left edge to ``0.11`` GeV and scaling the bin integral by
       exact piecewise-constant overlap ``de_clipped * flux_density``.
+    - Strict ``e_hi <= 9.0`` GeV exclusion is enforced unless ``allow_high_e_beyond_9_gev=True`` is explicitly set.
     """
     emin = float(e_lo)
     emax = float(e_hi)
     if not (math.isfinite(emin) and math.isfinite(emax)) or emin <= 0.0 or emin >= emax:
         raise ValueError(f"Invalid BNB energy support: ({e_lo}, {e_hi})")
-    if emax > MODEL_E_MAX_GEV + 1e-12:
+    if not allow_high_e_beyond_9_gev and emax > MODEL_E_MAX_GEV + 1e-12:
         raise ValueError(
             f"BNB upper energy bound e_hi={emax} GeV violates strict 9-10 GeV exclusion (max {MODEL_E_MAX_GEV} GeV)"
         )
@@ -944,6 +1021,212 @@ def verify_nu14_p_cc0pi_null_signal(
 # Observable Container & Experiment Evaluators (T2K ND280 & MINERvA LE)
 # ---------------------------------------------------------------------------
 @dataclass(frozen=True)
+class NormShapeBlockTransform:
+    """Block-diagonal Norm-Shape (``NSbd``) coordinate transform for a published differential spectrum.
+
+    Maps a bin-wise differential prediction ``y`` (``M,`` in ``10^{-38} cm^2 / unit / nucleon``) to
+    ``u(y) = [log S(y), Q_shape^T (y / S(y))]``, where ``S(y) = sum_i w_i y_i`` is the integrated cross
+    section and ``Q_shape`` spans the strictly positive shape eigenspace of
+    ``C_p = J_p(y_d) C_tot J_p(y_d)^T``. Because ``p(alpha y) = p(y)`` is scale-invariant and ``C_NSbd``
+    is block-diagonal between norm and shape, rescaling ``y -> alpha y`` has unique minimum ``alpha* == 1``
+    when ``S(y) = S(y_d)``, eliminating Additive/Norm-Shape Peelle's Pertinent Puzzle (PPP).
+    """
+
+    widths: np.ndarray
+    y_data: np.ndarray
+    s_data: float
+    p_data: np.ndarray
+    q_shape: np.ndarray
+    u_data: np.ndarray
+    sigma_log_s2: float
+    c_shape: np.ndarray
+    c_nsbd: np.ndarray
+    c_full_ns: np.ndarray
+
+    @property
+    def n_bins(self) -> int:
+        return int(self.widths.size)
+
+    @property
+    def ndof(self) -> int:
+        return int(self.u_data.size)
+
+    @property
+    def ndof_shape(self) -> int:
+        return int(self.q_shape.shape[1])
+
+    def transform(self, y: np.ndarray) -> np.ndarray:
+        """Map ``(M,)`` or ``(..., M)`` differential spectra into ``(1 + r_sh,)`` or ``(..., 1 + r_sh)``."""
+        arr = np.asarray(y, dtype=np.float64)
+        was_1d = arr.ndim == 1
+        if was_1d:
+            arr = arr[None, :]
+        if arr.shape[-1] != self.n_bins:
+            raise ValueError(f"Expected last axis length {self.n_bins}, got {arr.shape}")
+        s = np.maximum(arr @ self.widths, 1e-12 * max(self.s_data, 1e-30))
+        p = arr / s[..., None]
+        u_shape = p @ self.q_shape
+        u = np.concatenate([np.log(s)[..., None], u_shape], axis=-1)
+        return u[0] if was_1d else u
+
+    def jacobian(self, y: np.ndarray) -> np.ndarray:
+        """Exact analytical Jacobian ``du / dy`` of shape ``(1 + r_sh, M)`` at differential spectrum ``y``."""
+        yv = np.asarray(y, dtype=np.float64).reshape(-1)
+        if yv.shape != (self.n_bins,):
+            raise ValueError(f"Expected shape ({self.n_bins},), got {yv.shape}")
+        s_floor = 1e-12 * max(self.s_data, 1e-30)
+        s_raw = float(np.dot(self.widths, yv))
+        if s_raw <= s_floor:
+            j = np.zeros((self.ndof, self.n_bins), dtype=np.float64)
+            if self.ndof_shape > 0:
+                j[1:, :] = self.q_shape.T / s_floor
+            return j
+        s = s_raw
+        p = yv / s
+        j = np.empty((self.ndof, self.n_bins), dtype=np.float64)
+        j[0, :] = self.widths / s
+        if self.ndof_shape > 0:
+            q_p = self.q_shape.T @ p
+            j[1:, :] = (self.q_shape.T - np.outer(q_p, self.widths)) / s
+        return j
+
+    def score(self, y: np.ndarray) -> Dict[str, Any]:
+        """Compute separated norm, shape, and total ``chi2_NSbd`` diagnostics for ``y``."""
+        yv = np.asarray(y, dtype=np.float64).reshape(self.n_bins)
+        u = self.transform(yv)
+        r = self.u_data - u
+        r_norm = float(r[0])
+        chi2_norm = float((r_norm * r_norm) / max(self.sigma_log_s2, 1e-30))
+        r_sh = r[1:]
+        if self.ndof_shape > 0:
+            chi2_shape = float(r_sh @ np.linalg.solve(self.c_shape, r_sh))
+        else:
+            chi2_shape = 0.0
+        int_pred = float(np.dot(self.widths, yv))
+        return {
+            "chi2_nsbd": float(chi2_norm + chi2_shape),
+            "ndof_nsbd": int(self.ndof),
+            "chi2_norm": chi2_norm,
+            "chi2_shape": chi2_shape,
+            "ndof_shape": int(self.ndof_shape),
+            "log_rate_ratio": float(-r_norm),
+            "sigma_log_rate": float(math.sqrt(max(self.sigma_log_s2, 0.0))),
+            "rate_ratio": float(int_pred / max(self.s_data, 1e-30)),
+        }
+
+
+def build_norm_shape_block_transform(
+    widths: np.ndarray,
+    y_data: np.ndarray,
+    cov_tot: np.ndarray,
+    *,
+    shape_eig_tol: float = 1e-10,
+    eta_unfold: float = 0.0,
+    label: str = "",
+) -> NormShapeBlockTransform:
+    """Build Block-Diagonal Norm-Shape (``NSbd``) transform + covariances around ``y_data``."""
+    w = np.asarray(widths, dtype=np.float64).reshape(-1)
+    y_d = np.asarray(y_data, dtype=np.float64).reshape(-1)
+    n_bins = int(y_d.size)
+    if w.shape != (n_bins,):
+        raise ValueError(f"{label}: widths shape {w.shape} != ({n_bins},)")
+    c_tot_raw = 0.5 * (np.asarray(cov_tot, dtype=np.float64) + np.asarray(cov_tot, dtype=np.float64).T)
+    if c_tot_raw.shape != (n_bins, n_bins):
+        raise ValueError(f"{label}: cov_tot shape {c_tot_raw.shape} != ({n_bins}, {n_bins})")
+    s_d = float(np.dot(w, y_d))
+    if not (s_d > 0.0 and math.isfinite(s_d)):
+        raise ValueError(f"{label}: non-positive integrated data S_d={s_d}")
+    p_d = y_d / s_d
+    j_p = (np.eye(n_bins, dtype=np.float64) - np.outer(p_d, w)) / s_d
+    # Keep shape basis q_sh fixed to raw cov_tot so eta_unfold regularization stays in the exact same coordinates.
+    c_p_raw = 0.5 * (j_p @ c_tot_raw @ j_p.T + (j_p @ c_tot_raw @ j_p.T).T)
+    evals, evecs = np.linalg.eigh(c_p_raw)
+    order = np.argsort(evals)[::-1]
+    evals = evals[order]
+    evecs = evecs[:, order]
+    lam_max = max(float(evals[0]) if evals.size > 0 else 0.0, 1e-30)
+    keep = evals > float(shape_eig_tol) * lam_max
+    q_sh = evecs[:, keep] if np.any(keep) else np.zeros((n_bins, 0), dtype=np.float64)
+
+    c_tot = apply_unfold_corr_floor(c_tot_raw, eta_unfold=float(eta_unfold)) if float(eta_unfold) > 0.0 else c_tot_raw
+    c_p = 0.5 * (j_p @ c_tot @ j_p.T + (j_p @ c_tot @ j_p.T).T)
+    c_sh = 0.5 * (q_sh.T @ c_p @ q_sh + (q_sh.T @ c_p @ q_sh).T)
+
+    sigma_log_s2 = float((w @ c_tot @ w) / (s_d * s_d))
+    if sigma_log_s2 <= 0.0:
+        sigma_log_s2 = 1e-18
+    u_d = np.concatenate([[math.log(s_d)], q_sh.T @ p_d], axis=0)
+    nd = int(u_d.size)
+    c_nsbd = np.zeros((nd, nd), dtype=np.float64)
+    c_nsbd[0, 0] = sigma_log_s2
+    if q_sh.shape[1] > 0:
+        c_nsbd[1:, 1:] = c_sh
+
+    j_d = np.empty((nd, n_bins), dtype=np.float64)
+    j_d[0, :] = w / s_d
+    if q_sh.shape[1] > 0:
+        j_d[1:, :] = q_sh.T @ j_p
+    c_full = 0.5 * (j_d @ c_tot @ j_d.T + (j_d @ c_tot @ j_d.T).T)
+    return NormShapeBlockTransform(
+        widths=w.copy(),
+        y_data=y_d.copy(),
+        s_data=s_d,
+        p_data=p_d,
+        q_shape=q_sh,
+        u_data=u_d,
+        sigma_log_s2=sigma_log_s2,
+        c_shape=c_sh,
+        c_nsbd=c_nsbd,
+        c_full_ns=c_full,
+    )
+
+
+def build_wphys_nsbd_from_var_d(
+    ns: NormShapeBlockTransform,
+    var_d: np.ndarray,
+    *,
+    pure_shape: bool = True,
+) -> np.ndarray:
+    """Push diagonal Poisson reference variance ``var_d`` into ``NSbd`` precision ``W_phys_u``.
+
+    When ``pure_shape=True`` (default), inverts ONLY the marginal ``(d-1) x (d-1)`` shape block
+    ``c_phys_u[1:, 1:]`` directly and zeroes row/column ``0`` so ``W_phys_ns`` is strictly
+    invariant to overall cross-section normalization shifts.
+    """
+    vd = np.asarray(var_d, dtype=np.float64).reshape(ns.n_bins)
+    j_d = ns.jacobian(ns.y_data)
+    c_phys_u = (j_d * vd[None, :]) @ j_d.T
+    c_phys_u = 0.5 * (c_phys_u + c_phys_u.T)
+    d_u = int(c_phys_u.shape[0])
+    if d_u == 0:
+        return np.zeros((0, 0), dtype=np.float64)
+    if pure_shape:
+        w_u = np.zeros((d_u, d_u), dtype=np.float64)
+        if d_u > 1:
+            c_ss = 0.5 * (c_phys_u[1:, 1:] + c_phys_u[1:, 1:].T)
+            try:
+                l_ss = np.linalg.cholesky(c_ss)
+            except np.linalg.LinAlgError:
+                ridge = 1e-12 * max(float(np.max(np.diag(c_ss))), 1e-30)
+                l_ss = np.linalg.cholesky(c_ss + ridge * np.eye(d_u - 1, dtype=np.float64))
+            inv_l = np.linalg.solve(l_ss, np.eye(d_u - 1, dtype=np.float64))
+            w_ss = inv_l.T @ inv_l
+            w_u[1:, 1:] = 0.5 * (w_ss + w_ss.T)
+        return w_u
+    if d_u == 1:
+        denom = max(float(c_phys_u[0, 0]), 1e-30)
+        return np.array([[1.0 / denom]], dtype=np.float64)
+    try:
+        l_cp = np.linalg.cholesky(c_phys_u)
+    except np.linalg.LinAlgError:
+        ridge = 1e-12 * max(float(np.max(np.diag(c_phys_u))), 1e-30)
+        l_cp = np.linalg.cholesky(c_phys_u + ridge * np.eye(d_u, dtype=np.float64))
+    inv_l = np.linalg.solve(l_cp, np.eye(d_u, dtype=np.float64))
+    w_u = inv_l.T @ inv_l
+    return 0.5 * (w_u + w_u.T)
+
+
+@dataclass(frozen=True)
 class ExternalObservableData:
     """Single published differential cross-section observable in ``10^{-38} cm^2 / unit / nucleon``."""
 
@@ -987,20 +1270,89 @@ class ExternalObservableData:
         """Linear map ``(ndof, M)`` into ``Q_proj`` SPD space."""
         return self.q_proj.T @ self.m_diff_from_inc_prob()
 
-    def build_wphys_matrix(self, *, n_ref: float = 10000.0) -> np.ndarray:
+    def build_wphys_matrix(self, *, n_ref: float = 10000.0, pure_shape: bool = True) -> np.ndarray:
         """Exposure- and C_syst-invariant pure-physics Poisson ``W_phys`` in ``Q_proj`` space."""
-        d_b = np.maximum(self.y_data_1e38, 0.0)
-        bw = np.maximum(self.widths, 1e-12)
-        s_b = d_b * bw
-        sum_b = float(np.sum(s_b))
-        p_b = np.maximum(s_b / max(sum_b, 1e-30), 1e-6)
-        p_b = p_b / float(np.sum(p_b))
-        sum_ref = max(sum_b, 1e-12)
-        var_s = np.maximum(p_b, 1e-6) * ((sum_ref * sum_ref) / float(n_ref))
-        var_d = var_s / (bw * bw)
+        var_d = self._poisson_ref_var_d(n_ref=n_ref)
+        if pure_shape and self.n_bins > 1:
+            ns = self.norm_shape_transform()
+            w_u = build_wphys_nsbd_from_var_d(ns, var_d, pure_shape=True)
+            j_q = ns.jacobian(self.y_data_1e38) @ self.q_proj
+            w_q = j_q.T @ w_u @ j_q
+            return 0.5 * (w_q + w_q.T)
         w_raw_diag = 1.0 / np.maximum(var_d, 1e-30)
         w_q = (self.q_proj.T * w_raw_diag[None, :]) @ self.q_proj
         return 0.5 * (w_q + w_q.T)
+
+    def _poisson_ref_var_d(self, *, n_ref: float = 10000.0) -> np.ndarray:
+        y = np.asarray(self.y_data_1e38, dtype=np.float64).reshape(-1)
+        bw = np.maximum(np.asarray(self.widths, dtype=np.float64).reshape(-1), 1e-12)
+        s_raw = np.maximum(y, 0.0) * bw
+        sum_ref = max(float(np.sum(s_raw)), float(np.sum(np.abs(y) * bw)), 1e-12)
+        s_pos = np.maximum(s_raw, 0.05 * sum_ref / max(y.size, 1))
+        p_b = s_pos / float(np.sum(s_pos))
+        return (p_b * (sum_ref * sum_ref) / float(n_ref)) / (bw * bw)
+
+    def norm_shape_transform(
+        self,
+        *,
+        shape_eig_tol: float = 1e-10,
+        eta_unfold: float = 0.0,
+    ) -> NormShapeBlockTransform:
+        """Build Block-Diagonal Norm-Shape (``NSbd``) transform + covariances around ``y_data_1e38``."""
+        return build_norm_shape_block_transform(
+            self.widths,
+            self.y_data_1e38,
+            self.cov_tot_1e38,
+            shape_eig_tol=shape_eig_tol,
+            eta_unfold=eta_unfold,
+            label=f"{self.experiment}/{self.name}",
+        )
+
+    def build_wphys_nsbd_matrix(
+        self,
+        *,
+        n_ref: float = 10000.0,
+        shape_eig_tol: float = 1e-10,
+        pure_shape: bool = True,
+    ) -> np.ndarray:
+        """Pure-physics Poisson precision ``W_phys`` pushed forward into ``NSbd`` coordinates."""
+        ns = self.norm_shape_transform(shape_eig_tol=shape_eig_tol)
+        return build_wphys_nsbd_from_var_d(ns, self._poisson_ref_var_d(n_ref=n_ref), pure_shape=pure_shape)
+
+    def to_norm_shape_block_spec(
+        self,
+        *,
+        beamline: str,
+        channel: str = "nu14_C12",
+        n_ref_wphys: float = 10000.0,
+        block_name: Optional[str] = None,
+        shape_eig_tol: float = 1e-10,
+        eta_unfold: float = 0.0,
+    ) -> ExperimentBlockSpec:
+        """Convert to Block-Diagonal Norm-Shape (``NSbd``) ``ExperimentBlockSpec`` (PPP-immune)."""
+        ns = self.norm_shape_transform(shape_eig_tol=shape_eig_tol, eta_unfold=eta_unfold)
+        return ExperimentBlockSpec(
+            name=block_name or f"{self.experiment}_{self.name}",
+            beamline=str(beamline),
+            channel=str(channel),
+            y_data=ns.u_data.copy(),
+            c_tot=ns.c_nsbd.copy(),
+            j_flux=None,
+            w_phys=self.build_wphys_nsbd_matrix(n_ref=n_ref_wphys, shape_eig_tol=shape_eig_tol),
+            unit_scale_to_1e38=1.0,
+            metadata={
+                "experiment": self.experiment,
+                "observable": self.name,
+                "unit": self.unit,
+                "release_variant": self.release_variant,
+                "normalization_kind": self.normalization_kind,
+                "per_nucleon_scale": self.per_nucleon_scale,
+                "objective_mode": "norm_shape_bd",
+                "ndof_shape": int(ns.ndof_shape),
+                "sigma_log_rate": float(math.sqrt(max(ns.sigma_log_s2, 0.0))),
+                "eta_unfold": float(eta_unfold),
+            },
+        )
 
     def score_prediction(self, y_pred_1e38: np.ndarray) -> Dict[str, Any]:
         """Score differential prediction ``(M,)`` in ``10^{-38} cm^2 / unit / nucleon`` against data."""
@@ -1193,6 +1545,7 @@ class T2KND280STVEvaluator:
         weights: Optional[np.ndarray] = None,
         beam_dir: Optional[np.ndarray] = None,
         compute_kish_cov: bool = True,
+        return_indicator: bool = True,
     ) -> Dict[str, Any]:
         """Compute per-event binary bin indicators ``(N_inc, M_k)`` and exact Kish covariances."""
         sel = select_t2k_nd280_stv(final_pdg, final_p4, slot_mask, beam_dir=beam_dir)
@@ -1204,22 +1557,39 @@ class T2KND280STVEvaluator:
             "dphit": kin["dphit_rad"],
         }
         out_obs: Dict[str, Dict[str, Any]] = {}
+        w_norm = None
+        if (not compute_kish_cov) and (weights is not None):
+            w_arr = np.where(np.asarray(weights, dtype=np.float64).reshape(-1) > 0.0, np.asarray(weights, dtype=np.float64).reshape(-1), 0.0)
+            w_norm = w_arr / max(float(np.sum(w_arr)), 1e-30)
         for oname in observable_names:
             obs = self.observables[oname]
             b_ids = _bin_1d_strict(var_map[oname], obs.edges, sig)
-            ind = _indicator_from_bin_ids(b_ids, obs.n_bins)
-            entry: Dict[str, Any] = {"indicator": ind, "bin_ids": b_ids, "n_in_range": int(np.sum(b_ids >= 0))}
+            entry: Dict[str, Any] = {"bin_ids": b_ids, "n_in_range": int(np.sum(b_ids >= 0))}
+            if return_indicator:
+                entry["indicator"] = _indicator_from_bin_ids(b_ids, obs.n_bins)
             if compute_kish_cov:
-                r_inc, cov_r, ess = compute_shared_event_kish_cov(ind, weights=weights)
+                r_inc, cov_r, ess = compute_shared_event_kish_cov_from_bin_ids(b_ids, obs.n_bins, weights=weights)
                 entry["r_inc"] = r_inc
                 entry["cov_r_inc"] = cov_r
                 entry["ess"] = ess
             else:
-                if weights is None:
-                    entry["r_inc"] = np.mean(ind, axis=0) if ind.shape[0] > 0 else np.zeros(obs.n_bins)
+                n_ev = int(b_ids.shape[0])
+                if n_ev == 0:
+                    entry["r_inc"] = np.zeros(obs.n_bins, dtype=np.float64)
                 else:
-                    w = np.asarray(weights, dtype=np.float64)
-                    entry["r_inc"] = (w @ ind) / max(float(np.sum(w)), 1e-30)
+                    valid = (b_ids >= 0) & (b_ids < obs.n_bins)
+                    if w_norm is None:
+                        entry["r_inc"] = (
+                            np.bincount(b_ids[valid], minlength=obs.n_bins).astype(np.float64) / float(n_ev)
+                            if np.any(valid)
+                            else np.zeros(obs.n_bins, dtype=np.float64)
+                        )
+                    else:
+                        entry["r_inc"] = (
+                            np.bincount(b_ids[valid], weights=w_norm[valid], minlength=obs.n_bins).astype(np.float64, copy=False)
+                            if np.any(valid)
+                            else np.zeros(obs.n_bins, dtype=np.float64)
+                        )
             out_obs[oname] = entry
         return {
             "n_events": int(sig.size),
@@ -1249,6 +1619,7 @@ class T2KND280STVEvaluator:
             weights=weights,
             beam_dir=beam_dir,
             compute_kish_cov=True,
+            return_indicator=False,
         )
         sig_c12 = float(mean_sigma_tot_c12_1e38)
         results: Dict[str, Any] = {}
@@ -1496,6 +1867,7 @@ class MINERvALESTVEvaluator:
         weights: Optional[np.ndarray] = None,
         beam_dir: Optional[np.ndarray] = None,
         compute_kish_cov: bool = True,
+        return_indicator: bool = True,
     ) -> Dict[str, Any]:
         """Compute per-event binary bin indicators ``(N_inc, M_k)`` and exact Kish covariances."""
         names = tuple(self.observables.keys()) if observable_names is None else tuple(observable_names)
@@ -1511,22 +1883,39 @@ class MINERvALESTVEvaluator:
             "dpTy": kin["dpTy"],
         }
         out_obs: Dict[str, Dict[str, Any]] = {}
+        w_norm = None
+        if (not compute_kish_cov) and (weights is not None):
+            w_arr = np.where(np.asarray(weights, dtype=np.float64).reshape(-1) > 0.0, np.asarray(weights, dtype=np.float64).reshape(-1), 0.0)
+            w_norm = w_arr / max(float(np.sum(w_arr)), 1e-30)
         for oname in names:
             obs = self.observables[oname]
             b_ids = _bin_1d_strict(var_map[oname], obs.edges, sig)
-            ind = _indicator_from_bin_ids(b_ids, obs.n_bins)
-            entry: Dict[str, Any] = {"indicator": ind, "bin_ids": b_ids, "n_in_range": int(np.sum(b_ids >= 0))}
+            entry: Dict[str, Any] = {"bin_ids": b_ids, "n_in_range": int(np.sum(b_ids >= 0))}
+            if return_indicator:
+                entry["indicator"] = _indicator_from_bin_ids(b_ids, obs.n_bins)
             if compute_kish_cov:
-                r_inc, cov_r, ess = compute_shared_event_kish_cov(ind, weights=weights)
+                r_inc, cov_r, ess = compute_shared_event_kish_cov_from_bin_ids(b_ids, obs.n_bins, weights=weights)
                 entry["r_inc"] = r_inc
                 entry["cov_r_inc"] = cov_r
                 entry["ess"] = ess
             else:
-                if weights is None:
-                    entry["r_inc"] = np.mean(ind, axis=0) if ind.shape[0] > 0 else np.zeros(obs.n_bins)
+                n_ev = int(b_ids.shape[0])
+                if n_ev == 0:
+                    entry["r_inc"] = np.zeros(obs.n_bins, dtype=np.float64)
                 else:
-                    w = np.asarray(weights, dtype=np.float64)
-                    entry["r_inc"] = (w @ ind) / max(float(np.sum(w)), 1e-30)
+                    valid = (b_ids >= 0) & (b_ids < obs.n_bins)
+                    if w_norm is None:
+                        entry["r_inc"] = (
+                            np.bincount(b_ids[valid], minlength=obs.n_bins).astype(np.float64) / float(n_ev)
+                            if np.any(valid)
+                            else np.zeros(obs.n_bins, dtype=np.float64)
+                        )
+                    else:
+                        entry["r_inc"] = (
+                            np.bincount(b_ids[valid], weights=w_norm[valid], minlength=obs.n_bins).astype(np.float64, copy=False)
+                            if np.any(valid)
+                            else np.zeros(obs.n_bins, dtype=np.float64)
+                        )
             out_obs[oname] = entry
         return {
             "n_events": int(sig.size),
@@ -1557,6 +1946,7 @@ class MINERvALESTVEvaluator:
             weights=weights,
             beam_dir=beam_dir,
             compute_kish_cov=True,
+            return_indicator=False,
         )
         sig_c12 = float(mean_sigma_tot_c12_1e38)
         results: Dict[str, Any] = {}
@@ -1631,6 +2021,183 @@ def interpolate_ar40_spline_delta_to_grid(
 # ---------------------------------------------------------------------------
 # Pure-NumPy Cross-Experiment Mode A (rho = 0) T1 x T2 & Tension Engine
 # ---------------------------------------------------------------------------
+def compute_shape_subspace_v25_t1_cov(
+    e_w_q: np.ndarray,
+    y_w_q: np.ndarray,
+    y_c_q: np.ndarray,
+    weights: np.ndarray,
+    c_exp_q: np.ndarray,
+    c_bank_q: np.ndarray,
+    widths: np.ndarray,
+    q_proj: np.ndarray,
+    *,
+    delta_eff: float = 0.0,
+    beta2: float = 0.50,
+    eta1: Optional[float] = None,
+    tau0: Optional[float] = None,
+    include_bias: bool = True,
+    shrinkage_mode: str = DEFAULT_T1_SHRINKAGE_MODE,
+    n_eff: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Width-orthogonal, cross-covariance-preserving V2.5 Term 1 + Term 2 ``T1`` covariance.
+
+    Decomposes ``Q_proj`` via the exact invertible oblique basis ``T = [w_unit^T; Q_perp^T (I - e_0 w_unit^T)]``
+    with ``T^{-1} = [e_0, Q_perp]`` where ``e_0 = y_c_q / (w_unit^T y_c_q)`` and ``w_unit^T Q_perp = 0``.
+    Coord ``0`` captures physical total-cross-section scaling ``y -> alpha y`` (zero projection into
+    coords ``1..d-1``), while coords ``1..d-1`` span pure-shape perturbations ``w_q^T dy == 0``.
+    Shrinkage is applied separately to the 1D norm block and ``(d-1)``-D shape block while preserving
+    the PSD norm-shape cross-block scaled by ``sqrt((1 - eta1_n) * (1 - eta1_s))`` so ``shrinkage_mode='raw'``
+    recovers ``cov_t1_raw`` exactly.
+    """
+    ea = np.asarray(e_w_q, dtype=np.float64)
+    ga = np.asarray(y_w_q, dtype=np.float64)
+    yc = np.asarray(y_c_q, dtype=np.float64).reshape(-1)
+    wa = np.asarray(weights, dtype=np.float64).reshape(-1)
+    wa = wa / max(float(np.sum(wa)), 1e-30)
+    ce = 0.5 * (np.asarray(c_exp_q, dtype=np.float64) + np.asarray(c_exp_q, dtype=np.float64).T)
+    cb = 0.5 * (np.asarray(c_bank_q, dtype=np.float64) + np.asarray(c_bank_q, dtype=np.float64).T)
+    w_phys = np.asarray(widths, dtype=np.float64).reshape(-1)
+    qp = np.asarray(q_proj, dtype=np.float64)
+
+    d_proj = int(ce.shape[0])
+    w_q = qp.T @ w_phys
+    norm_wq = float(np.linalg.norm(w_q))
+    norm_yc = float(np.linalg.norm(yc))
+    wy = float(np.dot(w_q, yc))
+
+    if d_proj <= 1 or norm_wq <= 1e-30 or norm_yc <= 1e-30 or abs(wy) <= 0.05 * norm_wq * norm_yc:
+        res = compute_invariant_v25_t1_cov(
+            ea,
+            ga,
+            wa,
+            ce,
+            cb,
+            delta_eff=float(delta_eff),
+            beta2=float(beta2),
+            eta1=eta1,
+            tau0=tau0,
+            include_bias=bool(include_bias),
+            shrinkage_mode=str(shrinkage_mode),
+            n_eff=n_eff,
+        )
+        res["shrinkage_telemetry"] = {**res["shrinkage_telemetry"], "shape_subspace_t1": False}
+        return res
+
+    w_unit = w_q / norm_wq
+    wy_unit = wy / norm_wq
+    e_0 = yc / wy_unit
+
+    u_h = w_unit.copy()
+    u_h[0] += 1.0 if w_unit[0] >= 0.0 else -1.0
+    h_mat = np.eye(d_proj, dtype=np.float64) - (2.0 / max(float(np.dot(u_h, u_h)), 1e-30)) * np.outer(u_h, u_h)
+    q_perp = h_mat[:, 1:]
+
+    t_mat = np.empty((d_proj, d_proj), dtype=np.float64)
+    t_mat[0, :] = w_unit
+    t_mat[1:, :] = q_perp.T - np.outer(q_perp.T @ e_0, w_unit)
+    t_inv = np.column_stack([e_0, q_perp])
+
+    e_t = ea @ t_mat.T
+    g_t = ga @ t_mat.T
+    c_t = t_mat @ ce @ t_mat.T
+    c_t = 0.5 * (c_t + c_t.T)
+
+    e_mean_t = wa @ e_t
+    e_use_t = e_t if include_bias else (e_t - e_mean_t[None, :])
+    cov_raw_t = (e_use_t.T * wa[None, :]) @ e_use_t
+    cov_raw_t = 0.5 * (cov_raw_t + cov_raw_t.T)
+
+    g_mean_t = wa @ g_t
+    g_c_t = g_t - g_mean_t[None, :]
+    cov_prior_t = (g_c_t.T * wa[None, :]) @ g_c_t
+    cov_prior_t = 0.5 * (cov_prior_t + cov_prior_t.T)
+
+    t1_n = compute_invariant_v25_t1_cov(
+        e_t[:, :1],
+        g_t[:, :1],
+        wa,
+        c_t[:1, :1],
+        np.zeros((1, 1), dtype=np.float64),
+        delta_eff=float(delta_eff),
+        beta2=float(beta2),
+        eta1=eta1,
+        tau0=tau0,
+        include_bias=bool(include_bias),
+        shrinkage_mode=str(shrinkage_mode),
+        n_eff=n_eff,
+    )
+    t1_s = compute_invariant_v25_t1_cov(
+        e_t[:, 1:],
+        g_t[:, 1:],
+        wa,
+        c_t[1:, 1:],
+        np.zeros((d_proj - 1, d_proj - 1), dtype=np.float64),
+        delta_eff=float(delta_eff),
+        beta2=float(beta2),
+        eta1=eta1,
+        tau0=tau0,
+        include_bias=bool(include_bias),
+        shrinkage_mode=str(shrinkage_mode),
+        n_eff=n_eff,
+    )
+
+    eta1_n = float(t1_n["eta1_eff"])
+    eta1_s = float(t1_s["eta1_eff"])
+    cross_v25 = math.sqrt(max((1.0 - eta1_n) * (1.0 - eta1_s), 0.0))
+
+    cov_v25_t = np.zeros((d_proj, d_proj), dtype=np.float64)
+    cov_v25_t[:1, :1] = t1_n["cov_t1_v25"]
+    cov_v25_t[1:, 1:] = t1_s["cov_t1_v25"]
+    cov_v25_t[:1, 1:] = cross_v25 * cov_raw_t[:1, 1:]
+    cov_v25_t[1:, :1] = cov_v25_t[:1, 1:].T
+
+    cov_e2_uncent_t = (e_t.T * wa[None, :]) @ e_t
+    cov_e2_uncent_t = 0.5 * (cov_e2_uncent_t + cov_e2_uncent_t.T)
+    cov_ood_raw_t = 0.5 * cov_prior_t + 0.5 * cov_e2_uncent_t
+    chi_n = float(t1_n["chi_bar"])
+    chi_s = float(t1_s["chi_bar"])
+    cross_t2 = 0.65 * ((float(beta2) * float(delta_eff)) ** 2) * math.sqrt(max(chi_n * chi_s, 0.0))
+
+    cov_term2_t = np.zeros((d_proj, d_proj), dtype=np.float64)
+    cov_term2_t[:1, :1] = t1_n["cov_t1_term2"]
+    cov_term2_t[1:, 1:] = t1_s["cov_t1_term2"]
+    cov_term2_t[:1, 1:] = cross_t2 * cov_ood_raw_t[:1, 1:]
+    cov_term2_t[1:, :1] = cov_term2_t[:1, 1:].T
+
+    cov_t1_raw = 0.5 * ((t_inv @ cov_raw_t @ t_inv.T) + (t_inv @ cov_raw_t @ t_inv.T).T)
+    cov_prior = 0.5 * ((t_inv @ cov_prior_t @ t_inv.T) + (t_inv @ cov_prior_t @ t_inv.T).T)
+    cov_t1_v25 = 0.5 * ((t_inv @ cov_v25_t @ t_inv.T) + (t_inv @ cov_v25_t @ t_inv.T).T) + cb
+    cov_t1_v25 = 0.5 * (cov_t1_v25 + cov_t1_v25.T)
+    cov_t1_term2 = 0.5 * ((t_inv @ cov_term2_t @ t_inv.T) + (t_inv @ cov_term2_t @ t_inv.T).T)
+
+    telemetry = {
+        **t1_s["shrinkage_telemetry"],
+        "shape_subspace_t1": True,
+        "norm_shrinkage_telemetry": t1_n["shrinkage_telemetry"],
+    }
+    return {
+        "cov_t1_raw": cov_t1_raw,
+        "cov_prior": cov_prior,
+        "cov_t1_v25": cov_t1_v25,
+        "cov_t1_term2": cov_t1_term2,
+        "chi_bar": float(t1_s["chi_bar"]),
+        "tr_t1_white": float(t1_s["tr_t1_white"]),
+        "tr_pr_white": float(t1_s["tr_pr_white"]),
+        "e_mean_chi2_exp": float(t1_s["e_mean_chi2_exp"]),
+        "shrinkage_mode": str(t1_s["shrinkage_mode"]),
+        "eta1_eff": float(t1_s["eta1_eff"]),
+        "tau0_eff": float(t1_s["tau0_eff"]),
+        "n_eff": float(t1_s["n_eff"]),
+        "n_eff_simpson": float(t1_s["n_eff_simpson"]),
+        "r_eff": float(t1_s["r_eff"]),
+        "rank_deficiency_frac": float(t1_s["rank_deficiency_frac"]),
+        "rho_oas": float(t1_s["rho_oas"]),
+        "rho_lw": float(t1_s["rho_lw"]),
+        "iso_scale": float(t1_s["iso_scale"]),
+        "shrinkage_telemetry": telemetry,
+    }
+
+
 def _build_invariant_v25_t1_cov_local(
     e_act: np.ndarray,
     g_act: np.ndarray,
@@ -1794,6 +2361,8 @@ def evaluate_external_ch_transfer_uq(
     eta1: float = 0.10,
     tau0: float = 0.10,
     tension_p_threshold: float = 0.01,
+    shape_subspace_t1: bool = True,
+    tension_train: Optional[DatasetTensionResult] = None,
 ) -> Dict[str, Any]:
     """Compute Mode A (``rho = 0``) ``T1 x T2`` UQ & shift-invariant tension for MicroBooNE -> External CH.
 
@@ -1836,7 +2405,8 @@ def evaluate_external_ch_transfer_uq(
     cov_t2_q = 0.5 * ((j_c_q @ cov_a @ j_c_q.T) + (j_c_q @ cov_a @ j_c_q.T).T)
     cov_t2_phys = 0.5 * ((j_c_phys @ cov_a @ j_c_phys.T) + (j_c_phys @ cov_a @ j_c_phys.T).T)
 
-    # Exact shift-invariant 2-experiment Dataset-Tension Diagnostic at rho = 0 (MicroBooNE Ar40 vs External CH)
+    # Exact shift-invariant 2-experiment Dataset-Tension Diagnostic at rho = 0 (MicroBooNE Ar40 vs External CH).
+    # Computed strictly for post-hoc telemetry; T1 inflation MUST be driven solely by causal `tension_train`!
     spec_mb = ExperimentBlockSpec(
         name="microboone_2609_2402",
         beamline="bnb",
@@ -1858,6 +2428,7 @@ def evaluate_external_ch_transfer_uq(
         r_t2_arr,
         p_threshold=float(tension_p_threshold),
     )
+    tension_train_use: Optional[DatasetTensionResult] = tension_train
 
     # Standalone exp_only and T2-only Mode A scores (rho = 0)
     zero_jf_ch = np.zeros((obs.ndof, 1), dtype=np.float64)
@@ -1935,28 +2506,66 @@ def evaluate_external_ch_transfer_uq(
         )
 
         # Raw un-shrunk T1 vs LW(eta1, tau0) V2.5 T1 (both in Q_proj space)
-        t1_raw = _build_invariant_v25_t1_cov_local(
-            e_w_q[act], y_w_c_q[act], w_act, obs.c_proj, np.zeros_like(cb_q),
-            delta_eff=float(delta_eff_mb), beta2=beta2_val, eta1=0.0, tau0=0.0, include_bias=True,
-        )
+        if bool(shape_subspace_t1):
+            t1_raw = compute_shape_subspace_v25_t1_cov(
+                e_w_q[act],
+                y_w_c_q[act],
+                y_c_q,
+                w_act,
+                obs.c_proj,
+                np.zeros_like(cb_q),
+                obs.widths,
+                obs.q_proj,
+                delta_eff=float(delta_eff_mb),
+                beta2=beta2_val,
+                include_bias=True,
+                shrinkage_mode="raw",
+            )
+            t1_lw = compute_shape_subspace_v25_t1_cov(
+                e_w_q[act],
+                y_w_c_q[act],
+                y_c_q,
+                w_act,
+                obs.c_proj,
+                np.zeros_like(cb_q),
+                obs.widths,
+                obs.q_proj,
+                delta_eff=float(delta_eff_mb),
+                beta2=beta2_val,
+                eta1=float(eta1),
+                tau0=float(tau0),
+                include_bias=True,
+                shrinkage_mode="fixed",
+            )
+        else:
+            t1_raw = _build_invariant_v25_t1_cov_local(
+                e_w_q[act], y_w_c_q[act], w_act, obs.c_proj, np.zeros_like(cb_q),
+                delta_eff=float(delta_eff_mb), beta2=beta2_val, eta1=0.0, tau0=0.0, include_bias=True,
+            )
+            t1_lw = _build_invariant_v25_t1_cov_local(
+                e_w_q[act], y_w_c_q[act], w_act, obs.c_proj, np.zeros_like(cb_q),
+                delta_eff=float(delta_eff_mb), beta2=beta2_val, eta1=float(eta1), tau0=float(tau0), include_bias=True,
+            )
         sig_t1_raw_q = 0.5 * ((t1_raw["cov_t1_v25"] + t1_raw["cov_t1_term2"]) + (t1_raw["cov_t1_v25"] + t1_raw["cov_t1_term2"]).T)
-
-        t1_lw = _build_invariant_v25_t1_cov_local(
-            e_w_q[act], y_w_c_q[act], w_act, obs.c_proj, np.zeros_like(cb_q),
-            delta_eff=float(delta_eff_mb), beta2=beta2_val, eta1=float(eta1), tau0=float(tau0), include_bias=True,
-        )
         sig_t1_lw_q = 0.5 * ((t1_lw["cov_t1_v25"] + t1_lw["cov_t1_term2"]) + (t1_lw["cov_t1_v25"] + t1_lw["cov_t1_term2"]).T)
 
-        # Tension-inflated T1 (EXACT ZERO inflation when not tension.tension_detected!)
-        infl_lw = inflate_t1_cov_for_tension(
-            sig_t1_lw_q,
-            tension,
-            j_target=j_c_q,
-            cov_prior_target=t1_lw["cov_prior"],
-            c_exp_target=obs.c_proj,
-            chi_bar_target=float(t1_lw["chi_bar"]),
-        )
-        sig_t1_lw_infl_q = infl_lw["cov_t1_inflated"]
+        # Causal tension-inflated T1 (driven strictly by causal `tension_train_use`; EXACT IDENTITY when None!)
+        if tension_train_use is not None:
+            infl_lw = inflate_t1_cov_for_tension(
+                sig_t1_lw_q,
+                tension_train_use,
+                j_target=j_c_q,
+                cov_prior_target=t1_lw["cov_prior"],
+                c_exp_target=obs.c_proj,
+                chi_bar_target=float(t1_lw["chi_bar"]),
+            )
+            sig_t1_lw_infl_q = infl_lw["cov_t1_inflated"]
+            infl_active = bool(infl_lw["inflation_active"])
+            infl_trace_ratio = float(infl_lw["trace_ratio_vs_base"])
+        else:
+            sig_t1_lw_infl_q = sig_t1_lw_q
+            infl_active = False
+            infl_trace_ratio = 1.0
 
         # Exact Mode A (rho = 0) transfer verification via compute_same_beamline_transfer_cov
         tr_raw = compute_same_beamline_transfer_cov(
@@ -2020,8 +2629,8 @@ def evaluate_external_ch_transfer_uq(
             "t1xt2_raw": _pack_m(m_raw),
             "t1xt2_lw": _pack_m(m_lw),
             "t1xt2_lw_tension_inflated": _pack_m(m_infl),
-            "tension_inflation_active": bool(infl_lw["inflation_active"]),
-            "t1_inflation_trace_ratio": float(infl_lw["trace_ratio_vs_base"]),
+            "tension_inflation_active": infl_active,
+            "t1_inflation_trace_ratio": infl_trace_ratio,
             "rho0_mode_a_vs_b_chi2_diff": float(rho0_mode_a_vs_b_diff),
             "rho0_beam_shift_l2": float(rho0_beam_shift_norm),
             "psd_vs_cross_rel_err_lw": float(mode_a_lw["psd_vs_cross_rel_err"]),
@@ -2044,6 +2653,30 @@ def evaluate_external_ch_transfer_uq(
     tension_dict = tension.to_dict()
     tension_dict["t1_inflation_trace_ratio_local_bma"] = float(prior_variants["w_local_bma"]["t1_inflation_trace_ratio"])
     tension_dict["t1_inflation_trace_ratio_ske_18ch"] = float(prior_variants["w_ske_18ch"]["t1_inflation_trace_ratio"])
+    tension_dict["tension_inflation_source"] = "tension_train" if tension_train_use is not None else "none"
+
+    y_cent_v = np.asarray(y_c, dtype=np.float64).reshape(-1)
+    y_data_raw = np.asarray(obs.y_data_1e38, dtype=np.float64).reshape(-1)
+    cov_raw = np.asarray(obs.cov_tot_1e38, dtype=np.float64)
+    chi2_diag_raw = float(np.sum(((y_cent_v - y_data_raw) ** 2) / np.maximum(np.diag(cov_raw), 1e-30)))
+    chi2_diag_ndof = float(chi2_diag_raw / float(max(int(y_data_raw.size), 1)))
+    ns_decomp: Optional[Dict[str, float]] = None
+    if hasattr(obs, "norm_shape_transform"):
+        try:
+            ns_sc = obs.norm_shape_transform().score(y_cent_v)
+            ns_decomp = {
+                "chi2_nsbd": float(ns_sc["chi2_nsbd"]),
+                "ndof_nsbd": int(ns_sc["ndof_nsbd"]),
+                "chi2_nsbd_per_ndof": float(ns_sc["chi2_nsbd"] / max(int(ns_sc["ndof_nsbd"]), 1)),
+                "chi2_norm": float(ns_sc["chi2_norm"]),
+                "chi2_shape": float(ns_sc["chi2_shape"]),
+                "ndof_shape": int(ns_sc["ndof_shape"]),
+                "chi2_shape_per_ndof": float(ns_sc["chi2_shape"] / max(int(ns_sc["ndof_shape"]), 1)),
+                "log_rate_ratio": float(ns_sc["log_rate_ratio"]),
+                "sigma_log_rate": float(ns_sc["sigma_log_rate"]),
+            }
+        except Exception:
+            ns_decomp = None
 
     summary = {
         "experiment": obs.experiment,
@@ -2059,6 +2692,10 @@ def evaluate_external_ch_transfer_uq(
             "ndof": int(m_exp["ndof"]),
             "chi2": float(m_exp["chi2"]),
             "chi2_per_ndof": float(m_exp["chi2_per_ndof"]),
+            "chi2_diag": chi2_diag_raw,
+            "chi2_diag_per_ndof": chi2_diag_ndof,
+            "full_to_diag_ratio": float(m_exp["chi2"]) / max(chi2_diag_raw, 1e-30),
+            "norm_shape_decomp": ns_decomp,
             "nll": float(m_exp["nll"]),
             "cov68_canon": float(m_exp["cov68_canon"]),
             "cov90_canon": float(m_exp["cov90_canon"]),
@@ -2080,6 +2717,8 @@ def evaluate_external_ch_transfer_uq(
         },
         "prior_variants": prior_variants,
         "dataset_tension": tension_dict,
+        "tension_train": (tension_train_use.to_dict() if tension_train_use is not None else None),
+        "tension_inflation_source": ("tension_train" if tension_train_use is not None else "none"),
     }
     return {"summary": summary, "arrays": band_arrays, "tension_result": tension}
 
@@ -2108,8 +2747,13 @@ __all__ = [
     "T2KND280STVEvaluator",
     "T2K_PUBLISHED_GENERATOR_CHI2",
     "T2K_STV_OBSERVABLES",
+    "apply_unfold_corr_floor",
+    "build_norm_shape_block_transform",
+    "build_wphys_nsbd_from_var_d",
     "clip_bnb_flux_support",
     "compute_shared_event_kish_cov",
+    "compute_shared_event_kish_cov_from_bin_ids",
+    "compute_shape_subspace_v25_t1_cov",
     "compute_stv_kinematics",
     "corr_spd_projection",
     "evaluate_external_ch_transfer_uq",

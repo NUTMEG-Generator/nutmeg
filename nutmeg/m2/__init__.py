@@ -27,6 +27,19 @@ from .channels import (
     compute_closure_rank,
     lepton_family_codes,
 )
+from .fast_inference import (
+    DEFAULT_A100_40GB_CHUNK,
+    DEFAULT_FUSED_INVERSE_MODE,
+    DEFAULT_INFERENCE_CHUNK,
+    DEFAULT_K_MAX_SLOTS,
+    DEFAULT_VM_SYNC_STRIDE,
+    enable_m2_multichan_fast_inference,
+    install_fast_m2_c_sample,
+    install_fast_m2_k_sample,
+    load_m2_multichan_inference_defaults,
+    pad_slot_dim,
+    partition_sorted_k_buckets,
+)
 from .kinematics import (
     assert_canonical_closure_slot,
     build_sampled_rows_multichan,
@@ -48,6 +61,17 @@ from .slot_cap import (
 )
 
 __all__ = [
+    "DEFAULT_A100_40GB_CHUNK",
+    "DEFAULT_FUSED_INVERSE_MODE",
+    "DEFAULT_INFERENCE_CHUNK",
+    "DEFAULT_K_MAX_SLOTS",
+    "DEFAULT_VM_SYNC_STRIDE",
+    "enable_m2_multichan_fast_inference",
+    "install_fast_m2_c_sample",
+    "install_fast_m2_k_sample",
+    "load_m2_multichan_inference_defaults",
+    "pad_slot_dim",
+    "partition_sorted_k_buckets",
     "CHANNELS",
     "NUISANCE_CHANNELS",
     "TARGET_INFO",

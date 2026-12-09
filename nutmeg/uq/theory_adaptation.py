@@ -33,6 +33,7 @@ whenever available, with an exact reference fallback for isolated unit testing.
 from __future__ import annotations
 
 import argparse
+import inspect
 import math
 import os
 from dataclasses import asdict, dataclass, field
@@ -162,7 +163,7 @@ def enforce_energy_support(
 # ---------------------------------------------------------------------------
 @dataclass
 class FluxSpec:
-    """Known neutrino flux ``Phi(E)`` on ``[e_lo, e_hi) GeV`` (strictly <= 9.0 GeV)."""
+    """Known neutrino flux ``Phi(E)`` on ``[e_lo, e_hi) GeV`` (strictly <= 9.0 GeV unless ``allow_high_e=True``)."""
 
     name: str
     kind: str  # "flat" | "tabulated" | "discrete"
@@ -172,16 +173,24 @@ class FluxSpec:
     phi_vals: Optional[np.ndarray] = None  # density per GeV in each bin
     discrete_energies: Optional[np.ndarray] = None
     discrete_weights: Optional[np.ndarray] = None
+    allow_high_e: bool = False
 
     def __post_init__(self) -> None:
-        if self.e_hi > ENERGY_SUPPORT_HARD_MAX_GEV + 1e-9:
+        if (not self.allow_high_e) and self.e_hi > ENERGY_SUPPORT_HARD_MAX_GEV + 1e-9:
             raise ValueError(f"FluxSpec {self.name!r} has e_hi={self.e_hi} > 9.0 GeV")
         if self.e_hi <= self.e_lo:
             raise ValueError(f"FluxSpec {self.name!r} has invalid range [{self.e_lo}, {self.e_hi})")
 
     @classmethod
-    def flat(cls, e_lo: float = 0.11, e_hi: float = ENERGY_SUPPORT_HARD_MAX_GEV, name: str = "flat") -> "FluxSpec":
-        return cls(name=name, kind="flat", e_lo=float(e_lo), e_hi=float(e_hi))
+    def flat(
+        cls,
+        e_lo: float = 0.11,
+        e_hi: float = ENERGY_SUPPORT_HARD_MAX_GEV,
+        name: str = "flat",
+        *,
+        allow_high_e: bool = False,
+    ) -> "FluxSpec":
+        return cls(name=name, kind="flat", e_lo=float(e_lo), e_hi=float(e_hi), allow_high_e=bool(allow_high_e))
 
     @classmethod
     def from_tabulated(
@@ -192,13 +201,15 @@ class FluxSpec:
         name: str,
         e_lo: float = 0.11,
         e_hi: float = ENERGY_SUPPORT_HARD_MAX_GEV,
+        allow_high_e: bool = False,
     ) -> "FluxSpec":
         edges = np.asarray(e_edges, dtype=np.float64).reshape(-1)
         vals = np.maximum(np.asarray(phi_vals, dtype=np.float64).reshape(-1), 0.0)
         if edges.size != vals.size + 1:
             raise ValueError(f"Expected len(e_edges)==len(phi_vals)+1, got {edges.size} vs {vals.size}")
         lo = max(float(e_lo), float(edges[0]))
-        hi = min(float(e_hi), float(edges[-1]), ENERGY_SUPPORT_HARD_MAX_GEV)
+        hi_cap = float(e_hi) if allow_high_e else min(float(e_hi), ENERGY_SUPPORT_HARD_MAX_GEV)
+        hi = min(hi_cap, float(edges[-1]))
         # Clip bins to [lo, hi]
         keep_edges = [lo]
         keep_vals = []
@@ -217,6 +228,7 @@ class FluxSpec:
             e_hi=hi,
             e_edges=np.asarray(keep_edges, dtype=np.float64),
             phi_vals=np.asarray(keep_vals, dtype=np.float64),
+            allow_high_e=bool(allow_high_e),
         )
 
     @classmethod
@@ -228,14 +240,16 @@ class FluxSpec:
         name: str = "discrete",
         e_lo: Optional[float] = None,
         e_hi: Optional[float] = None,
+        allow_high_e: bool = False,
     ) -> "FluxSpec":
         e_arr = np.asarray(energies, dtype=np.float64).reshape(-1)
-        if e_arr.size == 0 or np.any(e_arr >= ENERGY_SUPPORT_HARD_MAX_GEV):
+        if e_arr.size == 0 or ((not allow_high_e) and np.any(e_arr >= ENERGY_SUPPORT_HARD_MAX_GEV)):
             raise ValueError(f"Discrete energies must be non-empty and < {ENERGY_SUPPORT_HARD_MAX_GEV} GeV")
         w_arr = np.ones_like(e_arr) if weights is None else np.maximum(np.asarray(weights, dtype=np.float64).reshape(-1), 0.0)
         w_arr = w_arr / max(float(np.sum(w_arr)), 1e-300)
         lo = float(np.min(e_arr) - 1e-3) if e_lo is None else float(e_lo)
-        hi = min(ENERGY_SUPPORT_HARD_MAX_GEV, float(np.max(e_arr) + 1e-3) if e_hi is None else float(e_hi))
+        hi_raw = float(np.max(e_arr) + 1e-3) if e_hi is None else float(e_hi)
+        hi = hi_raw if allow_high_e else min(ENERGY_SUPPORT_HARD_MAX_GEV, hi_raw)
         return cls(
             name=name,
             kind="discrete",
@@ -243,6 +257,7 @@ class FluxSpec:
             e_hi=hi,
             discrete_energies=e_arr,
             discrete_weights=w_arr,
+            allow_high_e=bool(allow_high_e),
         )
 
     @classmethod
@@ -938,13 +953,20 @@ def build_ce_cell_ids(
     n_ebins: int = 16,
     e_lo: float = 0.11,
     e_hi: float = ENERGY_SUPPORT_HARD_MAX_GEV,
+    allow_high_e: bool = False,
 ) -> np.ndarray:
     """Assign each event a joint ``(q_mag, omega, CC/NC, ln E)`` kinematic cell ID (``-1`` if invalid)."""
     e = np.asarray(e_nu, dtype=np.float64)
     q = np.asarray(q_mag, dtype=np.float64)
     w = np.asarray(omega, dtype=np.float64)
     cc = np.asarray(has_cc, dtype=bool)
-    ok = enforce_energy_support(e, e_lo=e_lo, e_hi=e_hi) & np.isfinite(q) & np.isfinite(w) & (q > 0.0) & (w >= 0.0)
+    ok = (
+        enforce_energy_support(e, e_lo=e_lo, e_hi=e_hi, allow_high_e=allow_high_e)
+        & np.isfinite(q)
+        & np.isfinite(w)
+        & (q > 0.0)
+        & (w >= 0.0)
+    )
 
     if cell_ids is None:
         iq = np.clip(np.floor(q / float(dq)).astype(np.int64), 0, 99)
@@ -1613,7 +1635,12 @@ def build_born_cell_geometry(
         w_base = np.maximum(np.asarray(w0, dtype=np.float64).reshape(n_ev), 0.0)
         w_base = w_base / max(float(np.sum(w_base)), 1e-300)
 
-    in_e = enforce_energy_support(e_nu, e_lo=flux.e_lo, e_hi=flux.e_hi)
+    in_e = enforce_energy_support(
+        e_nu,
+        e_lo=flux.e_lo,
+        e_hi=flux.e_hi,
+        allow_high_e=bool(getattr(flux, "allow_high_e", False)),
+    )
     valid_ev = (
         in_e
         & np.isfinite(q_mag)
@@ -2064,6 +2091,56 @@ def evaluate_born_and_cone_on_weights(
     }
 
 
+def _pair_cell_operator(
+    geom_a: BornCellGeometry,
+    i: int,
+    geom_b: BornCellGeometry,
+    j: int,
+    relation: str,
+    *,
+    extra_rel_slack: Optional[float] = None,
+) -> Tuple[np.ndarray, np.ndarray]:
+    """Return ``(R_mat, L_inv)`` whitening operator for matched pair cell ``(i, j)``."""
+    cov_sum = geom_a.cba_cov_list[i] + geom_b.cba_cov_list[j]
+    q_c = 0.5 * (float(geom_a.cell_q_mean[i]) + float(geom_b.cell_q_mean[j]))
+    w_c = 0.5 * (float(geom_a.cell_w_mean[i]) + float(geom_b.cell_w_mean[j]))
+    q2_c = max(q_c * q_c - w_c * w_c, 0.04)
+    c_scale = max(0.5 * (abs(float(geom_a.cell_cba_anchor[i, 0])) + abs(float(geom_b.cell_cba_anchor[j, 0]))), 1e-8)
+
+    if relation == "lfu":
+        R_mat = np.eye(3, dtype=np.float64)
+        m_max = max(float(geom_a.cell_m_l[i]), float(geom_b.cell_m_l[j]))
+        ml_sl = (
+            float(extra_rel_slack)
+            if extra_rel_slack is not None
+            else min((m_max * m_max) / (q2_c + m_max * m_max), 0.30)
+        )
+        slack_diag = np.array([0.01 * c_scale, ml_sl * q_c * c_scale, ml_sl * q_c * q_c * c_scale], dtype=np.float64)
+    else:
+        m_l = 0.5 * (float(geom_a.cell_m_l[i]) + float(geom_b.cell_m_l[j]))
+        alpha_cs = w_c * (q2_c + m_l * m_l) / (2.0 * q2_c)
+        R_mat = np.array(
+            [
+                [1.0, 0.0, 0.0],
+                [0.0, alpha_cs, 1.0],
+            ],
+            dtype=np.float64,
+        )
+        iso_sl = (
+            float(extra_rel_slack)
+            if extra_rel_slack is not None
+            else (max(abs(geom_a.spec.isospin_asym), abs(geom_b.spec.isospin_asym)) + 0.01)
+        )
+        slack_diag = np.array([iso_sl * c_scale, iso_sl * (q_c * q_c) * c_scale], dtype=np.float64)
+
+    cov_r = R_mat @ cov_sum @ R_mat.T + np.diag(slack_diag ** 2)
+    cov_r = 0.5 * (cov_r + cov_r.T)
+    ev_c, U_c = np.linalg.eigh(cov_r)
+    ev_c = np.maximum(ev_c, 1e-18 * max(float(np.max(ev_c)), 1e-30))
+    L_inv = (U_c / np.sqrt(ev_c)[None, :]) @ U_c.T
+    return R_mat, L_inv
+
+
 def evaluate_multichan_pair_priors(
     geom_a: BornCellGeometry,
     w_a: np.ndarray,
@@ -2130,48 +2207,16 @@ def evaluate_multichan_pair_priors(
         cba_b = geom_b.cba_map_list[j] @ Mb
         cba_delta_a = (cba_a - geom_a.cell_cba_anchor[i]) if anchor_paired else cba_a
         cba_delta_b = (cba_b - geom_b.cell_cba_anchor[j]) if anchor_paired else cba_b
-        cov_sum = geom_a.cba_cov_list[i] + geom_b.cba_cov_list[j]
-
-        q_c = 0.5 * (float(geom_a.cell_q_mean[i]) + float(geom_b.cell_q_mean[j]))
-        w_c = 0.5 * (float(geom_a.cell_w_mean[i]) + float(geom_b.cell_w_mean[j]))
-        q2_c = max(q_c * q_c - w_c * w_c, 0.04)
-        # Anchor C scale so slack covariance is fixed across steps (exact grad & zero denominator gaming!)
-        c_scale = max(0.5 * (abs(float(geom_a.cell_cba_anchor[i, 0])) + abs(float(geom_b.cell_cba_anchor[j, 0]))), 1e-8)
-
-        if relation == "lfu":
-            # Exact C_a == C_b; O(m_mu^2 / (Q^2 + m_mu^2)) slack on B and A
-            dof_tot += 3
-            R_mat = np.eye(3, dtype=np.float64)
-            diff = cba_delta_a - cba_delta_b
-            m_max = max(float(geom_a.cell_m_l[i]), float(geom_b.cell_m_l[j]))
-            ml_sl = float(extra_rel_slack) if extra_rel_slack is not None else min((m_max * m_max) / (q2_c + m_max * m_max), 0.30)
-            slack_diag = np.array([0.01 * c_scale, ml_sl * q_c * c_scale, ml_sl * q_c * q_c * c_scale], dtype=np.float64)
-            cov_r = R_mat @ cov_sum @ R_mat.T + np.diag(slack_diag ** 2)
-        else:
-            # Exact finite-m_l Charge Symmetry:
-            #   r_0 = C_a - C_b
-            #   r_1 = (A_a - A_b) + alpha_cs * (B_a - B_b),  alpha_cs = w * (Q^2 + m_l^2) / (2 Q^2)
-            dof_tot += 2
-            m_l = 0.5 * (float(geom_a.cell_m_l[i]) + float(geom_b.cell_m_l[j]))
-            alpha_cs = w_c * (q2_c + m_l * m_l) / (2.0 * q2_c)
-            R_mat = np.array(
-                [
-                    [1.0, 0.0, 0.0],
-                    [0.0, alpha_cs, 1.0],
-                ],
-                dtype=np.float64,
-            )
-            diff = R_mat @ (cba_delta_a - cba_delta_b)
-            iso_sl = float(extra_rel_slack) if extra_rel_slack is not None else (
-                max(abs(geom_a.spec.isospin_asym), abs(geom_b.spec.isospin_asym)) + 0.01
-            )
-            slack_diag = np.array([iso_sl * c_scale, iso_sl * (q_c * q_c) * c_scale], dtype=np.float64)
-            cov_r = R_mat @ cov_sum @ R_mat.T + np.diag(slack_diag ** 2)
-
-        cov_r = 0.5 * (cov_r + cov_r.T)
-        ev_c, U_c = np.linalg.eigh(cov_r)
-        ev_c = np.maximum(ev_c, 1e-18 * max(float(np.max(ev_c)), 1e-30))
-        L_inv = (U_c / np.sqrt(ev_c)[None, :]) @ U_c.T
+        R_mat, L_inv = _pair_cell_operator(
+            geom_a,
+            i,
+            geom_b,
+            j,
+            relation,
+            extra_rel_slack=extra_rel_slack,
+        )
+        dof_tot += int(R_mat.shape[0])
+        diff = R_mat @ (cba_delta_a - cba_delta_b)
         z_diff = L_inv @ diff
         chi2_raw += float(z_diff @ z_diff)
 
@@ -2352,6 +2397,7 @@ class TangentChannelBank:
                 self.kin["e_nu"],
                 e_lo=self.flux.e_lo,
                 e_hi=self.flux.e_hi,
+                allow_high_e=bool(getattr(self.flux, "allow_high_e", False)),
             )
 
     @property
@@ -3162,6 +3208,7 @@ class Stage23TheoryAdapter:
         n_data_dof: int = 100,
         n_data_dof_by_ch: Optional[Mapping[str, int]] = None,
         max_dof_scale: Optional[float] = 1.0,
+        allow_high_e_beyond_9_gev: bool = False,
     ):
         self.recipe: TheoryRecipeSpec = get_recipe(recipe) if isinstance(recipe, str) else recipe
         self.n_data_dof: int = max(int(n_data_dof), 1)
@@ -3171,6 +3218,7 @@ class Stage23TheoryAdapter:
         self.max_dof_scale: Optional[float] = (
             None if max_dof_scale is None else max(float(max_dof_scale), 1e-6)
         )
+        self.allow_high_e_beyond_9_gev: bool = bool(allow_high_e_beyond_9_gev)
         self.pools: Dict[str, Stage23TheoryPool] = {}
         self.al_state: Dict[str, Dict[str, np.ndarray]] = {}
 
@@ -3216,10 +3264,15 @@ class Stage23TheoryAdapter:
         sigma_tot_anchor: float,
         *,
         min_cell_events: int = 150,
+        w0_prior: Optional[np.ndarray] = None,
     ) -> Stage23TheoryPool:
-        """Anchor fresh-draw ``Sigma_Born`` on newly sampled unweighted pool at outer round start."""
+        """Anchor fresh-draw ``Sigma_Born`` on newly sampled pool at outer round start."""
         ok = np.asarray(ok0, dtype=bool).reshape(-1)
-        w0 = np.where(ok, 1.0, 0.0)
+        if w0_prior is not None:
+            w_p = np.maximum(np.asarray(w0_prior, dtype=np.float64).reshape(-1), 0.0)
+            w0 = np.where(ok, w_p, 0.0)
+        else:
+            w0 = np.where(ok, 1.0, 0.0)
         w0 = w0 / max(float(np.sum(w0)), 1e-300)
         geom = build_born_cell_geometry(
             kin,
@@ -3237,6 +3290,7 @@ class Stage23TheoryAdapter:
             kin["e_nu"],
             e_lo=flux.e_lo,
             e_hi=flux.e_hi,
+            allow_high_e=bool(getattr(flux, "allow_high_e", False)),
         )
         pool = Stage23TheoryPool(
             channel=channel,
@@ -3444,27 +3498,44 @@ class Stage23TheoryAdapter:
           ``g_gn_total = g_gn_data - res["g_th_xi"]``
           ``obj_total  = obj_data  + res["penalty_total"]``
         """
+        missing_score_chs = [ch for ch in logp_by_ch if ch not in scores_xi_by_ch]
+        if missing_score_chs:
+            raise ValueError(
+                f"eval_xi_gn_terms: channel(s) {missing_score_chs} present in logp_by_ch but absent from scores_xi_by_ch"
+            )
         ev_res = self.evaluate_penalty_and_event_weights(
             logp_by_ch, ok_by_ch, sigma_tot_by_ch, want_grad=True
         )
+        if not scores_xi_by_ch:
+            raise ValueError("eval_xi_gn_terms: scores_xi_by_ch must be non-empty")
         first_ch = next(iter(scores_xi_by_ch))
         d_xi = int(np.asarray(scores_xi_by_ch[first_ch]).shape[1])
         g_th = np.zeros(d_xi, dtype=np.float64)
         H_th = np.zeros((d_xi, d_xi), dtype=np.float64)
 
         rec = self.recipe
+        w_by_ch: Dict[str, np.ndarray] = {}
+        s_xi_by_ch: Dict[str, np.ndarray] = {}
+        s_bar_by_ch: Dict[str, np.ndarray] = {}
+        dls_by_ch: Dict[str, np.ndarray] = {}
         for ch, pool in self.pools.items():
-            if ch not in scores_xi_by_ch:
+            if ch not in scores_xi_by_ch or ch not in logp_by_ch or ch not in sigma_tot_by_ch:
                 continue
             s_xi = np.asarray(scores_xi_by_ch[ch], dtype=np.float64)
             dls = np.asarray(d_log_sigma_dxi_by_ch[ch], dtype=np.float64).reshape(d_xi)
-            c_raw = ev_res["c_events_raw_by_ch"][ch]
-            g_th += c_raw @ s_xi + float(ev_res["c_log_sigma_by_ch"][ch]) * dls
-
-            # Exact PSD Gauss-Newton curvature J_born^T Sigma_inv J_born + J_cone_act^T J_cone_act
             geom = pool.born_geom
             ok_e = pool.ok0 & np.asarray(ok_by_ch[ch], dtype=bool)
             w_c, _ = self._is_weights(logp_by_ch[ch], pool.logq, ok_e)
+            s_masked = np.where(ok_e[:, None], s_xi, 0.0)
+            s_xi_ok = np.where((ok_e & (w_c > 0.0))[:, None], s_masked, 0.0)
+            c_raw = ev_res["c_events_raw_by_ch"][ch]
+            g_th += c_raw @ s_xi_ok + float(ev_res["c_log_sigma_by_ch"][ch]) * dls
+
+            # Exact PSD Gauss-Newton curvature J_born^T Sigma_inv J_born + J_cone_act^T J_cone_act
+            w_by_ch[ch] = w_c
+            s_xi_by_ch[ch] = s_xi_ok
+            s_bar_by_ch[ch] = w_c @ s_xi_ok
+            dls_by_ch[ch] = dls
             dof_sc_b, dof_sc_c = self._channel_dof_scales(ch, geom)
 
             for c in range(geom.n_cells):
@@ -3477,8 +3548,10 @@ class Stage23TheoryAdapter:
                 p_bar_c = w_norm_c @ P_c
                 M_c = m0_c * p_bar_c
                 # Exact d(M_hat_c)/dxi = m0_c * Cov_{w_norm_c}(P_c, s_xi[idx_c]) (scale-invariant!)
-                s_mean_c = w_norm_c @ s_xi[idx_c]
-                dM_dxi = m0_c * (((P_c - p_bar_c[None, :]) * w_norm_c[:, None]).T @ (s_xi[idx_c] - s_mean_c[None, :]))
+                s_mean_c = w_norm_c @ s_xi_ok[idx_c]
+                dM_dxi = m0_c * (
+                    ((P_c - p_bar_c[None, :]) * w_norm_c[:, None]).T @ (s_xi_ok[idx_c] - s_mean_c[None, :])
+                )
 
                 if rec.born_mode != "none" and rec.lam_born > 0.0:
                     J_z = geom.sigma_perp_inv_sqrt_list[c] @ (geom.pi_perp_list[c] @ dM_dxi)
@@ -3487,12 +3560,16 @@ class Stage23TheoryAdapter:
                         tau_dz = max(float(rec.born_deadzone_tau), 0.0)
                         exc = np.maximum(np.abs(z_b) - tau_dz, 0.0)
                         w_h = np.where(
-                            exc > 0.0,
+                            np.abs(z_b) > tau_dz,
                             np.minimum(1.0, float(rec.huber_delta) / np.maximum(exc, 1e-12)),
                             0.0,
                         )
                         if np.any(w_h > 0.0):
                             H_th += (rec.lam_born * dof_sc_b) * (J_z.T @ (w_h[:, None] * J_z))
+                    elif rec.loss_shape == "huber":
+                        z_b = geom.sigma_perp_inv_sqrt_list[c] @ (geom.pi_perp_list[c] @ M_c)
+                        w_h = np.minimum(1.0, float(rec.huber_delta) / np.maximum(np.abs(z_b), 1e-12))
+                        H_th += (rec.lam_born * dof_sc_b) * (J_z.T @ (w_h[:, None] * J_z))
                     else:
                         H_th += (rec.lam_born * dof_sc_b) * (J_z.T @ J_z)
                 if rec.use_cone and rec.lam_cone > 0.0:
@@ -3504,6 +3581,91 @@ class Stage23TheoryAdapter:
                     if act_idx.size > 0:
                         j_f = ((F_c[act_idx] / se_f[act_idx, None]) @ geom.cba_map_list[c]) @ dM_dxi
                         H_th += (rec.lam_cone * dof_sc_c) * (j_f.T @ j_f)
+
+        # Exact PSD multi-channel pair-prior (LFU, Charge-Symmetry) Gauss-Newton curvature
+        if (rec.use_lfu and rec.lam_lfu > 0.0) or (rec.use_charge_sym and rec.lam_charge > 0.0):
+            pair_loss_shape = (
+                rec.loss_shape if rec.loss_shape not in ("augmented_lagrangian", "deadzone_huber") else "huber"
+            )
+            seen_pairs = set()
+            for ch, pool_a in self.pools.items():
+                if ch not in w_by_ch:
+                    continue
+                ga = pool_a.born_geom
+                sp = ga.spec
+                for rel, partner, lam_r, act_r in (
+                    ("lfu", sp.lfu_partner, rec.lam_lfu, rec.use_lfu),
+                    ("charge_sym", sp.charge_partner, rec.lam_charge, rec.use_charge_sym),
+                ):
+                    if not act_r or lam_r <= 0.0 or partner is None or partner not in w_by_ch:
+                        continue
+                    pk = (rel, tuple(sorted((ch, partner))))
+                    if pk in seen_pairs:
+                        continue
+                    seen_pairs.add(pk)
+                    gb = self.pools[partner].born_geom
+                    lam_eff = float(lam_r) * self._pair_dof_scale(ch, partner, ga, gb)
+                    if lam_eff <= 0.0:
+                        continue
+
+                    wa = w_by_ch[ch]
+                    wb = w_by_ch[partner]
+                    Sa = float(sigma_tot_by_ch[ch])
+                    Sb = float(sigma_tot_by_ch[partner])
+                    s_xi_a = s_xi_by_ch[ch]
+                    s_xi_b = s_xi_by_ch[partner]
+                    s_bar_a = s_bar_by_ch[ch]
+                    s_bar_b = s_bar_by_ch[partner]
+                    dls_a = dls_by_ch[ch]
+                    dls_b = dls_by_ch[partner]
+
+                    key_b = {
+                        (
+                            round(float(gb.cell_q_center[j]), 4),
+                            round(float(gb.cell_w_center[j]), 4),
+                            bool(gb.cell_is_cc[j]),
+                        ): j
+                        for j in range(gb.n_cells)
+                    }
+                    for i in range(ga.n_cells):
+                        k_cell = (
+                            round(float(ga.cell_q_center[i]), 4),
+                            round(float(ga.cell_w_center[i]), 4),
+                            bool(ga.cell_is_cc[i]),
+                        )
+                        if k_cell not in key_b:
+                            continue
+                        j = key_b[k_cell]
+                        idx_a = ga.cell_event_indices[i]
+                        idx_b = gb.cell_event_indices[j]
+                        Pa = ga.event_pk[idx_a]
+                        Pb = gb.event_pk[idx_b]
+                        wa_i = wa[idx_a]
+                        wb_j = wb[idx_b]
+                        Ma = Sa * (wa_i @ Pa)
+                        Mb = Sb * (wb_j @ Pb)
+                        cba_a = ga.cba_map_list[i] @ Ma
+                        cba_b = gb.cba_map_list[j] @ Mb
+                        if rec.pair_anchor_diff:
+                            cba_a = cba_a - ga.cell_cba_anchor[i]
+                            cba_b = cba_b - gb.cell_cba_anchor[j]
+
+                        R_mat, L_inv = _pair_cell_operator(ga, i, gb, j, rel)
+                        z_diff = L_inv @ (R_mat @ (cba_a - cba_b))
+
+                        dMa_dxi = np.outer(Ma, dls_a) + Sa * (
+                            (Pa * wa_i[:, None]).T @ (s_xi_a[idx_a] - s_bar_a[None, :])
+                        )
+                        dMb_dxi = np.outer(Mb, dls_b) + Sb * (
+                            (Pb * wb_j[:, None]).T @ (s_xi_b[idx_b] - s_bar_b[None, :])
+                        )
+                        J_diff_xi = L_inv @ (R_mat @ (ga.cba_map_list[i] @ dMa_dxi - gb.cba_map_list[j] @ dMb_dxi))
+
+                        if pair_loss_shape == "quadratic":
+                            H_th += lam_eff * (J_diff_xi.T @ J_diff_xi)
+                        else:
+                            w_h = np.minimum(1.0, float(rec.huber_delta) / np.maximum(np.abs(z_diff), 1e-12))
+                            H_th += lam_eff * (J_diff_xi.T @ (w_h[:, None] * J_diff_xi))
 
         H_th = 0.5 * (H_th + H_th.T)
         return {
@@ -3697,6 +3859,7 @@ def build_default_stage23_theory_adapter(
     n_data_dof: int = 100,
     n_data_dof_by_ch: Optional[Mapping[str, int]] = None,
     max_dof_scale: Optional[float] = DEFAULT_ADAPTATION_THEORY_MAX_DOF_SCALE,
+    allow_high_e_beyond_9_gev: bool = False,
 ) -> Optional[Stage23TheoryAdapter]:
     """Construct a production ``Stage23TheoryAdapter`` (default ``R10_full`` @ ``lam_scale=0.50``),
     returning ``None`` cleanly when opted out via ``recipe='R0'|'none'`` or ``lam_scale <= 0``.
@@ -3709,6 +3872,7 @@ def build_default_stage23_theory_adapter(
         n_data_dof=n_data_dof,
         n_data_dof_by_ch=n_data_dof_by_ch,
         max_dof_scale=max_dof_scale,
+        allow_high_e_beyond_9_gev=allow_high_e_beyond_9_gev,
     )
 
 
@@ -3802,17 +3966,32 @@ def make_broadband_flat_external_flux(
     e_lo: float = DEFAULT_ADAPTATION_THEORY_E_LO,
     e_hi: float = DEFAULT_ADAPTATION_THEORY_E_HI,
     n_bins: int = 117,
+    allow_high_e: bool = False,
+    allow_high_e_beyond_9_gev: Optional[bool] = None,
+    e_lo_bins: Optional[Sequence[float]] = None,
+    e_hi_bins: Optional[Sequence[float]] = None,
 ) -> Any:
-    """Build a uniform flat-flux ``ExternalFluxSpectrum`` on ``[e_lo, e_hi]`` GeV (strictly <= 9.0 GeV)."""
+    """Build a flat-flux ``ExternalFluxSpectrum`` on ``[e_lo, e_hi]`` GeV (strictly <= 9.0 GeV unless high-E opted in)."""
     from nutmeg.uq.external_ch_experiments import ExternalFluxSpectrum
 
+    eff_allow_high_e = bool(allow_high_e) or (
+        bool(allow_high_e_beyond_9_gev) if allow_high_e_beyond_9_gev is not None else False
+    )
     lo = float(e_lo)
-    hi = min(float(e_hi), ENERGY_SUPPORT_HARD_MAX_GEV)
+    hi = float(e_hi) if eff_allow_high_e else min(float(e_hi), ENERGY_SUPPORT_HARD_MAX_GEV)
     if hi <= lo:
         raise ValueError(f"Invalid broadband theory energy window [{lo}, {hi})")
-    edges = np.linspace(lo, hi, int(n_bins) + 1, dtype=np.float64)
-    e_lo_arr = edges[:-1]
-    e_hi_arr = edges[1:]
+    if e_lo_bins is not None and e_hi_bins is not None and eff_allow_high_e:
+        e_lo_arr = np.asarray(e_lo_bins, dtype=np.float64).reshape(-1)
+        e_hi_arr = np.asarray(e_hi_bins, dtype=np.float64).reshape(-1)
+        if e_lo_arr.size == 0 or e_lo_arr.size != e_hi_arr.size:
+            raise ValueError("Invalid explicit e_lo_bins / e_hi_bins passed to make_broadband_flat_external_flux")
+        lo = float(e_lo_arr[0])
+        hi = float(e_hi_arr[-1])
+    else:
+        edges = np.linspace(lo, hi, int(n_bins) + 1, dtype=np.float64)
+        e_lo_arr = edges[:-1]
+        e_hi_arr = edges[1:]
     e_mid = 0.5 * (e_lo_arr + e_hi_arr)
     de = e_hi_arr - e_lo_arr
     phi_bin = de / max(float(np.sum(de)), 1e-30)
@@ -3902,12 +4081,19 @@ class Stage23RuntimeTheoryHook:
         channels: Sequence[str] = DEFAULT_ADAPTATION_THEORY_CHANNELS,
         template_shards: Optional[Mapping[str, str | Path]] = None,
         min_cell_events: int = 120,
+        allow_high_e_beyond_9_gev: bool = False,
+        runtime: Any = None,
     ) -> None:
         self.recipe_name_arg = str(recipe) if recipe is not None else "none"
         self.lam_scale = float(lam_scale)
         self.flux_mode = str(flux_mode).strip().lower()
+        self.allow_high_e_beyond_9_gev = bool(allow_high_e_beyond_9_gev)
         self.e_lo = float(e_lo)
-        self.e_hi = min(float(e_hi), ENERGY_SUPPORT_HARD_MAX_GEV)
+        if self.allow_high_e_beyond_9_gev:
+            e_hi_cap = float(getattr(runtime, "e_hi_support", 50.0))
+        else:
+            e_hi_cap = ENERGY_SUPPORT_HARD_MAX_GEV
+        self.e_hi = min(float(e_hi), e_hi_cap)
         self.pool_events = max(int(pool_events), 512)
         self.max_dof_scale = max_dof_scale
         self.min_cell_events = max(int(min_cell_events), 32)
@@ -3918,6 +4104,7 @@ class Stage23RuntimeTheoryHook:
             n_data_dof=n_data_dof,
             n_data_dof_by_ch=n_data_dof_by_ch,
             max_dof_scale=max_dof_scale,
+            allow_high_e_beyond_9_gev=self.allow_high_e_beyond_9_gev,
         )
         self.template_paths: Dict[str, Path] = (
             discover_channel_template_shards(template_shards or {}, self.requested_channels)
@@ -3937,12 +4124,25 @@ class Stage23RuntimeTheoryHook:
         n_data_dof_by_ch: Optional[Mapping[str, int]] = None,
         template_shards: Optional[Mapping[str, str | Path]] = None,
         min_cell_events: int = 120,
+        allow_high_e_beyond_9_gev: Optional[bool] = None,
+        runtime: Any = None,
     ) -> "Stage23RuntimeTheoryHook":
         ch_raw = getattr(args, "theory_channels", ",".join(DEFAULT_ADAPTATION_THEORY_CHANNELS))
         if isinstance(ch_raw, str):
             chs = tuple(s.strip() for s in ch_raw.split(",") if s.strip())
         else:
             chs = tuple(str(s).strip() for s in ch_raw if str(s).strip())
+        eff_allow_high_e = (
+            bool(allow_high_e_beyond_9_gev)
+            if allow_high_e_beyond_9_gev is not None
+            else bool(
+                getattr(
+                    args,
+                    "allow_high_e_beyond_9_gev",
+                    getattr(args, "theory_allow_high_e_beyond_9_gev", False),
+                )
+            )
+        )
         return cls(
             recipe=getattr(args, "theory_recipe", DEFAULT_ADAPTATION_THEORY_RECIPE),
             lam_scale=float(getattr(args, "theory_lam_scale", DEFAULT_ADAPTATION_THEORY_LAM_SCALE)),
@@ -3956,11 +4156,20 @@ class Stage23RuntimeTheoryHook:
             channels=chs,
             template_shards=template_shards,
             min_cell_events=min_cell_events,
+            allow_high_e_beyond_9_gev=eff_allow_high_e,
+            runtime=runtime,
         )
 
     @property
     def enabled(self) -> bool:
         return self.adapter is not None
+
+    @property
+    def is_penalty_nonnegative(self) -> bool:
+        """True when ``penalty_total >= 0.0`` is mathematically guaranteed for every evaluation."""
+        if (not self.enabled) or (self.adapter is None):
+            return True
+        return str(self.adapter.recipe.loss_shape) in ("quadratic", "huber", "deadzone_huber")
 
     def config_summary(self) -> Dict[str, Any]:
         if not self.enabled or self.adapter is None:
@@ -3977,6 +4186,7 @@ class Stage23RuntimeTheoryHook:
             "flux_mode": self.flux_mode,
             "e_lo_gev": float(self.e_lo),
             "e_hi_gev": float(self.e_hi),
+            "allow_high_e_beyond_9_gev": bool(self.allow_high_e_beyond_9_gev),
             "pool_events": int(self.pool_events),
             "max_dof_scale": None if self.max_dof_scale is None else float(self.max_dof_scale),
             "requested_channels": list(self.requested_channels),
@@ -3987,6 +4197,10 @@ class Stage23RuntimeTheoryHook:
     def _load_template_row(self, channel: str, rt: Any) -> Optional[Dict[str, Any]]:
         if channel in self._tmpl_rows_cache:
             return self._tmpl_rows_cache[channel]
+        rt_rows = getattr(rt, "template_rows", None)
+        if isinstance(rt_rows, Mapping) and channel in rt_rows and rt_rows[channel] is not None:
+            self._tmpl_rows_cache[channel] = rt_rows[channel]
+            return rt_rows[channel]
         if channel == "nu14_Ar40" and getattr(rt, "template_row", None) is not None:
             self._tmpl_rows_cache[channel] = rt.template_row
             return rt.template_row
@@ -3996,6 +4210,9 @@ class Stage23RuntimeTheoryHook:
         if channel == "nu14_C12" and getattr(rt, "c12_template_row", None) is not None:
             self._tmpl_rows_cache[channel] = rt.c12_template_row
             return rt.c12_template_row
+        if channel == "nu14_p" and getattr(rt, "p_template_row", None) is not None:
+            self._tmpl_rows_cache[channel] = rt.p_template_row
+            return rt.p_template_row
         p = self.template_paths.get(channel)
         if p is None or not p.is_file():
             return None
@@ -4019,6 +4236,8 @@ class Stage23RuntimeTheoryHook:
         theta_rate_ar40: Optional[np.ndarray] = None,
         theta_rate_c12: Optional[np.ndarray] = None,
         c12_spline: Any = None,
+        theta_rate_p: Optional[np.ndarray] = None,
+        p_spline: Any = None,
         rate_shift_mode: str = "per_nucleus_spline",
     ) -> Dict[str, Any]:
         """Differentiable flat-flux ``log_sigma_b_1e38``, ``delta_b``, and ``log_sigma_flat`` for ``channel``."""
@@ -4054,7 +4273,16 @@ class Stage23RuntimeTheoryHook:
             }
 
         if channel == "nu14_C12" and hasattr(rt, "c12_energy_log_probs_and_sigma"):
-            flux_ext = make_broadband_flat_external_flux(e_lo=float(e_lo_b[0]), e_hi=float(e_hi_b[-1]), n_bins=len(e_lo_b))
+            flux_ext = make_broadband_flat_external_flux(
+                e_lo=float(e_lo_b[0]),
+                e_hi=float(e_hi_b[-1]),
+                n_bins=len(e_lo_b),
+                e_lo_bins=e_lo_b,
+                e_hi_bins=e_hi_b,
+                allow_high_e=(
+                    self.allow_high_e_beyond_9_gev and float(e_hi_b[-1]) > ENERGY_SUPPORT_HARD_MAX_GEV
+                ),
+            )
             ri = rt.c12_energy_log_probs_and_sigma(
                 flux_ext,
                 z_t,
@@ -4068,25 +4296,176 @@ class Stage23RuntimeTheoryHook:
                 "log_sigma_b": ri["log_sigma_b_1e38"].double(),
                 "delta_b": ri["delta_total_b"].double(),
                 "e_hi_grid_t": torch.as_tensor(flux_ext.e_hi, dtype=torch.float64, device=rt.device),
+                "e_mid_t": torch.as_tensor(flux_ext.e_mid, dtype=torch.float64, device=rt.device),
+                "h1": ri.get("h1"),
                 "log_sigma_flat": ri["log_sigma_tot"].double(),
                 "sigma_flat_1e38": ri["sigma_tot_1e38"].double(),
                 "flux_ext": flux_ext,
+                "basis_c12": ri.get("basis_c12"),
+                "basis_carried_ar40": ri.get("basis_carried_ar40"),
             }
 
-        # Generic multi-channel partner using native C.rate_head + C.s_head (e.g. nu12_Ar40, nu14_C12, nu-14_C12)
-        ls_2d, _ = rt.c.predict_log_sigma_tot(channel, e_mid_t[None, :], z_t[None, :])
-        ls_b = ls_2d[0].double()
-        h1 = rt.c.prefix_h1(channel, z_t[None, :])
-        if getattr(rt.c, "rate_head", None) is not None:
-            delta_b = rt.c.rate_head.delta_log_sigma(h1, e_mid_t[None, :])[0].double()
-        else:
-            delta_b = torch.zeros_like(ls_b)
+        # Apply partner rate-spline shifts to partner channels so LFU (nu14_Ar40 <-> nu12_Ar40)
+        # and Charge-Symmetry (nu14_C12 <-> nu-14_C12) never penalize nuclear rate offsets!
+        def _as_torch_theta(th_v: Any) -> Optional[Any]:
+            if th_v is None:
+                return None
+            if torch.is_tensor(th_v):
+                return th_v.to(device=rt.device, dtype=torch.float64).view(-1)
+            return torch.as_tensor(th_v, dtype=torch.float64, device=rt.device).view(-1)
+
+        def _sigma_and_delta_from_single_h1(ch_name: str, extra_shift: Any = None) -> tuple[Any, Any, Any]:
+            if hasattr(rt.c, "_log_sigma_from_h1"):
+                h1_loc = rt.c.prefix_h1(ch_name, z_t[None, :])
+                ls_2d_loc, _ = rt.c._log_sigma_from_h1(ch_name, h1_loc, e_mid_t[None, :])
+            else:
+                ls_2d_loc, _ = rt.c.predict_log_sigma_tot(ch_name, e_mid_t[None, :], z_t[None, :])
+                h1_loc = rt.c.prefix_h1(ch_name, z_t[None, :])
+            ls_b_loc = ls_2d_loc[0].double()
+            if getattr(rt.c, "rate_head", None) is not None:
+                delta_loc = rt.c.rate_head.delta_log_sigma(h1_loc, e_mid_t[None, :])[0].double()
+            else:
+                delta_loc = torch.zeros_like(ls_b_loc)
+            if extra_shift is not None:
+                ls_b_loc = ls_b_loc + extra_shift
+                delta_loc = delta_loc + extra_shift
+            return h1_loc, ls_b_loc, delta_loc
+
+        if (
+            channel == "nu12_Ar40"
+            and theta_rate_ar40 is not None
+            and getattr(rt, "rate_model", None) is not None
+        ):
+            from nutmeg.uq.external_ch_experiments import (
+                interpolate_ar40_spline_delta_to_grid,
+            )
+
+            k_ar = int(rt.rate_model.n_knots)
+            th_ar_t = _as_torch_theta(theta_rate_ar40)
+            if k_ar > 0 and th_ar_t is not None:
+                if th_ar_t.numel() != k_ar:
+                    raise ValueError(f"nu12_Ar40 theta_rate_ar40 length {int(th_ar_t.numel())} != rate_model.n_knots={k_ar}")
+                _, b_ar = interpolate_ar40_spline_delta_to_grid(
+                    rt.rate_model, np.zeros(k_ar, dtype=np.float64), e_mid
+                )
+                d_th_ar = torch.as_tensor(b_ar, dtype=torch.float64, device=rt.device) @ th_ar_t
+                h1, ls_b, delta_b = _sigma_and_delta_from_single_h1(channel, extra_shift=d_th_ar)
+                log_sig_flat = torch.logsumexp(ls_b + torch.log(de_t.clamp_min(1e-30)), dim=0) - math.log(
+                    max(de_sum, 1e-30)
+                )
+                return {
+                    "mode": "ar40_partner_rate_head",
+                    "log_sigma_b": ls_b,
+                    "delta_b": delta_b,
+                    "e_hi_grid_t": torch.as_tensor(e_hi_b, dtype=torch.float64, device=rt.device),
+                    "e_mid_t": e_mid_t,
+                    "h1": h1,
+                    "log_sigma_flat": log_sig_flat,
+                    "sigma_flat_1e38": torch.exp(log_sig_flat),
+                    "basis_ar40": b_ar,
+                }
+
+        if channel == "nu-14_C12":
+            if (
+                rate_shift_mode == "per_nucleus_spline"
+                and c12_spline is not None
+                and int(getattr(c12_spline, "n_knots", 0)) > 0
+                and theta_rate_c12 is not None
+            ):
+                th_c12_t = _as_torch_theta(theta_rate_c12)
+                k_c12_sp = int(c12_spline.n_knots)
+                if th_c12_t.numel() != k_c12_sp:
+                    raise ValueError(f"nu-14_C12 theta_rate_c12 length {int(th_c12_t.numel())} != c12_spline.n_knots={k_c12_sp}")
+                b_c12 = c12_spline.eval_basis(e_mid)
+                d_th_c12 = torch.as_tensor(b_c12, dtype=torch.float64, device=rt.device) @ th_c12_t
+                h1, ls_b, delta_b = _sigma_and_delta_from_single_h1(channel, extra_shift=d_th_c12)
+                log_sig_flat = torch.logsumexp(ls_b + torch.log(de_t.clamp_min(1e-30)), dim=0) - math.log(
+                    max(de_sum, 1e-30)
+                )
+                return {
+                    "mode": "c12_partner_rate_head",
+                    "log_sigma_b": ls_b,
+                    "delta_b": delta_b,
+                    "e_hi_grid_t": torch.as_tensor(e_hi_b, dtype=torch.float64, device=rt.device),
+                    "e_mid_t": e_mid_t,
+                    "h1": h1,
+                    "log_sigma_flat": log_sig_flat,
+                    "sigma_flat_1e38": torch.exp(log_sig_flat),
+                    "basis_c12": b_c12,
+                }
+            if (
+                rate_shift_mode == "carried_ar40_spline"
+                and theta_rate_ar40 is not None
+                and getattr(rt, "rate_model", None) is not None
+            ):
+                from nutmeg.uq.external_ch_experiments import (
+                    interpolate_ar40_spline_delta_to_grid,
+                )
+
+                k_ar = int(rt.rate_model.n_knots)
+                th_ar_t = _as_torch_theta(theta_rate_ar40)
+                if k_ar > 0 and th_ar_t is not None:
+                    if th_ar_t.numel() != k_ar:
+                        raise ValueError(f"nu-14_C12 carried theta_rate_ar40 length {int(th_ar_t.numel())} != rate_model.n_knots={k_ar}")
+                    _, b_ar = interpolate_ar40_spline_delta_to_grid(
+                        rt.rate_model, np.zeros(k_ar, dtype=np.float64), e_mid
+                    )
+                    d_th_ar = torch.as_tensor(b_ar, dtype=torch.float64, device=rt.device) @ th_ar_t
+                    h1, ls_b, delta_b = _sigma_and_delta_from_single_h1(channel, extra_shift=d_th_ar)
+                    log_sig_flat = torch.logsumexp(ls_b + torch.log(de_t.clamp_min(1e-30)), dim=0) - math.log(
+                        max(de_sum, 1e-30)
+                    )
+                    return {
+                        "mode": "ar40_partner_rate_head",
+                        "log_sigma_b": ls_b,
+                        "delta_b": delta_b,
+                        "e_hi_grid_t": torch.as_tensor(e_hi_b, dtype=torch.float64, device=rt.device),
+                        "e_mid_t": e_mid_t,
+                        "h1": h1,
+                        "log_sigma_flat": log_sig_flat,
+                        "sigma_flat_1e38": torch.exp(log_sig_flat),
+                        "basis_ar40": b_ar,
+                    }
+
+        if (
+            channel == "nu14_p"
+            and p_spline is not None
+            and int(getattr(p_spline, "n_knots", 0)) > 0
+            and theta_rate_p is not None
+        ):
+            th_p_t = _as_torch_theta(theta_rate_p)
+            k_p_sp = int(p_spline.n_knots)
+            if th_p_t is not None:
+                if th_p_t.numel() != k_p_sp:
+                    raise ValueError(f"nu14_p theta_rate_p length {int(th_p_t.numel())} != p_spline.n_knots={k_p_sp}")
+                b_p = p_spline.eval_basis(e_mid)
+                d_th_p = torch.as_tensor(b_p, dtype=torch.float64, device=rt.device) @ th_p_t
+                h1, ls_b, delta_b = _sigma_and_delta_from_single_h1(channel, extra_shift=d_th_p)
+                log_sig_flat = torch.logsumexp(ls_b + torch.log(de_t.clamp_min(1e-30)), dim=0) - math.log(
+                    max(de_sum, 1e-30)
+                )
+                return {
+                    "mode": "p_rate_head",
+                    "log_sigma_b": ls_b,
+                    "delta_b": delta_b,
+                    "e_hi_grid_t": torch.as_tensor(e_hi_b, dtype=torch.float64, device=rt.device),
+                    "e_mid_t": e_mid_t,
+                    "h1": h1,
+                    "log_sigma_flat": log_sig_flat,
+                    "sigma_flat_1e38": torch.exp(log_sig_flat),
+                    "basis_p": b_p,
+                }
+
+        # Fallback generic multi-channel partner using native C.rate_head + C.s_head
+        h1, ls_b, delta_b = _sigma_and_delta_from_single_h1(channel, extra_shift=None)
         log_sig_flat = torch.logsumexp(ls_b + torch.log(de_t.clamp_min(1e-30)), dim=0) - math.log(max(de_sum, 1e-30))
         return {
             "mode": "generic_rate_head",
             "log_sigma_b": ls_b,
             "delta_b": delta_b,
             "e_hi_grid_t": torch.as_tensor(e_hi_b, dtype=torch.float64, device=rt.device),
+            "e_mid_t": e_mid_t,
+            "h1": h1,
             "log_sigma_flat": log_sig_flat,
             "sigma_flat_1e38": torch.exp(log_sig_flat),
         }
@@ -4109,23 +4488,36 @@ class Stage23RuntimeTheoryHook:
         """Evaluate exact log p_flat(x_i | ch, z') and optional per-event z' scores for any m2_multichan channel."""
         import torch
 
-        from nutmeg.m2.kinematics import k_compile_policy, pack_k_encoded, set_lepton_chart
-        from nutmeg.m2.trainer import _to_device
+        from nutmeg.m2.fast_inference import (
+            ensure_geo_chunk_on_device,
+            exact_fp32_matmul_ctx,
+            fast_score_channel_cached,
+        )
+        from nutmeg.m2.kinematics import (
+            k_compile_policy,
+            pack_k_encoded,
+            set_lepton_chart,
+        )
 
         tbl = rt.c.reactions[channel]
         zdim = int(rt.zdim)
         ndial = int(rt.ndial)
-        lp_parts: List[np.ndarray] = []
-        ok_parts: List[np.ndarray] = []
-        sc_parts: List[np.ndarray] = []
+        lp_t_parts: List[Any] = []
+        ok_t_parts: List[Any] = []
+        g_ev_parts: List[Any] = []
+        b_ix_parts: List[Any] = []
+        n_b = int(delta_b.shape[0])
+        is_direct_rh = (
+            channel != "nu14_Ar40"
+            and getattr(getattr(rt.c, "rate_head", None), "rate_mode", "s_head_residual")
+            == "direct_log_sigma_over_e"
+        )
+        set_lepton_chart(rt.ucat, channel, rt.device)
 
-        with k_compile_policy(rt.k, eager=True):
+        with exact_fp32_matmul_ctx(), k_compile_policy(rt.k, eager=True):
             for r_sub, phys, geo in geo_chunks:
                 bsz = int(r_sub["W"].shape[0])
-                set_lepton_chart(rt.ucat, channel, rt.device)
-                phys_d = _to_device(phys, rt.device)
-                geo_d = _to_device(geo, rt.device)
-                rows_d = _to_device(r_sub, rt.device)
+                rows_d, phys_d, geo_d = ensure_geo_chunk_on_device(r_sub, phys, geo, rt.device)
                 rows_d["zp_world"] = torch.full((bsz,), -1, dtype=torch.long, device=rt.device)
                 rows_d["zp_dial"] = torch.zeros((bsz, 1, ndial), dtype=torch.float32, device=rt.device)
                 rows_d["zp_sfac"] = torch.ones((bsz,), dtype=torch.float64, device=rt.device)
@@ -4136,54 +4528,77 @@ class Stage23RuntimeTheoryHook:
                     enc = pack_k_encoded(rt.context(channel, tbl, phys_d), rows_d, rt.zmap)
                     _, k_out = rt.k.nll(enc, geo_d, aux=0.0)
                     knll = k_out["nll59"] if "nll59" in k_out else -k_out["lp_split"].sum(1)
-                    cnll, c_info = rt.c.fast_score_channel(channel, rows_d, node_worlds=None, want_mds_cache=False)
+                    cnll, c_info = fast_score_channel_cached(
+                        rt.c,
+                        channel,
+                        rows_d,
+                        geo=geo,
+                        geo_d=geo_d,
+                        r_sub=r_sub,
+                        device=rt.device,
+                        include_s_loss=(not is_direct_rh),
+                    )
                     ok = geo_d["row_ok"].bool() & torch.isfinite(knll) & torch.isfinite(cnll) & (~c_info["masked_truth"].bool())
+                    e_ev = rows_d["initial_p4"][:, 0, 0].double().contiguous()
                     lp_raw = -(knll.double() + cnll.double())
+                    if is_direct_rh:
+                        lp_raw = lp_raw + torch.log(e_ev.clamp_min(1e-12))
                     g_ev_z = (
                         torch.autograd.grad(torch.where(ok, lp_raw, torch.zeros_like(lp_raw)).sum(), z_ev)[0]
                         .squeeze(1)
                         .detach()
-                        .cpu()
                         .double()
-                        .numpy()
                     )
-                    e_ev = rows_d["initial_p4"][:, 0, 0].double()
-                    b_ix = torch.searchsorted(e_hi_grid_t, e_ev, right=False).clamp(0, int(delta_b.shape[0]) - 1)
-                    b_ix_np = b_ix.detach().cpu().numpy()
-                    ok_np = ok.detach().cpu().numpy()
-                    gz = g_ev_z.copy()
-                    if d_delta_dz is not None:
-                        gz = gz + d_delta_dz[b_ix_np]
-                    if g_lz_z is not None:
-                        gz = gz - g_lz_z[None, :]
-                    gz[~ok_np] = 0.0
-                    sc_full = np.zeros((bsz, int(d_xi)), dtype=np.float64)
-                    sc_full[:, :zdim] = gz
+                    b_ix = torch.searchsorted(e_hi_grid_t, e_ev, right=False).clamp(0, n_b - 1)
                     lp_full = torch.where(ok, lp_raw + delta_b[b_ix] - log_z_norm, torch.zeros_like(lp_raw))
-                    lp_parts.append(lp_full.detach().cpu().numpy())
-                    ok_parts.append(ok_np)
-                    sc_parts.append(sc_full)
+                    g_ev_parts.append(g_ev_z)
+                    b_ix_parts.append(b_ix)
+                    lp_t_parts.append(lp_full.detach())
+                    ok_t_parts.append(ok)
                 else:
                     with torch.no_grad():
                         rows_d["zp_free"] = z_t.view(1, 1, zdim).expand(bsz, 1, zdim)
                         enc = pack_k_encoded(rt.context(channel, tbl, phys_d), rows_d, rt.zmap)
                         _, k_out = rt.k.nll(enc, geo_d, aux=0.0)
                         knll = k_out["nll59"] if "nll59" in k_out else -k_out["lp_split"].sum(1)
-                        cnll, c_info = rt.c.fast_score_channel(channel, rows_d, node_worlds=None, want_mds_cache=False)
-                        ok = geo_d["row_ok"].bool() & torch.isfinite(knll) & torch.isfinite(cnll) & (~c_info["masked_truth"].bool())
-                        e_ev = rows_d["initial_p4"][:, 0, 0].double()
-                        b_ix = torch.searchsorted(e_hi_grid_t, e_ev, right=False).clamp(0, int(delta_b.shape[0]) - 1)
-                        lp_full = torch.where(
-                            ok, -(knll.double() + cnll.double()) + delta_b[b_ix] - log_z_norm, torch.zeros_like(knll.double())
+                        cnll, c_info = fast_score_channel_cached(
+                            rt.c,
+                            channel,
+                            rows_d,
+                            geo=geo,
+                            geo_d=geo_d,
+                            r_sub=r_sub,
+                            device=rt.device,
+                            include_s_loss=(not is_direct_rh),
                         )
-                        lp_parts.append(lp_full.detach().cpu().numpy())
-                        ok_parts.append(ok.detach().cpu().numpy())
+                        ok = geo_d["row_ok"].bool() & torch.isfinite(knll) & torch.isfinite(cnll) & (~c_info["masked_truth"].bool())
+                        e_ev = rows_d["initial_p4"][:, 0, 0].double().contiguous()
+                        b_ix = torch.searchsorted(e_hi_grid_t, e_ev, right=False).clamp(0, n_b - 1)
+                        lp_raw = -(knll.double() + cnll.double())
+                        if is_direct_rh:
+                            lp_raw = lp_raw + torch.log(e_ev.clamp_min(1e-12))
+                        lp_full = torch.where(
+                            ok, lp_raw + delta_b[b_ix] - log_z_norm, torch.zeros_like(knll.double())
+                        )
+                        lp_t_parts.append(lp_full.detach())
+                        ok_t_parts.append(ok)
 
-        return (
-            np.concatenate(lp_parts, axis=0),
-            np.concatenate(ok_parts, axis=0),
-            np.concatenate(sc_parts, axis=0) if want_z_scores else None,
-        )
+        lp_all = torch.cat(lp_t_parts, dim=0).cpu().numpy()
+        ok_all = torch.cat(ok_t_parts, dim=0).cpu().numpy()
+        if not want_z_scores:
+            return lp_all, ok_all, None
+
+        g_ev_all = torch.cat(g_ev_parts, dim=0).cpu().numpy()
+        b_ix_all = torch.cat(b_ix_parts, dim=0).cpu().numpy()
+        gz = g_ev_all.copy()
+        if d_delta_dz is not None:
+            gz = gz + d_delta_dz[b_ix_all]
+        if g_lz_z is not None:
+            gz = gz - g_lz_z[None, :]
+        gz[~ok_all] = 0.0
+        sc_full = np.zeros((int(ok_all.size), int(d_xi)), dtype=np.float64)
+        sc_full[:, :zdim] = gz
+        return lp_all, ok_all, sc_full
 
     def refresh_outer_pools(
         self,
@@ -4193,12 +4608,14 @@ class Stage23RuntimeTheoryHook:
         theta_rate_ar40: Optional[np.ndarray] = None,
         theta_rate_c12: Optional[np.ndarray] = None,
         c12_spline: Any = None,
+        theta_rate_p: Optional[np.ndarray] = None,
+        p_spline: Any = None,
         rate_shift_mode: str = "per_nucleus_spline",
         rate_cfg: Any = None,
         exp_pools: Optional[Mapping[str, Dict[str, Any]]] = None,
         seed: int = 20261206,
-        sample_chunk: int = 4096,
-        score_chunk: int = 512,
+        sample_chunk: int = 32768,
+        score_chunk: int = 2048,
     ) -> List[str]:
         """Refresh outer-round unweighted theory pools & fresh outer-anchor ``Sigma_Born`` per channel."""
         if not self.enabled or self.adapter is None:
@@ -4209,6 +4626,8 @@ class Stage23RuntimeTheoryHook:
         self._round_state.clear()
         self.adapter.pools.clear()
         self.adapter.al_state.clear()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
 
         if self.flux_mode == "exp" and exp_pools:
             for ch, ep in exp_pools.items():
@@ -4224,15 +4643,25 @@ class Stage23RuntimeTheoryHook:
                 self._round_state[ch] = dict(ep, source="exp")
             return sorted(self._round_state.keys())
 
+        allow_high_e = bool(
+            self.allow_high_e_beyond_9_gev and getattr(rt, "allow_high_e_beyond_9_gev", True)
+        )
         e_rt_lo = float(getattr(rt, "e_lo", getattr(rt, "e_lo_support", 0.11)))
-        e_rt_hi = min(float(getattr(rt, "e_hi", getattr(rt, "e_hi_support", 9.0))), ENERGY_SUPPORT_HARD_MAX_GEV)
+        e_rt_hi_raw = float(
+            getattr(rt, "e_hi", getattr(rt, "e_hi_support", 50.0 if allow_high_e else ENERGY_SUPPORT_HARD_MAX_GEV))
+        )
+        e_rt_hi = e_rt_hi_raw if allow_high_e else min(e_rt_hi_raw, ENERGY_SUPPORT_HARD_MAX_GEV)
         lo_eff = max(self.e_lo, e_rt_lo)
         hi_eff = min(self.e_hi, e_rt_hi)
         if hi_eff <= lo_eff + 0.25:
             lo_eff, hi_eff = e_rt_lo, min(e_rt_hi, 6.0)
 
-        n_bins_flat = 117
-        edges_flat = np.linspace(lo_eff, hi_eff, n_bins_flat + 1, dtype=np.float64)
+        if hi_eff > 9.5 and lo_eff < 6.0 - 1e-6:
+            edges_lo = np.linspace(lo_eff, 6.0, 80 + 1, dtype=np.float64)
+            edges_hi = np.geomspace(6.0, hi_eff, 37 + 1, dtype=np.float64)
+            edges_flat = np.concatenate([edges_lo[:-1], edges_hi])
+        else:
+            edges_flat = np.linspace(lo_eff, hi_eff, 117 + 1, dtype=np.float64)
         e_lo_flat = edges_flat[:-1]
         e_hi_flat = edges_flat[1:]
         z_t = torch.as_tensor(z_cur, dtype=torch.float32, device=rt.device)
@@ -4270,6 +4699,8 @@ class Stage23RuntimeTheoryHook:
                     theta_rate_ar40=theta_rate_ar40,
                     theta_rate_c12=theta_rate_c12,
                     c12_spline=c12_spline,
+                    theta_rate_p=theta_rate_p,
+                    p_spline=p_spline,
                     rate_shift_mode=rate_shift_mode,
                 )
 
@@ -4286,11 +4717,36 @@ class Stage23RuntimeTheoryHook:
             de_b = hi_b - lo_b
             sig_b = np.exp(np.clip(r_info["log_sigma_b"].detach().cpu().numpy(), -20.0, 20.0))
             w_b = de_b * sig_b
-            probs = w_b / max(float(np.sum(w_b)), 1e-300)
             rng = np.random.default_rng(int(seed) + 4001 * (ci + 1))
-            bi_draw = rng.choice(len(lo_b), size=int(self.pool_events), p=probs)
+            n_pool_ev = int(self.pool_events)
+            e_mid_b = 0.5 * (lo_b + hi_b)
+            lo_mask = e_mid_b < 6.0
+            hi_mask = ~lo_mask
+            w0_strat: Optional[np.ndarray] = None
+            log_p_over_q: Optional[np.ndarray] = None
+            if hi_eff > 9.5 and bool(np.any(lo_mask)) and bool(np.any(hi_mask)):
+                n_lo_ev = n_pool_ev // 2
+                n_hi_ev = n_pool_ev - n_lo_ev
+                w_tot = max(float(np.sum(w_b)), 1e-300)
+                w_lo_sum = max(float(np.sum(w_b[lo_mask])), 1e-300)
+                w_hi_sum = max(float(np.sum(w_b[hi_mask])), 1e-300)
+                idx_lo = np.flatnonzero(lo_mask)
+                idx_hi = np.flatnonzero(hi_mask)
+                bi_lo = rng.choice(idx_lo, size=n_lo_ev, p=w_b[lo_mask] / w_lo_sum)
+                bi_hi = rng.choice(idx_hi, size=n_hi_ev, p=w_b[hi_mask] / w_hi_sum)
+                bi_all = np.concatenate([bi_lo, bi_hi])
+                r_lo = (w_lo_sum / w_tot) / (float(n_lo_ev) / float(n_pool_ev))
+                r_hi = (w_hi_sum / w_tot) / (float(n_hi_ev) / float(n_pool_ev))
+                r_all = np.concatenate([np.full(n_lo_ev, r_lo), np.full(n_hi_ev, r_hi)])
+                perm = rng.permutation(n_pool_ev)
+                bi_draw = bi_all[perm]
+                w0_strat = r_all[perm]
+                log_p_over_q = np.log(np.maximum(w0_strat, 1e-300))
+            else:
+                probs = w_b / max(float(np.sum(w_b)), 1e-300)
+                bi_draw = rng.choice(len(lo_b), size=n_pool_ev, p=probs)
             e_draws = np.clip(
-                lo_b[bi_draw] + rng.uniform(0.0, 1.0, size=int(self.pool_events)) * de_b[bi_draw],
+                lo_b[bi_draw] + rng.uniform(0.0, 1.0, size=n_pool_ev) * de_b[bi_draw],
                 e_rt_lo + 1e-5,
                 e_rt_hi - 1e-5,
             )
@@ -4308,9 +4764,16 @@ class Stage23RuntimeTheoryHook:
             )
             e_val = smp["initial_p4"][:, 0, 0]
             kin = extract_multichan_kinematics(smp["pdg"], smp["p4_lab"], smp["slot_mask"], e_val, ch)
-            flux_ch = FluxSpec.flat(float(lo_b[0]), float(hi_b[-1]), name=f"broadband_flat_{ch}")
+            flux_ch = FluxSpec.flat(
+                float(lo_b[0]),
+                float(hi_b[-1]),
+                name=f"broadband_flat_{ch}",
+                allow_high_e=allow_high_e,
+            )
             if hasattr(rt, "build_pool_geometry_chunks_channel"):
                 geo_ch = rt.build_pool_geometry_chunks_channel(ch, smp["scoring_rows"], chunk=int(score_chunk))
+            elif hasattr(rt, "build_pool_geometry_chunks") and "channel" in inspect.signature(rt.build_pool_geometry_chunks).parameters:
+                geo_ch = rt.build_pool_geometry_chunks(ch, smp["scoring_rows"], chunk=int(score_chunk))
             elif ch == "nu14_Ar40" and hasattr(rt, "build_pool_geometry_chunks"):
                 geo_ch = rt.build_pool_geometry_chunks(smp["scoring_rows"], chunk=int(score_chunk))
             else:
@@ -4327,14 +4790,29 @@ class Stage23RuntimeTheoryHook:
                 log_z_norm=r_info["log_sigma_flat"].detach(),
                 want_z_scores=False,
             )
+            if log_p_over_q is not None:
+                if "kept_indices" in smp:
+                    kept = np.asarray(smp["kept_indices"], dtype=np.int64)
+                    if kept.ndim != 1 or len(kept) != len(lp0):
+                        raise ValueError(
+                            f"Stratified broadband kept_indices shape mismatch ({kept.shape} vs {len(lp0)})"
+                        )
+                    w0_strat = w0_strat[kept]
+                    log_p_over_q = log_p_over_q[kept]
+                elif len(lp0) != len(log_p_over_q):
+                    raise ValueError(
+                        f"Stratified broadband pool size mismatch ({len(lp0)} vs {len(log_p_over_q)}) without smp['kept_indices']"
+                    )
+            logq_anchor = (lp0 - log_p_over_q) if log_p_over_q is not None else lp0
             self.adapter.register_outer_pool(
                 ch,
                 kin,
                 flux_ch,
-                lp0,
+                logq_anchor,
                 ok0,
                 sig_anchor,
                 min_cell_events=self.min_cell_events,
+                w0_prior=w0_strat,
             )
             self._round_state[ch] = {
                 "source": "broadband",
@@ -4343,7 +4821,7 @@ class Stage23RuntimeTheoryHook:
                 "flux": flux_ch,
                 "e_lo_b": lo_b,
                 "e_hi_b": hi_b,
-                "logq": lp0,
+                "logq": logq_anchor,
                 "ok0": ok0,
                 "sigma_tot_anchor": sig_anchor,
             }
@@ -4355,20 +4833,38 @@ class Stage23RuntimeTheoryHook:
         channel: str,
         rows_dict: Mapping[str, Any],
         *,
-        chunk: int = 512,
+        chunk: int = 2048,
+        max_score_slots: int = 131_072,
     ) -> List[Tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any]]]:
         import bld63
         import torch
 
+        from nutmeg.m2.fast_inference import (
+            DEFAULT_GEO_VRAM_RESERVE_GIB,
+            maybe_move_geo_chunk_to_device,
+        )
         from nutmeg.m2.kinematics import k_geometry_multichan, set_lepton_chart
 
         n_tot = int(rows_dict["W"].shape[0])
         proxy_tbl = rt.ucat["proxy_class"].long()
         chunks: List[Tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any]]] = []
-        for off in range(0, n_tot, int(chunk)):
+        slot_counts = rows_dict["slot_mask"].sum(1).long()
+        move_gpu = bool(getattr(rt, "geo_on_gpu", True)) and str(getattr(rt, "device", "cpu")).startswith("cuda")
+        reserve_gib = float(getattr(rt, "geo_vram_reserve_gib", DEFAULT_GEO_VRAM_RESERVE_GIB))
+        off = 0
+        while off < n_tot:
             hi = min(off + int(chunk), n_tot)
+            if int(max_score_slots) > 0 and hi - off > 1:
+                m_sub = int(slot_counts[off:hi].max().item())
+                if (hi - off) * m_sub > int(max_score_slots):
+                    hi = max(off + 1, off + int(max_score_slots) // max(m_sub, 1))
+                    # Re-check exact max over shrunk slice so (hi-off)*m_exact <= max_score_slots holds
+                    m_sub = int(slot_counts[off:hi].max().item())
+                    if (hi - off) * m_sub > int(max_score_slots):
+                        hi = max(off + 1, off + int(max_score_slots) // max(m_sub, 1))
             r_sub = {k: v[off:hi] for k, v in rows_dict.items()}
-            b = hi - off
+            off = hi
+            b = int(r_sub["W"].shape[0])
             if "c63_perm" in r_sub and "p_c63" in r_sub:
                 mb = int(r_sub["slot_mask"].sum(1).max())
                 set_lepton_chart(rt.ucat, channel, "cpu")
@@ -4408,7 +4904,14 @@ class Stage23RuntimeTheoryHook:
                 phys, geo = k_geometry_multichan(
                     rt.k_trainer, rt.ucat, channel, r_sub, 0, parsed_proxy=proxy_r
                 )
-            chunks.append((r_sub, phys, geo))
+            chunk_item = (r_sub, phys, geo)
+            if move_gpu:
+                chunk_item, moved = maybe_move_geo_chunk_to_device(
+                    r_sub, phys, geo, rt.device, reserve_gib=reserve_gib
+                )
+                if not moved:
+                    move_gpu = False
+            chunks.append(chunk_item)
         return chunks
 
     def _eval_all_channels(
@@ -4419,6 +4922,40 @@ class Stage23RuntimeTheoryHook:
         theta_rate_ar40: Optional[np.ndarray] = None,
         theta_rate_c12: Optional[np.ndarray] = None,
         c12_spline: Any = None,
+        theta_rate_p: Optional[np.ndarray] = None,
+        p_spline: Any = None,
+        rate_shift_mode: str = "per_nucleus_spline",
+        rate_cfg: Any = None,
+        want_scores: bool = False,
+        d_xi: int = 16,
+    ) -> Dict[str, Any]:
+        from nutmeg.m2.fast_inference import exact_fp32_matmul_ctx
+
+        with exact_fp32_matmul_ctx():
+            return self._eval_all_channels_impl(
+                rt,
+                z_cur,
+                theta_rate_ar40=theta_rate_ar40,
+                theta_rate_c12=theta_rate_c12,
+                c12_spline=c12_spline,
+                theta_rate_p=theta_rate_p,
+                p_spline=p_spline,
+                rate_shift_mode=rate_shift_mode,
+                rate_cfg=rate_cfg,
+                want_scores=want_scores,
+                d_xi=d_xi,
+            )
+
+    def _eval_all_channels_impl(
+        self,
+        rt: Any,
+        z_cur: np.ndarray,
+        *,
+        theta_rate_ar40: Optional[np.ndarray] = None,
+        theta_rate_c12: Optional[np.ndarray] = None,
+        c12_spline: Any = None,
+        theta_rate_p: Optional[np.ndarray] = None,
+        p_spline: Any = None,
         rate_shift_mode: str = "per_nucleus_spline",
         rate_cfg: Any = None,
         want_scores: bool = False,
@@ -4446,6 +4983,8 @@ class Stage23RuntimeTheoryHook:
                         theta_rate_ar40=theta_rate_ar40,
                         theta_rate_c12=theta_rate_c12,
                         c12_spline=c12_spline,
+                        theta_rate_p=theta_rate_p,
+                        p_spline=p_spline,
                         rate_shift_mode=rate_shift_mode,
                     )
                 lp, ok, _ = self._eval_generic_channel_chunks(
@@ -4475,6 +5014,11 @@ class Stage23RuntimeTheoryHook:
                 if (theta_rate_c12 is not None and len(theta_rate_c12) > 0)
                 else None
             )
+            th_p_g = (
+                torch.as_tensor(theta_rate_p, dtype=torch.float64, device=rt.device).clone().detach().requires_grad_(True)
+                if (theta_rate_p is not None and len(theta_rate_p) > 0)
+                else None
+            )
             r_info = self._channel_flat_rate_info_torch(
                 rt,
                 ch,
@@ -4484,11 +5028,18 @@ class Stage23RuntimeTheoryHook:
                 theta_rate_ar40=th_ar_g,
                 theta_rate_c12=th_c12_g,
                 c12_spline=c12_spline,
+                theta_rate_p=th_p_g,
+                p_spline=p_spline,
                 rate_shift_mode=rate_shift_mode,
             )
             sig_by_ch[ch] = float(r_info["sigma_flat_1e38"].item())
             ls_flat = r_info["log_sigma_flat"]
-            req_vars = [z_g] + ([th_ar_g] if th_ar_g is not None else []) + ([th_c12_g] if th_c12_g is not None else [])
+            req_vars = (
+                [z_g]
+                + ([th_ar_g] if th_ar_g is not None else [])
+                + ([th_c12_g] if th_c12_g is not None else [])
+                + ([th_p_g] if th_p_g is not None else [])
+            )
             grads_flat = torch.autograd.grad(ls_flat, req_vars, retain_graph=True, allow_unused=True)
             g_ls_z = (
                 np.zeros(zdim, dtype=np.float64)
@@ -4500,6 +5051,7 @@ class Stage23RuntimeTheoryHook:
             idx_v = 1
             g_ls_ar = None
             g_ls_c12 = None
+            g_ls_p = None
             if th_ar_g is not None:
                 g_ls_ar = (
                     np.zeros(len(theta_rate_ar40), dtype=np.float64)
@@ -4517,8 +5069,18 @@ class Stage23RuntimeTheoryHook:
                     if grads_flat[idx_v] is None
                     else grads_flat[idx_v].detach().cpu().double().numpy().reshape(-1)
                 )
+                idx_v += 1
                 if rate_cfg is not None:
                     dls_xi[rate_cfg.slice_c12] = g_ls_c12
+            if th_p_g is not None:
+                g_ls_p = (
+                    np.zeros(len(theta_rate_p), dtype=np.float64)
+                    if grads_flat[idx_v] is None
+                    else grads_flat[idx_v].detach().cpu().double().numpy().reshape(-1)
+                )
+                idx_v += 1
+                if rate_cfg is not None and getattr(rate_cfg, "k_p", 0) > 0:
+                    dls_xi[rate_cfg.slice_p] = g_ls_p
             dls_by_ch[ch] = dls_xi
 
             # Per-bin d(delta_b)/dz (and d/dtheta_rate for Ar40 / C12)
@@ -4537,7 +5099,31 @@ class Stage23RuntimeTheoryHook:
                 d_delta_dth_ar = np.asarray(off_d["d_delta_dtheta_rate"], dtype=np.float64)
             else:
                 d_delta_dth_ar = None
-                if delta_b.requires_grad:
+                rh = getattr(rt.c, "rate_head", None)
+                h1_g = r_info.get("h1")
+                e_mid_g_t = r_info.get("e_mid_t")
+                if (
+                    delta_b.requires_grad
+                    and rh is not None
+                    and hasattr(rh, "eval_b_perp")
+                    and hasattr(rh, "rate_knots")
+                    and h1_g is not None
+                    and e_mid_g_t is not None
+                ):
+                    delta_i_g, theta_sh_g = rh(h1_g)
+                    rh_raw = torch.cat([delta_i_g.unsqueeze(-1), theta_sh_g], dim=-1).double()[0]
+                    k_rh = int(rh_raw.numel())
+                    d_rh_raw_dz = np.zeros((k_rh, zdim), dtype=np.float64)
+                    for j_rh in range(k_rh):
+                        gj_rh = torch.autograd.grad(
+                            rh_raw[j_rh], z_g, retain_graph=(j_rh + 1 < k_rh), allow_unused=True
+                        )[0]
+                        if gj_rh is not None:
+                            d_rh_raw_dz[j_rh, :] = gj_rh.detach().cpu().double().numpy().reshape(zdim)
+                    b_perp_np = rh.eval_b_perp(e_mid_g_t).detach().cpu().double().numpy()
+                    b_full_rh = np.concatenate([np.ones((n_b, 1), dtype=np.float64), b_perp_np], axis=1)
+                    d_delta_dz = b_full_rh @ d_rh_raw_dz
+                elif delta_b.requires_grad:
                     for bi_i in range(n_b):
                         gb_i = torch.autograd.grad(delta_b[bi_i], z_g, retain_graph=(bi_i + 1 < n_b), allow_unused=True)[0]
                         if gb_i is not None:
@@ -4557,24 +5143,44 @@ class Stage23RuntimeTheoryHook:
                 d_xi=int(d_xi),
             )
             assert sc_z is not None
-            # Add theta_rate_ar40 / theta_rate_c12 score columns for active rate-shifted channels
-            if r_info["mode"] == "ar40_bnb_grid" and d_delta_dth_ar is not None and g_ls_ar is not None and len(g_ls_ar) > 0:
-                e_all = np.concatenate([r_sub["initial_p4"][:, 0, 0].detach().cpu().double().numpy() for r_sub, _, _ in st["geo"]], axis=0)
+            # Add theta_rate_ar40 / theta_rate_c12 score columns using exact piecewise bin basis
+            def _bin_indices_all() -> np.ndarray:
+                e_all = np.concatenate(
+                    [r_sub["initial_p4"][:, 0, 0].detach().cpu().double().numpy() for r_sub, _, _ in st["geo"]],
+                    axis=0,
+                )
                 e_hi_np = r_info["e_hi_grid_t"].detach().cpu().numpy()
-                b_ix_np = np.clip(np.searchsorted(e_hi_np, e_all, side="left"), 0, n_b - 1)
-                g_th_ev = d_delta_dth_ar[b_ix_np] - g_ls_ar[None, :]
-                g_th_ev[~ok] = 0.0
-                if rate_cfg is not None:
-                    sc_z[:, rate_cfg.slice_ar40] = g_th_ev
-                else:
-                    sc_z[:, zdim : zdim + len(g_ls_ar)] = g_th_ev
-            elif r_info["mode"] == "c12_runtime" and c12_spline is not None and g_ls_c12 is not None and len(g_ls_c12) > 0:
-                e_all = np.concatenate([r_sub["initial_p4"][:, 0, 0].detach().cpu().double().numpy() for r_sub, _, _ in st["geo"]], axis=0)
-                b_c12_ev = c12_spline.eval_basis(e_all)
-                g_th_c = b_c12_ev - g_ls_c12[None, :]
-                g_th_c[~ok] = 0.0
-                if rate_cfg is not None:
-                    sc_z[:, rate_cfg.slice_c12] = g_th_c
+                return np.clip(np.searchsorted(e_hi_np, e_all, side="left"), 0, n_b - 1)
+
+            def _assign_rate_scores(basis_bins: Optional[np.ndarray], g_ls: Optional[np.ndarray], sl: Optional[slice], z_off: int) -> None:
+                if basis_bins is None or g_ls is None or len(g_ls) == 0:
+                    return
+                g_th = np.asarray(basis_bins, dtype=np.float64)[_bin_indices_all()] - g_ls[None, :]
+                g_th[~ok] = 0.0
+                if rate_cfg is not None and sl is not None:
+                    sc_z[:, sl] = g_th
+                elif sl == (None if rate_cfg is None else rate_cfg.slice_ar40) or rate_cfg is None:
+                    sc_z[:, z_off : z_off + len(g_ls)] = g_th
+
+            mode_ch = r_info["mode"]
+            if mode_ch == "ar40_bnb_grid" and d_delta_dth_ar is not None:
+                _assign_rate_scores(d_delta_dth_ar, g_ls_ar, None if rate_cfg is None else rate_cfg.slice_ar40, zdim)
+            elif mode_ch == "c12_runtime":
+                if rate_shift_mode == "per_nucleus_spline":
+                    _assign_rate_scores(r_info.get("basis_c12"), g_ls_c12, None if rate_cfg is None else rate_cfg.slice_c12, zdim)
+                elif rate_shift_mode == "carried_ar40_spline":
+                    _assign_rate_scores(r_info.get("basis_carried_ar40"), g_ls_ar, None if rate_cfg is None else rate_cfg.slice_ar40, zdim)
+            elif mode_ch == "ar40_partner_rate_head":
+                _assign_rate_scores(r_info.get("basis_ar40"), g_ls_ar, None if rate_cfg is None else rate_cfg.slice_ar40, zdim)
+            elif mode_ch == "c12_partner_rate_head":
+                _assign_rate_scores(r_info.get("basis_c12"), g_ls_c12, None if rate_cfg is None else rate_cfg.slice_c12, zdim)
+            elif mode_ch == "p_rate_head":
+                _assign_rate_scores(
+                    r_info.get("basis_p"),
+                    g_ls_p,
+                    None if (rate_cfg is None or getattr(rate_cfg, "k_p", 0) <= 0) else rate_cfg.slice_p,
+                    zdim,
+                )
 
             logp_by_ch[ch] = lp
             ok_by_ch[ch] = ok & st["ok0"]
@@ -4596,6 +5202,8 @@ class Stage23RuntimeTheoryHook:
         theta_rate_ar40: Optional[np.ndarray] = None,
         theta_rate_c12: Optional[np.ndarray] = None,
         c12_spline: Any = None,
+        theta_rate_p: Optional[np.ndarray] = None,
+        p_spline: Any = None,
         rate_shift_mode: str = "per_nucleus_spline",
         rate_cfg: Any = None,
         d_xi: int = 16,
@@ -4609,6 +5217,8 @@ class Stage23RuntimeTheoryHook:
             theta_rate_ar40=theta_rate_ar40,
             theta_rate_c12=theta_rate_c12,
             c12_spline=c12_spline,
+            theta_rate_p=theta_rate_p,
+            p_spline=p_spline,
             rate_shift_mode=rate_shift_mode,
             rate_cfg=rate_cfg,
             want_scores=True,
@@ -4632,6 +5242,8 @@ class Stage23RuntimeTheoryHook:
         theta_rate_ar40: Optional[np.ndarray] = None,
         theta_rate_c12: Optional[np.ndarray] = None,
         c12_spline: Any = None,
+        theta_rate_p: Optional[np.ndarray] = None,
+        p_spline: Any = None,
         rate_shift_mode: str = "per_nucleus_spline",
         rate_cfg: Any = None,
     ) -> Dict[str, Any]:
@@ -4644,6 +5256,8 @@ class Stage23RuntimeTheoryHook:
             theta_rate_ar40=theta_rate_ar40,
             theta_rate_c12=theta_rate_c12,
             c12_spline=c12_spline,
+            theta_rate_p=theta_rate_p,
+            p_spline=p_spline,
             rate_shift_mode=rate_shift_mode,
             rate_cfg=rate_cfg,
             want_scores=False,
@@ -4670,6 +5284,8 @@ class Stage23RuntimeTheoryHook:
         theta_rate_ar40: Optional[np.ndarray] = None,
         theta_rate_c12: Optional[np.ndarray] = None,
         c12_spline: Any = None,
+        theta_rate_p: Optional[np.ndarray] = None,
+        p_spline: Any = None,
         rate_shift_mode: str = "per_nucleus_spline",
         rate_cfg: Any = None,
         k_params_subset: Optional[Sequence[Any]] = None,
@@ -4679,8 +5295,16 @@ class Stage23RuntimeTheoryHook:
             return {"penalty_total": 0.0, "diagnostics": {}}
         import torch
 
-        from nutmeg.m2.kinematics import k_compile_policy, pack_k_encoded, set_lepton_chart
-        from nutmeg.m2.trainer import _to_device
+        from nutmeg.m2.fast_inference import (
+            ensure_geo_chunk_on_device,
+            exact_fp32_matmul_ctx,
+            fast_score_channel_cached,
+        )
+        from nutmeg.m2.kinematics import (
+            k_compile_policy,
+            pack_k_encoded,
+            set_lepton_chart,
+        )
 
         ev = self._eval_all_channels(
             rt,
@@ -4688,6 +5312,8 @@ class Stage23RuntimeTheoryHook:
             theta_rate_ar40=theta_rate_ar40,
             theta_rate_c12=theta_rate_c12,
             c12_spline=c12_spline,
+            theta_rate_p=theta_rate_p,
+            p_spline=p_spline,
             rate_shift_mode=rate_shift_mode,
             rate_cfg=rate_cfg,
             want_scores=False,
@@ -4705,13 +5331,21 @@ class Stage23RuntimeTheoryHook:
         z_t = torch.as_tensor(z_cur, dtype=torch.float32, device=rt.device)
         zdim = int(rt.zdim)
         ndial = int(rt.ndial)
+        rh = getattr(rt.c, "rate_head", None)
+        can_hoist_rh = (rh is not None) and hasattr(rh, "eval_b_perp") and hasattr(rh, "n_shape")
+        # Guarantee rt.c.rate_head never receives theory gradients even if caller passed it in neural_params
+        rh_params = list(rh.parameters()) if (rh is not None and hasattr(rh, "parameters")) else []
+        rh_was_req = [bool(p.requires_grad) for p in rh_params]
+        for p_ in rh_params:
+            if p_.requires_grad:
+                p_.requires_grad_(False)
         block_k = ("kinematics" not in res["neural_backprop_modules"]) and (k_params_subset is not None)
         k_was_req = [bool(p.requires_grad) for p in (k_params_subset or ())]
         if block_k:
             for p_ in k_params_subset or ():
                 p_.requires_grad_(False)
         try:
-            with k_compile_policy(rt.k, eager=True):
+            with exact_fp32_matmul_ctx(), k_compile_policy(rt.k, eager=True):
                 for ch, st in self._round_state.items():
                     c_lsig = float(res["c_log_sigma_by_ch"].get(ch, 0.0))
                     if abs(c_lsig) > 0.0:
@@ -4724,6 +5358,8 @@ class Stage23RuntimeTheoryHook:
                             theta_rate_ar40=theta_rate_ar40,
                             theta_rate_c12=theta_rate_c12,
                             c12_spline=c12_spline,
+                            theta_rate_p=theta_rate_p,
+                            p_spline=p_spline,
                             rate_shift_mode=rate_shift_mode,
                         )
                         if r_live["log_sigma_flat"].requires_grad:
@@ -4733,17 +5369,30 @@ class Stage23RuntimeTheoryHook:
                     if c_ev is None or float(np.max(np.abs(c_ev))) == 0.0:
                         continue
                     tbl = rt.c.reactions[ch]
+                    set_lepton_chart(rt.ucat, ch, rt.device)
+                    need_rh_ev = ch != "nu14_Ar40" and rh is not None
+                    if need_rh_ev:
+                        e_lo_arr = np.asarray(
+                            st["e_lo_b"] if "e_lo_b" in st else st["flux"].e_lo,
+                            dtype=np.float64,
+                        )
+                        e_hi_arr = np.asarray(
+                            st["e_hi_b"] if "e_hi_b" in st else st["flux"].e_hi,
+                            dtype=np.float64,
+                        )
+                        e_hi_grid_t = torch.as_tensor(e_hi_arr, dtype=torch.float64, device=rt.device)
+                        e_mid_b_t = torch.as_tensor(0.5 * (e_lo_arr + e_hi_arr), dtype=torch.float64, device=rt.device)
+                        n_b_rh = int(e_mid_b_t.numel())
+                        w_bin_rh = torch.zeros((n_b_rh,), dtype=torch.float64, device=rt.device)
                     off_ev = 0
                     for r_sub, phys, geo in st["geo"]:
                         bsz = int(r_sub["W"].shape[0])
-                        c_ck = torch.as_tensor(c_ev[off_ev : off_ev + bsz], dtype=torch.float64, device=rt.device)
+                        c_slice = c_ev[off_ev : off_ev + bsz]
                         off_ev += bsz
-                        if float(c_ck.abs().max().item()) == 0.0:
+                        if not np.any(c_slice != 0.0):
                             continue
-                        set_lepton_chart(rt.ucat, ch, rt.device)
-                        phys_d = _to_device(phys, rt.device)
-                        geo_d = _to_device(geo, rt.device)
-                        rows_d = _to_device(r_sub, rt.device)
+                        c_ck = torch.as_tensor(c_slice, dtype=torch.float64, device=rt.device)
+                        rows_d, phys_d, geo_d = ensure_geo_chunk_on_device(r_sub, phys, geo, rt.device)
                         rows_d["zp_world"] = torch.full((bsz,), -1, dtype=torch.long, device=rt.device)
                         rows_d["zp_dial"] = torch.zeros((bsz, 1, ndial), dtype=torch.float32, device=rt.device)
                         rows_d["zp_free"] = z_t.view(1, 1, zdim).expand(bsz, 1, zdim)
@@ -4751,17 +5400,56 @@ class Stage23RuntimeTheoryHook:
                         enc = pack_k_encoded(rt.context(ch, tbl, phys_d), rows_d, rt.zmap)
                         _, k_out = rt.k.nll(enc, geo_d, aux=0.0)
                         knll = k_out["nll59"] if "nll59" in k_out else -k_out["lp_split"].sum(1)
-                        cnll, c_info = rt.c.fast_score_channel(ch, rows_d, node_worlds=None, want_mds_cache=False)
+                        is_direct_rh = (
+                            ch != "nu14_Ar40"
+                            and getattr(rh, "rate_mode", "s_head_residual") == "direct_log_sigma_over_e"
+                        )
+                        cnll, c_info = fast_score_channel_cached(
+                            rt.c,
+                            ch,
+                            rows_d,
+                            geo=geo,
+                            geo_d=geo_d,
+                            r_sub=r_sub,
+                            device=rt.device,
+                            include_s_loss=(not is_direct_rh),
+                            capture_prep=False,
+                        )
                         ok = geo_d["row_ok"].bool() & torch.isfinite(knll) & torch.isfinite(cnll) & (~c_info["masked_truth"].bool())
                         lp = -(knll.double() + cnll.double())
-                        if ch != "nu14_Ar40" and getattr(rt.c, "rate_head", None) is not None:
-                            h1_l = rt.c.prefix_h1(ch, z_t[None, :])
-                            e_ev = rows_d["initial_p4"][:, 0, 0].double()
-                            lp = lp + rt.c.rate_head.delta_log_sigma(h1_l, e_ev[None, :])[0].double()
-                        surr = (torch.where(ok, c_ck, torch.zeros_like(c_ck)) * lp).sum()
+                        w_ok = torch.where(ok, c_ck, torch.zeros_like(c_ck))
+                        if need_rh_ev:
+                            e_ev = rows_d["initial_p4"][:, 0, 0].double().contiguous()
+                            if is_direct_rh:
+                                lp = lp + torch.log(e_ev.clamp_min(1e-12))
+                            b_ix = torch.searchsorted(e_hi_grid_t, e_ev, right=False).clamp(0, n_b_rh - 1)
+                            with torch.no_grad():
+                                w_bin_rh.scatter_add_(0, b_ix, w_ok)
+                        surr = (w_ok * lp).sum()
                         if surr.requires_grad:
                             surr.backward()
+
+                    if need_rh_ev and float(w_bin_rh.abs().max().item()) > 0.0:
+                        if can_hoist_rh:
+                            n_sh = int(rh.n_shape)
+                            w_sum_0 = w_bin_rh.sum()
+                            h1_l = rt.c.prefix_h1(ch, z_t[None, :])
+                            di_l, th_l = rh(h1_l)
+                            sur_rh = w_sum_0 * (rh.log_i_ref.to(di_l.device) + di_l.double()[0])
+                            if n_sh > 0:
+                                w_bperp = (w_bin_rh[:, None] * rh.eval_b_perp(e_mid_b_t).double()).sum(dim=0)
+                                sur_rh = sur_rh + (w_bperp * th_l.double()[0]).sum()
+                            if sur_rh.requires_grad:
+                                sur_rh.backward()
+                        else:
+                            h1_l = rt.c.prefix_h1(ch, z_t[None, :])
+                            delta_b_l = rh.delta_log_sigma(h1_l, e_mid_b_t[None, :])[0].double()
+                            sur_rh = (w_bin_rh * delta_b_l).sum()
+                            if sur_rh.requires_grad:
+                                sur_rh.backward()
         finally:
+            for p_, rq in zip(rh_params, rh_was_req):
+                p_.requires_grad_(rq)
             if block_k:
                 for p_, rq in zip(k_params_subset or (), k_was_req):
                     p_.requires_grad_(rq)

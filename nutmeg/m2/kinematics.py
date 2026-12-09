@@ -16,6 +16,13 @@ import torch.nn.functional as F
 from torch import nn
 
 from .channels import CHANNELS, compute_closure_rank, lepton_family_codes
+from .qmax import (
+    DEFAULT_QMAX,
+    install_k_qmax,
+    patch_k_model_qmax_heads,
+    validate_qmax,
+    verify_k_model_qmax,
+)
 from .slot_cap import (
     DEFAULT_SLOT_CAP,
     install_k_data_slot_cap,
@@ -395,8 +402,9 @@ def build_multichan_k(
     compile_k: bool = True,
     k_backbone: str = "base",
     slot_cap: int = DEFAULT_SLOT_CAP,
+    qmax: float = DEFAULT_QMAX,
 ):
-    """Build K91 + ZScalar + optional TargetedLargeTrunk90 + slot_cap (33/64/120) + M2_FAST_TIER=exact."""
+    """Build K91 + ZScalar + optional TargetedLargeTrunk90 + slot_cap (33/64/120) + qmax + M2_FAST_TIER=exact."""
     import cfg62
     import cfg63
     import cfg65
@@ -414,6 +422,7 @@ def build_multichan_k(
         from nutmeg.m2.fast.config import M2FastConfig
 
     cap = validate_slot_cap(slot_cap)
+    qmax_val = validate_qmax(qmax)
     if k_backbone not in K_BACKBONE_SPECS:
         raise ValueError(f"Unknown k_backbone={k_backbone!r}; expected one of {sorted(K_BACKBONE_SPECS)}")
     spec = K_BACKBONE_SPECS[k_backbone]
@@ -426,6 +435,7 @@ def build_multichan_k(
     cfg62.install(trainer.C)
     cfg63.install(trainer.C)
     cfg65.install(trainer.C)
+    install_k_qmax(qmax_val)
     install_k_data_slot_cap(cap)
     patch_fastsc_stream(trainer.FS, cap)
 
@@ -437,6 +447,8 @@ def build_multichan_k(
     model, loaded = trainer.build_model(shape, width=2, depth=2, seed=seed, warm=False)
     if loaded or not hasattr(model, "chart91_tag"):
         raise ValueError("Expected fresh scratch K91 model")
+    patch_k_model_qmax_heads(model, qmax_val)
+    verify_k_model_qmax(model, qmax_val)
     cfg62.attach_species(model, dev)
     stab70.install(
         model,
@@ -561,6 +573,11 @@ def build_multichan_k(
             return inner_enc_fwd(*a, **kw)
 
         model.encoder.forward = _enc_with_trunk_z
+
+    if device.type == "cuda":
+        from .fast_inference import install_fast_m2_k_sample
+
+        install_fast_m2_k_sample(device)
 
     return model, trainer
 

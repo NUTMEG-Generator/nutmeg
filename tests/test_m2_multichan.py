@@ -641,5 +641,49 @@ def test_mono_stratified_applies_to_val_and_caps_window(tmp_path):
     assert 6.5 not in all_e
 
 
+def test_validate_m2_physics_guards_zero_momentum_proton_angles():
+    import sys
+    from pathlib import Path
+
+    import numpy as np
+
+    scripts_dir = str(Path(__file__).resolve().parents[1] / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    from validate_m2_multichan_physics import extract_observables
+
+    # Event 0: antineutrino CC0pi + 1 literal zero-KE proton at rest (|p|=0) -> cos_p1 & delta_phi_T MUST be NaN
+    # Event 1: antineutrino CC0pi + 1 moving proton along +z -> cos_p1 == +1.0
+    m_p = 0.938272
+    m_mu = 0.105658
+    initial_p4 = np.array(
+        [
+            [[2.0, 0.0, 0.0, 2.0], [14.895, 0.0, 0.0, 0.0]],
+            [[2.0, 0.0, 0.0, 2.0], [14.895, 0.0, 0.0, 0.0]],
+        ],
+        dtype=np.float64,
+    )
+    e_mu = float(np.sqrt(1.5**2 + 0.2**2 + m_mu**2))
+    p_p_mv = 0.4
+    e_p_mv = float(np.sqrt(p_p_mv**2 + m_p**2))
+    p4_lab = np.array(
+        [
+            [[e_mu, 0.2, 0.0, 1.5], [m_p, 0.0, 0.0, 0.0]],
+            [[e_mu, 0.2, 0.0, 1.5], [e_p_mv, 0.0, 0.0, p_p_mv]],
+        ],
+        dtype=np.float64,
+    )
+    pdg = np.array([[-13, 2212], [-13, 2212]], dtype=np.int64)
+    slot_mask = np.array([[True, True], [True, True]], dtype=bool)
+    obs = extract_observables(
+        p4_lab, pdg, slot_mask, initial_p4, cc_lep_pdg=-13, nc_lep_pdg=-14, target_mass=14.895
+    )
+    assert np.isfinite(obs["p_p1"][0]) and obs["p_p1"][0] == 0.0
+    assert np.isnan(obs["cos_p1"][0]), f"Zero-momentum proton should yield NaN cos_p1, got {obs['cos_p1'][0]}"
+    assert np.isnan(obs["delta_phi_T"][0]), f"Zero-momentum proton should yield NaN delta_phi_T, got {obs['delta_phi_T'][0]}"
+    assert np.isclose(obs["cos_p1"][1], 1.0, atol=1e-6)
+
+
+
 
 

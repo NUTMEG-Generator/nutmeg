@@ -581,15 +581,23 @@ def test_mode_a_rho0_zero_cross_cov_and_shift_invariant_tension_closure():
         tn0["delta_chi2_reg"], abs=1e-10
     )
 
-    # 3. Injected strong cross-experiment tension -> MUST detect and inflate T1!
+    # 3. Injected strong cross-experiment tension -> post-hoc dataset_tension MUST detect it,
+    #    while blind T1 inflation MUST remain causal (inactive without causal tension_train)!
     prob_t = _make_synthetic_transfer_problem(seed=101, inject_tension_sigma=8.0, zero_rate_cols=True)
     res_t = evaluate_external_ch_transfer_uq(**prob_t)
     tn_t = res_t["summary"]["dataset_tension"]
     assert tn_t["tension_detected"] is True
     assert float(tn_t["p_tension"]) < 1e-3
     assert float(tn_t["delta_chi2_reg"]) > 15.0
-    assert res_t["summary"]["prior_variants"]["w_local_bma"]["tension_inflation_active"] is True
-    assert res_t["summary"]["prior_variants"]["w_local_bma"]["t1_inflation_trace_ratio"] > 1.0
+    assert res_t["summary"]["tension_inflation_source"] == "none"
+    assert res_t["summary"]["prior_variants"]["w_local_bma"]["tension_inflation_active"] is False
+    assert res_t["summary"]["prior_variants"]["w_local_bma"]["t1_inflation_trace_ratio"] == pytest.approx(1.0, abs=1e-15)
+
+    # When causal training-only tension_train is supplied, T1 inflation activates cleanly!
+    res_causal_infl = evaluate_external_ch_transfer_uq(**prob_t, tension_train=res_t["tension_result"])
+    assert res_causal_infl["summary"]["tension_inflation_source"] == "tension_train"
+    assert res_causal_infl["summary"]["prior_variants"]["w_local_bma"]["tension_inflation_active"] is True
+    assert res_causal_infl["summary"]["prior_variants"]["w_local_bma"]["t1_inflation_trace_ratio"] > 1.0
 
 
 

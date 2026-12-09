@@ -43,8 +43,12 @@ from nutmeg.m2.composition import (  # noqa: E402
     load_multichan_network_state_dict,
     make_multichan_composition,
 )
-from nutmeg.m2.kinematics import MultiKinematicsContext, build_multichan_k  # noqa: E402
+from nutmeg.m2.kinematics import (  # noqa: E402
+    build_multichan_context,
+    build_multichan_k,
+)
 from nutmeg.m2.option3_fast import _make_energy_grid_init, fast_p_cc_nograd  # noqa: E402
+from nutmeg.m2.qmax import resolve_qmax  # noqa: E402
 from nutmeg.m2.trainer import (  # noqa: E402
     ParameterEMA,
     _atomic_save,
@@ -1050,6 +1054,10 @@ def main() -> None:
     orig_ckpt = torch.load(str(args.ckpt_in), map_location="cpu", weights_only=False)
     if "model" not in orig_ckpt or "ema" not in orig_ckpt:
         raise RuntimeError(f"Checkpoint {args.ckpt_in} missing required 'model' or 'ema' keys")
+    ckpt_contract = orig_ckpt.get("contract") or {}
+    slot_cap = int(ckpt_contract.get("slot_cap", 33))
+    k_backbone = str(ckpt_contract.get("k_backbone", "base"))
+    qmax = resolve_qmax(ckpt_contract)
 
     ucat = build_unified_open_catalog()
     zmap = build_zmap_from_registry(registry, int(args.seed), dev)
@@ -1064,12 +1072,22 @@ def main() -> None:
         compile_fast=False,
         rate_head=True,
         rate_knots=int(args.rate_knots),
+        slot_cap=slot_cap,
     )
-    k, _ = build_multichan_k(zmap, seed=int(args.seed), device=dev, fast_cfg=None, compile_k=False)
-    context = MultiKinematicsContext(ucat, width=128).to(dev)
+    k, _ = build_multichan_k(
+        zmap,
+        seed=int(args.seed),
+        device=dev,
+        fast_cfg=None,
+        compile_k=False,
+        k_backbone=k_backbone,
+        slot_cap=slot_cap,
+        qmax=qmax,
+    )
+    context = build_multichan_context(ucat, k_backbone=k_backbone).to(dev)
     context.device_checks = False
     network = nn.ModuleDict({"composition": c, "kinematics": k, "context": context, "zmap": zmap})
-    load_multichan_network_state_dict(network, orig_ckpt["model"])
+    load_multichan_network_state_dict(network, orig_ckpt["model"], ckpt_contract=ckpt_contract)
     network.eval()
     for p in network.parameters():
         p.requires_grad_(False)

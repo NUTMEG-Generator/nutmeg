@@ -44,7 +44,7 @@ additional independent-beamline channels such as T2K ``C12`` or MINERvA ``C12/Fe
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
@@ -1528,6 +1528,110 @@ def calibrate_bnb_shared_flux_for_joint(
     return basis, j_flux_2609, j_flux_2402
 
 
+def build_nsbd_split_specs_with_flux(
+    *,
+    name: str,
+    beamline: str,
+    channel: str,
+    y_data: np.ndarray,
+    c_tot: np.ndarray,
+    w_norm: np.ndarray,
+    w_phys_raw: Optional[np.ndarray] = None,
+    j_flux: Optional[np.ndarray] = None,
+    c_stat: Optional[np.ndarray] = None,
+    c_flux_pot: Optional[np.ndarray] = None,
+    c_det_other: Optional[np.ndarray] = None,
+    j_det: Optional[np.ndarray] = None,
+    unit_scale_to_1e38: float = 1.0,
+    max_flux_eig_frac: float = 0.95,
+    shape_eig_tol: float = 1e-10,
+    metadata: Optional[Mapping[str, Any]] = None,
+) -> Tuple[ExperimentBlockSpec, ExperimentBlockSpec, Any, np.ndarray]:
+    """Split a flux-coupled dataset into ``(__norm, __shape)`` ``ExperimentBlockSpec``s.
+
+    Because norm uses beamline ``f"{beamline}__norm"`` and shape uses ``f"{beamline}__shape"``,
+    ``MultiExperimentRateShapeTarget`` preserves exact shared-flux correlation within norm and
+    within shape across experiments while keeping norm and shape strictly block-diagonal
+    (``0.0`` cross-covariance -> exact PPP immunity ``alpha* == 1``). Also returns ``ns`` and
+    full delta-method covariance ``ns.c_full_ns`` for sandwich UQ.
+    """
+    from nutmeg.uq.external_ch_experiments import build_norm_shape_block_transform
+
+    yd = np.asarray(y_data, dtype=np.float64).reshape(-1)
+    ct = 0.5 * (np.asarray(c_tot, dtype=np.float64) + np.asarray(c_tot, dtype=np.float64).T)
+    wn = np.asarray(w_norm, dtype=np.float64).reshape(-1)
+    ns = build_norm_shape_block_transform(wn, yd, ct, shape_eig_tol=shape_eig_tol, label=name)
+    j_d = ns.jacobian(yd)
+    j_n = j_d[:1, :]
+    j_s = j_d[1:, :]
+
+    if w_phys_raw is not None:
+        wp_raw = 0.5 * (np.asarray(w_phys_raw, dtype=np.float64) + np.asarray(w_phys_raw, dtype=np.float64).T)
+        try:
+            l_wp = sla.cholesky(wp_raw, lower=True, check_finite=False)
+            c_phys_raw = sla.cho_solve((l_wp, True), np.eye(yd.size, dtype=np.float64), check_finite=False)
+        except sla.LinAlgError:
+            c_phys_raw = np.linalg.pinv(wp_raw, rcond=1e-12)
+        c_phys_u = 0.5 * ((j_d @ c_phys_raw @ j_d.T) + (j_d @ c_phys_raw @ j_d.T).T)
+        try:
+            l_cpu = sla.cholesky(c_phys_u, lower=True, check_finite=False)
+        except sla.LinAlgError:
+            ridge = 1e-12 * max(float(np.max(np.diag(c_phys_u))), 1e-30)
+            l_cpu = sla.cholesky(c_phys_u + ridge * np.eye(ns.ndof, dtype=np.float64), lower=True, check_finite=False)
+        w_phys_u = sla.cho_solve((l_cpu, True), np.eye(ns.ndof, dtype=np.float64), check_finite=False)
+        w_phys_u = 0.5 * (w_phys_u + w_phys_u.T)
+        w_phys_n = w_phys_u[:1, :1].copy()
+        w_phys_s = 0.5 * (w_phys_u[1:, 1:] + w_phys_u[1:, 1:].T) if ns.ndof_shape > 0 else np.zeros((0, 0), dtype=np.float64)
+    else:
+        w_phys_n, w_phys_s = None, None
+
+    def _proj_opt_mat(mat: Optional[np.ndarray], j_m: np.ndarray) -> Optional[np.ndarray]:
+        if mat is None:
+            return None
+        m = 0.5 * ((j_m @ np.asarray(mat, dtype=np.float64) @ j_m.T) + (j_m @ np.asarray(mat, dtype=np.float64) @ j_m.T).T)
+        return m
+
+    jf_arr = None if j_flux is None else np.asarray(j_flux, dtype=np.float64)
+    jd_arr = None if j_det is None else np.asarray(j_det, dtype=np.float64)
+    base_meta = dict(metadata or {})
+    meta_n = {**base_meta, "objective_mode": "norm_shape_bd", "nsbd_part": "norm", "sigma_log_rate": math.sqrt(max(ns.sigma_log_s2, 0.0))}
+    meta_s = {**base_meta, "objective_mode": "norm_shape_bd", "nsbd_part": "shape", "ndof_shape": int(ns.ndof_shape)}
+
+    spec_n = ExperimentBlockSpec(
+        name=f"{name}__norm",
+        beamline=f"{beamline}__norm",
+        channel=str(channel),
+        y_data=ns.u_data[:1].copy(),
+        c_tot=ns.c_nsbd[:1, :1].copy(),
+        j_flux=(j_n @ jf_arr) if jf_arr is not None else None,
+        c_stat=_proj_opt_mat(c_stat, j_n),
+        c_flux_pot=_proj_opt_mat(c_flux_pot, j_n),
+        c_det_other=_proj_opt_mat(c_det_other, j_n),
+        j_det=(j_n @ jd_arr) if jd_arr is not None else None,
+        w_phys=w_phys_n,
+        unit_scale_to_1e38=float(unit_scale_to_1e38),
+        max_flux_eig_frac=float(max_flux_eig_frac),
+        metadata=meta_n,
+    )
+    spec_s = ExperimentBlockSpec(
+        name=f"{name}__shape",
+        beamline=f"{beamline}__shape",
+        channel=str(channel),
+        y_data=ns.u_data[1:].copy(),
+        c_tot=ns.c_nsbd[1:, 1:].copy(),
+        j_flux=(j_s @ jf_arr) if jf_arr is not None else None,
+        c_stat=_proj_opt_mat(c_stat, j_s),
+        c_flux_pot=_proj_opt_mat(c_flux_pot, j_s),
+        c_det_other=_proj_opt_mat(c_det_other, j_s),
+        j_det=(j_s @ jd_arr) if jd_arr is not None else None,
+        w_phys=w_phys_s,
+        unit_scale_to_1e38=float(unit_scale_to_1e38),
+        max_flux_eig_frac=float(max_flux_eig_frac),
+        metadata=meta_s,
+    )
+    return spec_n, spec_s, ns, ns.c_full_ns.copy()
+
+
 def build_microboone_2609_2402_joint_target(
     z_2609: Mapping[str, Any],
     ev2402: MicroBooNE240219216Evaluator,
@@ -1548,6 +1652,7 @@ def build_microboone_2609_2402_joint_target(
     det_split_frac: float = 0.80,
     n_ref_wphys: float = 10000.0,
     extra_experiments: Optional[Sequence[ExperimentBlockSpec]] = None,
+    objective_mode: str = "additive",
 ) -> Tuple[MultiExperimentRateShapeTarget, BNBSharedFluxBasis, Dict[str, Any]]:
     """Build the canonical MicroBooNE ``2609.40237 + 2402.19216`` joint rate+shape target.
 
@@ -1587,6 +1692,10 @@ def build_microboone_2609_2402_joint_target(
         ev2402, block_names=block_names_2402, corr_eig_tol=corr_eig_tol_2402, n_ref=n_ref_wphys
     )
 
+    obj_mode = str(objective_mode).strip().lower()
+    if obj_mode not in ("additive", "norm_shape_bd"):
+        raise ValueError(f"Unsupported objective_mode={objective_mode!r}; expected 'additive' or 'norm_shape_bd'")
+
     spec_2609 = ExperimentBlockSpec(
         name=name_2609,
         beamline="bnb",
@@ -1620,17 +1729,109 @@ def build_microboone_2609_2402_joint_target(
         metadata={"block_names": list(block_names_2402), "units": "1e-36_cm2_per_Ar_per_GeV"},
     )
 
-    all_specs: List[ExperimentBlockSpec] = [spec_2609, spec_2402]
-    if extra_experiments:
-        all_specs.extend(extra_experiments)
+    if obj_mode == "additive":
+        all_specs: List[ExperimentBlockSpec] = [spec_2609, spec_2402]
+        if extra_experiments:
+            all_specs.extend(extra_experiments)
 
-    target = MultiExperimentRateShapeTarget.from_experiments(
-        all_specs,
+        target = MultiExperimentRateShapeTarget.from_experiments(
+            all_specs,
+            flux_corr_rho=float(flux_corr_rho),
+            max_flux_eig_frac=float(max_flux_eig_frac),
+            opaque_max_flux_eig_frac=float(opaque_max_flux_eig_frac),
+            det_split_frac=float(det_split_frac),
+        )
+        jop["objective_mode"] = "additive"
+        return target, flux_basis, jop
+
+    mb_add = MultiExperimentRateShapeTarget.from_experiments(
+        [spec_2609, spec_2402],
         flux_corr_rho=float(flux_corr_rho),
         max_flux_eig_frac=float(max_flux_eig_frac),
         opaque_max_flux_eig_frac=float(opaque_max_flux_eig_frac),
         det_split_frac=float(det_split_frac),
     )
+
+    # Block-diagonal Norm-Shape (NSbd) with shared BNB norm-flux and shape-flux coupling
+    if "c_norm" in z_2609:
+        w_2609 = np.asarray(z_2609["c_norm"], dtype=np.float64)
+    else:
+        e_all_26 = np.ones(len(z_2609["bin_indices"]), dtype=np.float64) / float(max(len(z_2609["blocks"]), 1))
+        w_2609 = np.asarray(z_2609["vr_sub"], dtype=np.float64).T @ e_all_26
+    s26_n, s26_s, ns_2609, _ = build_nsbd_split_specs_with_flux(
+        name=name_2609,
+        beamline="bnb",
+        channel="nu14_Ar40",
+        y_data=np.asarray(z_2609["y_data"], dtype=np.float64),
+        c_tot=np.asarray(z_2609["c_tot_rs"], dtype=np.float64),
+        w_norm=w_2609,
+        w_phys_raw=w_phys_2609,
+        j_flux=j_flux_2609,
+        c_stat=np.asarray(z_2609["c_stat_rs"], dtype=np.float64),
+        c_flux_pot=np.asarray(z_2609["c_flux_pot_rs"], dtype=np.float64),
+        c_det_other=np.asarray(z_2609["c_det_other_rs"], dtype=np.float64),
+        j_det=np.asarray(z_2609["woodbury_j_det_only"], dtype=np.float64) if "woodbury_j_det_only" in z_2609 else None,
+        unit_scale_to_1e38=1.0,
+        max_flux_eig_frac=float(max_flux_eig_frac),
+        metadata={"split_name": sname, "units": "1e-38_cm2_per_Ar"},
+    )
+
+    inc_2402_blocks = ("0pNp_Emuon", "0pNp_CosThetaMu", "Kp", "Pmult")
+    present_inc = [b for b in inc_2402_blocks if b in jop["block_slices"]]
+    w_raw_2402 = np.zeros_like(np.asarray(jop["widths"], dtype=np.float64))
+    if present_inc:
+        for bn in present_inc:
+            sl_b = jop["block_slices"][bn]
+            w_raw_2402[sl_b] = np.asarray(jop["widths"], dtype=np.float64)[sl_b] / float(len(present_inc))
+    else:
+        w_raw_2402 = np.asarray(jop["widths"], dtype=np.float64) / float(max(len(jop["block_names"]), 1))
+    w_2402_q = q_2402.T @ w_raw_2402
+    s24_n, s24_s, ns_2402, _ = build_nsbd_split_specs_with_flux(
+        name=name_2402,
+        beamline="bnb",
+        channel="nu14_Ar40",
+        y_data=y_data_2402,
+        c_tot=c_tot_2402,
+        w_norm=w_2402_q,
+        w_phys_raw=w_phys_2402,
+        j_flux=j_flux_2402,
+        c_stat=None,
+        c_flux_pot=None,
+        c_det_other=None,
+        j_det=None,
+        unit_scale_to_1e38=1.0 / SIGMA_1E38_TO_1E36,
+        max_flux_eig_frac=float(opaque_max_flux_eig_frac),
+        metadata={"block_names": list(block_names_2402), "units": "1e-36_cm2_per_Ar_per_GeV"},
+    )
+
+    all_specs = [s26_n, s26_s, s24_n, s24_s]
+    bl_rho: Dict[str, float] = {
+        "bnb__norm": float(flux_corr_rho),
+        "bnb__shape": float(flux_corr_rho),
+    }
+    if extra_experiments:
+        all_specs.extend(extra_experiments)
+        for ex in extra_experiments:
+            if ex.beamline not in bl_rho:
+                bl_rho[ex.beamline] = 0.0
+
+    target = MultiExperimentRateShapeTarget.from_experiments(
+        all_specs,
+        flux_corr_rho=0.0,
+        beamline_rho=bl_rho,
+        max_flux_eig_frac=float(max_flux_eig_frac),
+        opaque_max_flux_eig_frac=float(opaque_max_flux_eig_frac),
+        det_split_frac=float(det_split_frac),
+    )
+    j_mb_ns = sla.block_diag(
+        ns_2609.jacobian(np.asarray(z_2609["y_data"], dtype=np.float64)),
+        ns_2402.jacobian(y_data_2402),
+    )
+    c_mb_full_ns = 0.5 * ((j_mb_ns @ mb_add.c_joint @ j_mb_ns.T) + (j_mb_ns @ mb_add.c_joint @ j_mb_ns.T).T)
+    jop["objective_mode"] = "norm_shape_bd"
+    jop["ns_2609"] = ns_2609
+    jop["ns_2402"] = ns_2402
+    jop["c_mb_full_ns"] = c_mb_full_ns
     return target, flux_basis, jop
 
 
@@ -1717,6 +1918,65 @@ def _shannon_entropy(p: np.ndarray) -> float:
     return float(-np.sum(w[pos] * np.log(w[pos])))
 
 
+class _DenseEquilibratedWoodbury:
+    """Lightweight equilibrated dense-covariance adapter matching ``EquilibratedPartitionedWoodbury``."""
+
+    def __init__(self, c_joint: np.ndarray) -> None:
+        self.c_joint = 0.5 * (np.asarray(c_joint, dtype=np.float64) + np.asarray(c_joint, dtype=np.float64).T)
+        self._sd, self._lr = _equilibrated_cholesky_factor(self.c_joint)
+        self.w_wood = _equilibrated_inv_with_factor(self._sd, self._lr)
+        self.n_flux = 0
+        self.n_det = 0
+
+    @property
+    def ndof(self) -> int:
+        return int(self.c_joint.shape[0])
+
+    @property
+    def n_nuisance(self) -> int:
+        return 0
+
+    def apply_w_wood(self, v: np.ndarray) -> np.ndarray:
+        return _equilibrated_solve_with_factor(self._sd, self._lr, np.asarray(v, dtype=np.float64))
+
+    def profiled_chi2(self, residual: np.ndarray) -> Any:
+        r = np.asarray(residual, dtype=np.float64)
+        if r.ndim == 1:
+            return float(r @ self.apply_w_wood(r))
+        orig_shape = r.shape[:-1]
+        r_2d = r.reshape(-1, self.ndof)
+        w_r = self.apply_w_wood(r_2d.T).T
+        return np.einsum("bi,bi->b", r_2d, w_r).reshape(orig_shape)
+
+
+def replace_target_covariance(
+    joint_target: MultiExperimentRateShapeTarget,
+    c_true_joint: np.ndarray,
+) -> MultiExperimentRateShapeTarget:
+    """Return a copy of ``joint_target`` scored under physical covariance ``c_true_joint``."""
+    c_tr = 0.5 * (np.asarray(c_true_joint, dtype=np.float64) + np.asarray(c_true_joint, dtype=np.float64).T)
+    if c_tr.shape != (joint_target.ndof, joint_target.ndof):
+        raise ValueError(
+            f"c_true_joint shape {c_tr.shape} != expected ({joint_target.ndof}, {joint_target.ndof})"
+        )
+    wb_proxy = _DenseEquilibratedWoodbury(c_tr)
+    c_tot_by_exp: Dict[str, np.ndarray] = {}
+    w_exp_by_exp: Dict[str, np.ndarray] = {}
+    for e in joint_target.experiments:
+        sl = joint_target.experiment_slices[e.name]
+        c_e = 0.5 * (c_tr[sl, sl] + c_tr[sl, sl].T)
+        c_tot_by_exp[e.name] = c_e
+        w_exp_by_exp[e.name] = _equilibrated_inv(c_e)
+    return replace(
+        joint_target,
+        c_joint=c_tr,
+        w_joint=wb_proxy.w_wood,
+        c_tot_by_exp=c_tot_by_exp,
+        w_exp_by_exp=w_exp_by_exp,
+        woodbury=wb_proxy,  # type: ignore[arg-type]
+    )
+
+
 def compute_dataset_tension_diagnostic(
     joint_target: MultiExperimentRateShapeTarget,
     r_joint: np.ndarray,
@@ -1726,6 +1986,7 @@ def compute_dataset_tension_diagnostic(
     per_exp_bma_weights: Optional[Mapping[str, np.ndarray]] = None,
     joint_bma_weights: Optional[np.ndarray] = None,
     p_threshold: float = 0.01,
+    c_true_joint: Optional[np.ndarray] = None,
 ) -> DatasetTensionResult:
     """Compute exact shared-flux-aware dataset-tension diagnostic across experiments ``1..E``.
 
@@ -1752,8 +2013,9 @@ def compute_dataset_tension_diagnostic(
          and ``(1 / (E - 1)) * (q_excess / q_red) * sum_e outer(delta_hat_e, delta_hat_e)`` is
          the unbiased multivariate Paule-Mandel / random-effects cross-experiment variance estimator.
     """
-    exps = joint_target.experiments
-    names = joint_target.experiment_names
+    target_use = replace_target_covariance(joint_target, c_true_joint) if c_true_joint is not None else joint_target
+    exps = target_use.experiments
+    names = target_use.experiment_names
     n_exp = len(exps)
     if n_exp < 2:
         raise ValueError(f"Dataset tension requires at least 2 experiments, got {n_exp}")
@@ -1761,7 +2023,7 @@ def compute_dataset_tension_diagnostic(
     r = np.asarray(r_joint, dtype=np.float64).reshape(-1)
     jj = np.asarray(j_joint, dtype=np.float64)
     rt = 0.5 * (np.asarray(r_theta, dtype=np.float64) + np.asarray(r_theta, dtype=np.float64).T)
-    m_tot = joint_target.ndof
+    m_tot = target_use.ndof
     if r.size != m_tot or jj.ndim != 2 or jj.shape[0] != m_tot:
         raise ValueError(f"Incompatible shapes: r={r.shape}, j_joint={jj.shape}, ndof={m_tot}")
     d_th = int(jj.shape[1])
@@ -1769,7 +2031,7 @@ def compute_dataset_tension_diagnostic(
         raise ValueError(f"r_theta shape {rt.shape} != ({d_th}, {d_th})")
 
     # 1. Exact joint regularized fit H_0
-    wb = joint_target.woodbury
+    wb = target_use.woodbury
     w_r = wb.apply_w_wood(r)
     w_j0 = wb.apply_w_wood(jj)
     h0 = 0.5 * ((jj.T @ w_j0 + rt) + (jj.T @ w_j0 + rt).T)
@@ -1781,10 +2043,10 @@ def compute_dataset_tension_diagnostic(
     # 2. Exact shift-invariant & disjoint-nullspace-safe tension contrast in C_joint^{-1/2}-whitened space
     j_block = np.zeros((m_tot, n_exp * d_th), dtype=np.float64)
     for idx_e, e in enumerate(exps):
-        sl = joint_target.experiment_slices[e.name]
+        sl = target_use.experiment_slices[e.name]
         j_block[sl, idx_e * d_th : (idx_e + 1) * d_th] = jj[sl, :]
 
-    wv_j, _, _, _ = _build_equilibrated_whitener(joint_target.c_joint)
+    wv_j, _, _, _ = _build_equilibrated_whitener(target_use.c_joint)
     r_w = wv_j(r)
     j0_w = wv_j(jj)
     j1_w = wv_j(j_block)
@@ -1824,6 +2086,16 @@ def compute_dataset_tension_diagnostic(
     tr_q1 = max(float(np.trace(g_mat)), 0.0)
     tr_q2 = max(float(np.sum(g_mat * g_mat)), 0.0)
 
+    # Smooth Wiener un-shrinking of ridge attenuation Gamma = (B_perp^T B_perp + R_diff)^{-1} (B_perp^T B_perp)
+    # with gamma0 = 0.05 (continuous across singular values), paired with exact propagated null noise
+    # subtraction so variance recovery has no threshold jumps and no noise-driven over-inflation.
+    u_g, s_g, vt_g = np.linalg.svd(a_diff, full_matrices=False)
+    gamma0 = 0.05
+    w_k = s_g / (s_g * s_g + gamma0)
+    lt_unshrunk = u_g @ ((vt_g @ r_perp) * w_k)
+    delta_unshrunk = sla.solve_triangular(l_diff, lt_unshrunk, lower=True, trans="T", check_finite=False)
+    m_half = sla.solve_triangular(l_diff, u_g * w_k[None, :], lower=True, trans="T", check_finite=False)
+
     if tr_q1 > 1e-12 and tr_q2 > 1e-24:
         c_sw = tr_q2 / tr_q1
         nu_sw = (tr_q1 * tr_q1) / tr_q2
@@ -1852,12 +2124,13 @@ def compute_dataset_tension_diagnostic(
 
     chi2_sum_self = 0.0
     disp_acc = np.zeros((d_th, d_th), dtype=np.float64)
+    noise_acc = np.zeros((d_th, d_th), dtype=np.float64)
     for idx_e, e in enumerate(exps):
-        sl = joint_target.experiment_slices[e.name]
+        sl = target_use.experiment_slices[e.name]
         r_e = r[sl]
         j_e = jj[sl, :]
-        c_e = joint_target.c_tot_by_exp[e.name]
-        wp_e = joint_target.w_phys_by_exp[e.name]
+        c_e = target_use.c_tot_by_exp[e.name]
+        wp_e = target_use.w_phys_by_exp[e.name]
         dof_e = float(max(e.ndof, 1))
 
         # Standalone per-experiment fit using experiment's own covariance C_e
@@ -1884,18 +2157,24 @@ def compute_dataset_tension_diagnostic(
         per_exp_wphys_excess[e.name] = max(wp_j - wp_s, 0.0)
 
         # Exact zero-sum tension contrast delta_e (strictly zero on disjoint subspaces & invariant to theta_true!)
-        d_th_act = delta_vec[idx_e * d_th : (idx_e + 1) * d_th].copy()
+        sl_e = slice(idx_e * d_th, (idx_e + 1) * d_th)
+        d_th_act = delta_vec[sl_e].copy()
         delta_theta_active_by_exp[e.name] = d_th_act
         theta_sep_by_exp[e.name] = theta_joint + d_th_act
-        disp_acc += np.outer(d_th_act, d_th_act)
+        d_th_unshrunk = delta_unshrunk[sl_e]
+        disp_acc += np.outer(d_th_unshrunk, d_th_unshrunk)
+        m_e = m_half[sl_e, :]
+        noise_acc += m_e @ m_e.T
 
     delta_chi2_standalone = float(chi2_joint_fit - chi2_sum_self)
 
-    # Structural parameter-dispersion covariance (unbiased Paule-Mandel / random-effects estimator;
+    # Structural parameter-dispersion covariance (noise-subtracted oracle estimator projected onto PSD cone;
     # EXACT ZERO when tension_detected is False!)
     if tension_detected:
-        excess_frac = q_excess / max(q_tension_red, 1e-12)
-        sigma_theta_disp = (excess_frac / float(max(n_exp - 1, 1))) * disp_acc
+        s_diff = (disp_acc - noise_acc) / float(max(n_exp - 1, 1))
+        s_diff = 0.5 * (s_diff + s_diff.T)
+        ev_s, vec_s = np.linalg.eigh(s_diff)
+        sigma_theta_disp = (vec_s * np.maximum(ev_s, 0.0)[None, :]) @ vec_s.T
         sigma_theta_disp = 0.5 * (sigma_theta_disp + sigma_theta_disp.T)
     else:
         sigma_theta_disp = np.zeros((d_th, d_th), dtype=np.float64)
@@ -2115,9 +2394,18 @@ def evaluate_multi_experiment_bma_and_tension(
                 dof=float(e.ndof),
             )
         )
-        # Standalone per-experiment local BMA posterior (for overlap / JSD / ESS divergence!)
-        h_ez = 0.5 * ((jv_e.T @ (m_e @ jv_e) + rt_z) + (jv_e.T @ (m_e @ jv_e) + rt_z).T)
-        k_est_e = sla.solve(h_ez, jv_e.T @ m_e, assume_a="pos")
+        # Standalone per-experiment local BMA posterior (profiled wrt nuisance columns if d_tot > n_z)
+        if jj.shape[1] > n_z and j_joint_z is None:
+            jj_e = jj[sl, :]
+            h_ef = 0.5 * ((jj_e.T @ (m_e @ jj_e) + rt) + (jj_e.T @ (m_e @ jj_e) + rt).T)
+            try:
+                k_est_e = sla.solve(h_ef, jj_e.T @ m_e, assume_a="pos")[:n_z, :]
+            except sla.LinAlgError:
+                h_ef = h_ef + 1e-12 * np.eye(h_ef.shape[0], dtype=np.float64)
+                k_est_e = np.linalg.solve(h_ef, jj_e.T @ m_e)[:n_z, :]
+        else:
+            h_ez = 0.5 * ((jv_e.T @ (m_e @ jv_e) + rt_z) + (jv_e.T @ (m_e @ jv_e) + rt_z).T)
+            k_est_e = sla.solve(h_ez, jv_e.T @ m_e, assume_a="pos")
         loc_e = compute_local_data_weighted_t1_cov(
             a,
             prior_res,
@@ -2135,10 +2423,19 @@ def evaluate_multi_experiment_bma_and_tension(
         per_exp_bma[e.name] = loc_e
         per_exp_bma_weights[e.name] = loc_e.posterior_weights.copy()
 
-    # Exact flux-coupled joint I - K_joint J_z
-    w_jz = joint_target.woodbury.apply_w_wood(jz)
-    h_joint_z = 0.5 * ((jz.T @ w_jz + rt_z) + (jz.T @ w_jz + rt_z).T)
-    i_minus_kj_z = sla.solve(h_joint_z, rt_z, assume_a="pos")
+    # Exact flux-coupled AND nuisance-profiled joint (I - K_joint J_z): [H_full^{-1} R_theta]_{zz}
+    if jj.shape[1] > n_z and j_joint_z is None:
+        w_jj = joint_target.woodbury.apply_w_wood(jj)
+        h_full = 0.5 * ((jj.T @ w_jj + rt) + (jj.T @ w_jj + rt).T)
+        try:
+            i_minus_kj_z = sla.solve(h_full, rt, assume_a="pos")[:n_z, :n_z]
+        except sla.LinAlgError:
+            h_full = h_full + 1e-12 * np.eye(h_full.shape[0], dtype=np.float64)
+            i_minus_kj_z = np.linalg.solve(h_full, rt)[:n_z, :n_z]
+    else:
+        w_jz = joint_target.woodbury.apply_w_wood(jz)
+        h_joint_z = 0.5 * ((jz.T @ w_jz + rt_z) + (jz.T @ w_jz + rt_z).T)
+        i_minus_kj_z = sla.solve(h_joint_z, rt_z, assume_a="pos")
 
     multi_bma: MultiExperimentLocalPriorResult = compute_multi_experiment_local_t1_cov(
         a,
@@ -2259,6 +2556,7 @@ __all__ = [
     "build_2402_wphys_matrix",
     "build_2609_wphys_matrix",
     "build_microboone_2609_2402_joint_target",
+    "build_nsbd_split_specs_with_flux",
     "calibrate_bnb_shared_flux_for_joint",
     "compute_dataset_tension_diagnostic",
     "compute_joint_kish_mc_cov",
@@ -2266,4 +2564,5 @@ __all__ = [
     "compute_microboone_2609_2402_joint_kish_cov",
     "evaluate_multi_experiment_bma_and_tension",
     "inflate_t1_cov_for_tension",
+    "replace_target_covariance",
 ]

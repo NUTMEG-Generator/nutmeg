@@ -12,7 +12,7 @@ Split GPU-generation / CPU-report architecture (following run-physics-validation
         for sparse free-proton compound-target pairs; zero duplicate rows, zero train
         leakage), weighted/harmonised identically to `m2_multichan.builder`.
       - Samples exact fresh events using native `C.sample + MultiKinematicsContext +
-        K91.sample` (EMA weights, T=1.0, TF32 off, FP64 kinematics).
+        K91.sample` (EMA weights, T=1.0, TF32 on, FP64 kinematics, m2-multichan-inference-v1 fast path).
       - For CC-only generators (`selection == "cc"`, i.e. GiBUU/default): records
         the first-attempt inclusive `P(CC)` gauge-anchor check AND applies exact
         context-preserving CC rejection resampling on `C.sample` (resampling NC
@@ -56,7 +56,7 @@ from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from contextlib import nullcontext
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 import numpy as np
 
@@ -81,8 +81,16 @@ def _import_repo_physics_validation():
     if hasattr(_gsv, "__path__") and repo_pkg_dir not in _gsv.__path__:
         _gsv.__path__.insert(0, repo_pkg_dir)
     # Clear stale subpackage entries if anything previously imported them from test21c
+    _repo_prefixes = (
+        "nutmeg.evaluation",
+        "nutmeg.plotting",
+        "nutmeg.data",
+        "nutmeg.training",
+        "nutmeg.population_adaptation",
+        "nutmeg.population_inference",
+    )
     for mod_name in list(sys.modules):
-        if mod_name.startswith(("nutmeg.evaluation", "nutmeg.plotting")):
+        if mod_name.startswith(_repo_prefixes):
             mod = sys.modules.get(mod_name)
             mod_file = getattr(mod, "__file__", "") or ""
             if mod_file and not mod_file.startswith(repo_pkg_dir):
@@ -107,7 +115,113 @@ def _slug(gen_label: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "_", gen_label).strip("_")
 
 
-def _discover_pairs(plan: dict, channels_filter: set[str] | None = None, gens_filter: set[str] | None = None) -> list[dict[str, Any]]:
+def _world_energy_bounds(w: dict) -> tuple[float, float]:
+    """Return effective [e_lo, e_hi) bounds for a world entry."""
+    st = w.get("s_term") or {}
+    fl = st.get("flux") if isinstance(st.get("flux"), dict) else None
+    gr = st.get("grid") if isinstance(st.get("grid"), dict) else None
+    lo = w.get("e_lo_w")
+    hi = w.get("e_hi_w")
+    if lo is None or hi is None:
+        sup = (fl.get("support") if fl else None) or (gr.get("support") if gr else None)
+        if sup and len(sup) == 2:
+            lo = sup[0] if lo is None else lo
+            hi = sup[1] if hi is None else hi
+    lo_f = float(w.get("e_lo", 0.11) if lo is None else lo)
+    hi_f = float(w.get("e_hi", 9.0) if hi is None else hi)
+    return lo_f, hi_f
+
+
+def _world_source_flux_kind(w: dict) -> str:
+    """Classify a world's native projectile energy spectrum."""
+    st = w.get("s_term") or {}
+    mode = str(st.get("mode", "")).lower()
+    if mode in ("stock", "weighted"):
+        return "flat"
+    if mode == "flux_tilt":
+        fl = st.get("flux") if isinstance(st.get("flux"), dict) else {}
+        src = str(fl.get("source", "")).lower()
+        tag = str(w.get("tag", "")).lower()
+        if "inve" in tag or ":1/e" in src or "1/e" in src:
+            return "inv_e"
+        return "flux_tilt"
+    if mode in ("grid", "grid_cc"):
+        return "grid"
+    return "other"
+
+
+def _resolve_pair_flux_plan(
+    pair: dict[str, Any],
+    *,
+    e_min: float | None = None,
+    e_max: float | None = None,
+    flux_mode: str = "auto",
+    energy_sampling: str = "rate_head",
+    allow_flux_mismatch: bool = False,
+) -> dict[str, Any]:
+    """Resolve effective energy interval, physical flux shape, and human label for a validation pair."""
+    ws = pair["worlds"]
+    if not ws:
+        raise RuntimeError(f"Pair {pair['channel']}/{pair['generator']} has no worlds.")
+    bounds = [_world_energy_bounds(w) for _, w in ws]
+    w_lo_min = min(lo for lo, _ in bounds)
+    w_hi_max = max(hi for _, hi in bounds)
+    e_lo_eff = max(w_lo_min, float(e_min)) if e_min is not None else w_lo_min
+    e_hi_eff = min(w_hi_max, float(e_max)) if e_max is not None else w_hi_max
+    if e_hi_eff <= e_lo_eff:
+        raise RuntimeError(
+            f"Empty energy window [{e_lo_eff:g}, {e_hi_eff:g}) for {pair['channel']}/{pair['generator']}"
+        )
+
+    kinds = {_world_source_flux_kind(w) for _, w in ws}
+    if flux_mode in ("flat", "inv_e") and not (kinds <= {"flat", "inv_e"}) and not allow_flux_mismatch:
+        raise ValueError(
+            f"Refusing --flux-mode {flux_mode} for {pair['channel']}/{pair['generator']}: "
+            f"non-reweightable source flux kinds {sorted(kinds)} cannot be importance-reweighted to {flux_mode}, "
+            "which would create an apples-to-oranges E_beam mismatch between model samples and truth. "
+            "Use --flux-mode auto (selects inv_e/flat on reweightable worlds and world_native on flux_tilt worlds) "
+            "or --flux-mode world_native."
+        )
+    if flux_mode != "auto":
+        resolved_flux = str(flux_mode)
+    elif kinds == {"flat"}:
+        resolved_flux = "flat"
+    elif kinds == {"inv_e"}:
+        resolved_flux = "inv_e"
+    elif kinds <= {"flat", "inv_e"}:
+        resolved_flux = "inv_e"
+    else:
+        resolved_flux = "world_native"
+
+    flux_name = {
+        "flat": "flat",
+        "inv_e": "1/E",
+        "world_native": "world-native",
+    }.get(resolved_flux, resolved_flux)
+    es_tag = (
+        "sampled E_beam"
+        if (energy_sampling == "rate_head" and resolved_flux in ("flat", "inv_e"))
+        else "forced truth E_beam"
+    )
+    flux_label = f"{flux_name} [{e_lo_eff:g}, {e_hi_eff:g}) GeV, {es_tag}"
+    return dict(
+        e_lo_eff=float(e_lo_eff),
+        e_hi_eff=float(e_hi_eff),
+        resolved_flux=resolved_flux,
+        flux_label=flux_label,
+        source_kinds=sorted(kinds),
+    )
+
+
+def _discover_pairs(
+    plan: dict,
+    channels_filter: set[str] | None = None,
+    gens_filter: set[str] | None = None,
+    world_tags_filter: set[str] | None = None,
+    *,
+    e_min: float | None = None,
+    e_max: float | None = None,
+) -> list[dict[str, Any]]:
     """Build ordered list of active non-dial (channel, generator) pairs from plan.json."""
     by_cg: dict[tuple[str, str], list[tuple[int, dict]]] = defaultdict(list)
     for wi, w in enumerate(plan["worlds"]):
@@ -119,6 +233,14 @@ def _discover_pairs(plan: dict, channels_filter: set[str] | None = None, gens_fi
             continue
         if gens_filter and gen not in gens_filter:
             continue
+        if world_tags_filter and str(w.get("tag", "")) not in world_tags_filter:
+            continue
+        if e_min is not None or e_max is not None:
+            w_lo, w_hi = _world_energy_bounds(w)
+            lo_clip = max(w_lo, float(e_min)) if e_min is not None else w_lo
+            hi_clip = min(w_hi, float(e_max)) if e_max is not None else w_hi
+            if hi_clip <= lo_clip + 1e-6:
+                continue
         by_cg[(ch, gen)].append((wi, w))
 
     all_channels = sorted({c for (c, _) in by_cg})
@@ -169,7 +291,16 @@ def _take_unique_rows_from_source(src, target_k: int) -> tuple[dict | None, int]
     return out, n_avail
 
 
-def _attach_zp_columns_val(tab: dict, wi: int, w: dict, mean_w: float | None, plan: dict, rng: np.random.Generator) -> dict:
+def _attach_zp_columns_val(
+    tab: dict,
+    wi: int,
+    w: dict,
+    mean_w: float | None,
+    plan: dict,
+    rng: np.random.Generator,
+    *,
+    apply_s_weighted: bool = False,
+) -> dict:
     """Validation-safe zp column attachment (matches builder._attach_zp_columns without training-only ST.row_columns)."""
     import torch
 
@@ -182,6 +313,7 @@ def _attach_zp_columns_val(tab: dict, wi: int, w: dict, mean_w: float | None, pl
     tab["zp_sel"] = torch.full((n,), sel_val, dtype=torch.int64)
     tab["zp_dial"] = torch.zeros(n, 1, nd, dtype=torch.float32)
     raw = tab.get("zp_raw_weight", tab["weight"]).double()
+    st_mode = str((w.get("s_term") or {}).get("mode", w.get("s_mode", ""))).lower()
     if w.get("weights") == "raw" and mean_w:
         r = (raw / mean_w).numpy()
         q = r / cap
@@ -193,10 +325,83 @@ def _attach_zp_columns_val(tab: dict, wi: int, w: dict, mean_w: float | None, pl
             tab["zp_w"] = torch.as_tensor(w_rep, dtype=torch.float64)
         else:
             tab["zp_w"] = torch.as_tensor(np.minimum(r, cap), dtype=torch.float64)
+    elif apply_s_weighted and st_mode == "weighted":
+        denom = float(mean_w) if (mean_w is not None and math.isfinite(float(mean_w)) and float(mean_w) > 0.0) else max(float(raw.mean().item()), 1e-30)
+        tab["zp_w"] = (raw / denom).clamp_min(0.0)
     else:
         tab["zp_w"] = torch.ones(n, dtype=torch.float64)
     tab.pop("zp_raw_weight", None)
     return tab
+
+
+def _disjointify_flux_windows(w_clips: Sequence[tuple[float, float]]) -> list[tuple[float, float]]:
+    """Trim overlapping continuous energy windows so stitched multi-world intervals are pairwise disjoint.
+
+    Preserves exact union coverage while avoiding double-counting overlap bands (e.g. ``[0.11, 9.0]``
+    plus ``[8.0, 10.0]`` plus ``[10.0, 50.0]`` becomes ``[0.11, 8.0), [8.0, 10.0), [10.0, 50.0)``).
+    """
+    n = len(w_clips)
+    if n <= 1:
+        return [(float(lo), float(hi)) for lo, hi in w_clips]
+    order = sorted(range(n), key=lambda i: (float(w_clips[i][0]), float(w_clips[i][1]), i))
+    trimmed: list[tuple[float, float]] = [(0.0, 0.0)] * n
+    for pos, idx in enumerate(order):
+        lo_i, hi_i = float(w_clips[idx][0]), float(w_clips[idx][1])
+        for nxt in order[pos + 1 :]:
+            lo_j, hi_j = float(w_clips[nxt][0]), float(w_clips[nxt][1])
+            if lo_j > lo_i + 1e-12 and lo_j < hi_i - 1e-12 and hi_j >= hi_i - 1e-12:
+                hi_i = min(hi_i, lo_j)
+                break
+        trimmed[idx] = (lo_i, max(lo_i, hi_i))
+
+    out: list[tuple[float, float]] = [(0.0, 0.0)] * n
+    covered_hi = -math.inf
+    for idx in order:
+        lo_t, hi_t = trimmed[idx]
+        lo_c = max(lo_t, covered_hi)
+        hi_c = max(lo_c, hi_t)
+        out[idx] = (lo_c, hi_c)
+        covered_hi = max(covered_hi, hi_c)
+    return out
+
+
+def _world_target_integral(w: dict, lo_clip: float, hi_clip: float, resolved_flux: str) -> float:
+    """Estimate integral_{lo}^{hi} phi_target(E) * sigma_w(E) dE for heterogeneous world merging."""
+    st = w.get("s_term") or {}
+    frb = st.get("flux_rate_bins") or w.get("flux_rate_bins")
+    if isinstance(frb, dict) and frb.get("edges") and frb.get("log_int_target_1e38"):
+        eds = np.asarray(frb["edges"], dtype=np.float64)
+        l_int = np.asarray(frb["log_int_target_1e38"], dtype=np.float64)
+        fk = str(frb.get("flux_kind", "")).lower()
+        tot = 0.0
+        for bi in range(len(l_int)):
+            b0, b1 = float(eds[bi]), float(eds[bi + 1])
+            ov0, ov1 = max(b0, lo_clip), min(b1, hi_clip)
+            if ov1 <= ov0 + 1e-12:
+                continue
+            b_int = math.exp(float(l_int[bi]))
+            if fk == "power_law":
+                pw = float(frb.get("flux_power", -1.0))
+                eref = float(frb.get("flux_reference_gev", 10.0))
+                p_eff = pw + 2.0
+                denom = (
+                    math.pow(eref, -pw) * math.log(b1 / b0)
+                    if abs(p_eff) < 1e-9
+                    else (math.pow(b1, p_eff) - math.pow(b0, p_eff)) / (p_eff * math.pow(eref, pw))
+                )
+            else:
+                val_f = float(frb.get("flux_value", 1.0))
+                denom = 0.5 * val_f * (b1 * b1 - b0 * b0)
+            sig_over_e = b_int / max(denom, 1e-300)
+            if resolved_flux == "inv_e":
+                tot += sig_over_e * (ov1 - ov0)
+            else:
+                tot += sig_over_e * 0.5 * (ov1 * ov1 - ov0 * ov0)
+        if tot > 0.0 and math.isfinite(tot):
+            return tot
+    if resolved_flux == "inv_e":
+        return math.log(max(hi_clip, 1e-6) / max(lo_clip, 1e-6))
+    return max(hi_clip - lo_clip, 1e-6)
 
 
 def _load_heldout_rows_for_pair(
@@ -205,6 +410,10 @@ def _load_heldout_rows_for_pair(
     ucat: dict,
     n_target: int,
     seed: int,
+    *,
+    e_min: float | None = None,
+    e_max: float | None = None,
+    resolved_flux: str = "world_native",
 ) -> tuple[dict, dict[str, Any]]:
     """Stream up to n_target unique held-out rows for one (channel, generator) pair."""
     import torch
@@ -213,8 +422,26 @@ def _load_heldout_rows_for_pair(
     from nutmeg.m2.builder import MultiChanWorldSource
 
     ws = pair["worlds"]
-    shares = np.array([max(float(w.get("share", 1.0)), 1e-12) for _, w in ws], dtype=np.float64)
-    shares = shares / shares.sum()
+    w_bounds = [_world_energy_bounds(w) for _, w in ws]
+    w_clips = [
+        (
+            max(lo, float(e_min)) if e_min is not None else lo,
+            min(hi, float(e_max)) if e_max is not None else hi,
+        )
+        for lo, hi in w_bounds
+    ]
+    if resolved_flux in ("flat", "inv_e") and len(ws) > 1:
+        w_clips = _disjointify_flux_windows(w_clips)
+        shares = np.array(
+            [
+                (_world_target_integral(w, lc, hc, resolved_flux) if hc > lc + 1e-9 else 0.0)
+                for (_, w), (lc, hc) in zip(ws, w_clips)
+            ],
+            dtype=np.float64,
+        )
+    else:
+        shares = np.array([max(float(w.get("share", 1.0)), 1e-12) for _, w in ws], dtype=np.float64)
+    shares = shares / max(float(shares.sum()), 1e-30)
     quotas = np.floor(shares * n_target).astype(np.int64)
     rem = int(n_target - int(quotas.sum()))
     if rem > 0:
@@ -226,13 +453,13 @@ def _load_heldout_rows_for_pair(
     parts: list[dict] = []
     provenance: list[dict[str, Any]] = []
 
-    for (wi, w), q_n in zip(ws, quotas.tolist()):
+    for ((wi, w), (w_lo, w_hi), (lo_clip, hi_clip), q_n) in zip(ws, w_bounds, w_clips, quotas.tolist()):
         if q_n <= 0:
             continue
         is_weighted = w.get("weights") == "raw"
-        # For weighted worlds (GiBUU), raw replication with mean ~1.0 preserves expected count;
-        # request 1.08x raw rows and trim to exact q_n after replication so final count == q_n.
-        raw_need = int(math.ceil(q_n * 1.12)) if is_weighted else q_n
+        slice_scale = min(10.0, max(w_hi - w_lo, 1e-3) / max(hi_clip - lo_clip, 1e-3))
+        # Over-request when slicing a narrow window or replicating weighted GiBUU rows
+        raw_need = int(math.ceil(q_n * (1.12 if is_weighted else 1.0) * slice_scale))
 
         w_parts = []
         got_val = 0
@@ -265,33 +492,88 @@ def _load_heldout_rows_for_pair(
         if not w_parts:
             continue
         tab = w_parts[0] if len(w_parts) == 1 else ZW.pad_cat(w_parts)
-        # Filter mono-grid worlds strictly to their trained grid support [lo, hi) before validation
+        e_col = tab["zp_E0"].double() if "zp_E0" in tab else tab["initial_p4"][:, 0, 0].double()
+        # Filter to requested validation window [lo_clip, hi_clip)
+        in_win = (e_col >= float(lo_clip) - 1e-9) & (e_col < float(hi_clip))
         st_cfg = w.get("s_term") or {}
         if st_cfg.get("mode") in ("grid", "grid_cc") and isinstance(st_cfg.get("grid"), dict):
             sup = st_cfg["grid"].get("support")
             if sup and len(sup) == 2:
-                e_col = tab["zp_E0"].double() if "zp_E0" in tab else tab["initial_p4"][:, 0, 0].double()
-                in_sup = (e_col >= float(sup[0])) & (e_col < float(sup[1]))
-                if not bool(in_sup.all()):
-                    keep_idx = in_sup.nonzero().flatten()
-                    if len(keep_idx) == 0:
-                        continue
-                    n_pre = int(len(tab["W"]))
-                    tab = {kk: vv[keep_idx] for kk, vv in tab.items() if torch.is_tensor(vv) and vv.ndim >= 1 and len(vv) == n_pre}
-        tab = _attach_zp_columns_val(tab, wi, w, mean_w, plan, rng)
+                in_win = in_win & (e_col >= float(sup[0])) & (e_col < float(sup[1]))
+        if not bool(in_win.all()):
+            keep_idx = in_win.nonzero().flatten()
+            if len(keep_idx) == 0:
+                continue
+            n_pre = int(len(tab["W"]))
+            tab = {kk: vv[keep_idx] for kk, vv in tab.items() if torch.is_tensor(vv) and vv.ndim >= 1 and len(vv) == n_pre}
+
+        tab = _attach_zp_columns_val(
+            tab, wi, w, mean_w, plan, rng, apply_s_weighted=(resolved_flux in ("flat", "inv_e"))
+        )
+        grid_reweighted = False
+        if st_cfg.get("mode") in ("grid", "grid_cc") and isinstance(st_cfg.get("grid"), dict):
+            g_blk = st_cfg["grid"]
+            g_e = np.asarray(g_blk.get("E", []), dtype=np.float64)
+            g_del = np.asarray(g_blk.get("Delta", []), dtype=np.float64)
+            if g_e.size >= 2 and g_del.shape == g_e.shape and np.all(np.isfinite(g_e)) and np.all(g_del > 0.0):
+                if g_blk.get("log_sigma_grid_1e38") is not None:
+                    g_sig = np.exp(np.asarray(g_blk["log_sigma_grid_1e38"], dtype=np.float64))
+                elif g_blk.get("sigma") is not None:
+                    g_sig = np.asarray(g_blk["sigma"], dtype=np.float64)
+                else:
+                    g_sig = np.ones_like(g_e)
+                if g_sig.shape == g_e.shape and np.all(np.isfinite(g_sig)) and np.all(g_sig > 0.0):
+                    target_w = g_del * g_sig
+                else:
+                    target_w = g_del
+                e_rows = (
+                    tab["zp_E0"].double().numpy()
+                    if "zp_E0" in tab
+                    else tab["initial_p4"][:, 0, 0].double().numpy()
+                )
+                g_idx = np.argmin(np.abs(e_rows[:, None] - g_e[None, :]), axis=1)
+                zp_w_cur = tab["zp_w"].double().numpy()
+                wsum_by_cell = np.bincount(g_idx, weights=zp_w_cur, minlength=g_e.size).astype(np.float64)
+                cell_scale = np.where(wsum_by_cell > 0.0, target_w / np.maximum(wsum_by_cell, 1e-300), 0.0)
+                w_new = zp_w_cur * cell_scale[g_idx]
+                w_mean = float(np.mean(w_new))
+                if math.isfinite(w_mean) and w_mean > 0.0:
+                    tab["zp_w"] = torch.as_tensor(w_new / w_mean, dtype=torch.float64)
+                    grid_reweighted = True
+
         n_after = int(len(tab["W"]))
         if n_after > q_n:
             perm = torch.from_numpy(rng.permutation(n_after)[:q_n].astype(np.int64))
             tab = {kk: vv[perm] for kk, vv in tab.items() if torch.is_tensor(vv) and vv.ndim >= 1 and len(vv) == n_after}
+
+        # Importance-reweight truth only when world's source spectrum differs from resolved target flux
+        src_kind = _world_source_flux_kind(w)
+        if resolved_flux in ("flat", "inv_e") and src_kind in ("flat", "inv_e") and src_kind != resolved_flux:
+            e_r = tab["zp_E0"].double().numpy() if "zp_E0" in tab else tab["initial_p4"][:, 0, 0].double().numpy()
+            mult = (1.0 / np.clip(e_r, 0.05, None)) if resolved_flux == "inv_e" else np.clip(e_r, 0.05, None)
+            w_cur = tab["zp_w"].double().numpy() * mult
+            w_mean = float(np.mean(w_cur))
+            if math.isfinite(w_mean) and w_mean > 0.0:
+                tab["zp_w"] = torch.as_tensor(w_cur / w_mean, dtype=torch.float64)
+
+        if resolved_flux in ("flat", "inv_e") and len(ws) > 1:
+            w_cur = tab["zp_w"].double().numpy()
+            w_sum = float(np.sum(w_cur))
+            if math.isfinite(w_sum) and w_sum > 0.0:
+                tab["zp_w"] = torch.as_tensor(w_cur * (float(q_n) / w_sum), dtype=torch.float64)
+
         parts.append(tab)
         provenance.append(
             dict(
                 world_tag=w["tag"],
                 wi=wi,
                 quota=q_n,
+                window_gev=[float(lo_clip), float(hi_clip)],
+                source_flux_kind=src_kind,
                 raw_val=got_val,
                 raw_test=got_test,
                 final_rows=int(len(tab["W"])),
+                grid_cell_reweighted=grid_reweighted,
             )
         )
 
@@ -299,6 +581,11 @@ def _load_heldout_rows_for_pair(
         raise RuntimeError(f"Zero held-out rows loaded for {pair['channel']} / {pair['generator']}")
 
     merged = parts[0] if len(parts) == 1 else ZW.pad_cat(parts)
+    if resolved_flux in ("flat", "inv_e") and len(parts) > 1:
+        w_m = merged["zp_w"].double().numpy()
+        wm_mean = float(np.mean(w_m))
+        if math.isfinite(wm_mean) and wm_mean > 0.0:
+            merged["zp_w"] = torch.as_tensor(w_m / wm_mean, dtype=torch.float64)
     # Shuffle merged rows so mono/exp worlds are evenly interleaved across sampling chunks
     n_tot = int(len(merged["W"]))
     perm = torch.from_numpy(rng.permutation(n_tot).astype(np.int64))
@@ -444,6 +731,7 @@ def _sample_chunk_with_optional_cc_rejection(
     *,
     cc_only_reject: bool = False,
     max_cc_tries: int = 20,
+    k_max_slots: int = 450_000,
 ) -> dict[str, Any]:
     """Sample one chunk; if cc_only_reject=True, apply exact context-preserving CC rejection in C.sample."""
     import topo76
@@ -452,6 +740,7 @@ def _sample_chunk_with_optional_cc_rejection(
     from night_draws.support import signed_mass_margin
 
     from nutmeg.m2.channels import CHANNELS, cc_lepton_pdg
+    from nutmeg.m2.fast_inference import pad_slot_dim, partition_sorted_k_buckets
     from nutmeg.m2.kinematics import (
         build_sampled_rows_multichan as _build_sampled_rows_multichan,
     )
@@ -560,102 +849,170 @@ def _sample_chunk_with_optional_cc_rejection(
         phys_d = {kk: vv[keep_g] for kk, vv in phys_d.items() if torch.is_tensor(vv) and vv.ndim and len(vv) == len(n_slots)}
         n_slots = n_slots[keep_g]
 
-    M = int(n_slots.max().item())
+    B_live = int(len(n_slots))
+    M_global = int(n_slots.max().item())
     slot_keys = ("classes", "slot_mask", "modes", "variable", "fixed_mass", "fixed_mass64", "mass_lower", "reference", "p", "p_true")
-    phys_m = dict(phys_d)
-    for sk in slot_keys:
-        if sk in phys_m and phys_m[sk].ndim >= 2 and phys_m[sk].shape[1] >= M:
-            phys_m[sk] = phys_m[sk][:, :M].contiguous()
-
     set_lepton_chart(ucat, channel, device)
     proxy_tbl = ucat["proxy_class"].to(device).long()
     q_tbl = ucat["q"].to(device).long()
-
-    physical_cls = phys_m["classes"].long()
-    mask = phys_m["slot_mask"].bool()
-    bt_proxy = dict(phys_m, classes=proxy_tbl[physical_cls].to(phys_m["classes"].dtype))
-    enc = pack_k_encoded(context(channel, tbl, phys_m), phys_m, zmap)
-
-    g = [torch.Generator(device=device).manual_seed(int(seed) + 100 + i) for i in range(3)]
-    chart = k_trainer.C.chart(bt_proxy, M)
-    p_cm, st = k.sample(enc, chart, g[0], g[1], gen_c63=g[2])
-
-    b = int(len(p_cm))
-    n = mask.sum(1)
-    a = torch.arange(b, device=device)
-    perm = st["c63_perm"].long()
-    safe = perm.clamp(0, M - 1)
-    placed = torch.arange(M, device=device)[None].expand(b, M)
-    roster = (perm.sort(1).values == placed).all(1) & (perm[a, n - 1] == n - 1)
-    roster &= ((proxy_tbl[physical_cls.gather(1, safe)] == st["c63_cls"].long()) | ~mask).all(1)
-
-    cls = physical_cls.gather(1, safe)
-    pdg = pdg_tbl[cls].masked_fill(~mask, 0)
-    fixed = phys_m["fixed_mass64"].gather(1, safe).double()
-    var_all = phys_m["variable"].gather(1, safe).bool()
-    floor_all = phys_m["mass_lower"].gather(1, safe).double()
-
-    remm = p_cm[a, n - 1].double()
-    var_last = var_all[a, n - 1]
-    floor_last = floor_all[a, n - 1]
-    support = (~var_last | (signed_mass_margin(remm, floor_last) > 0)) & (remm[:, 0] > 0)
-
-    finite = (torch.isfinite(p_cm).all(2) | ~mask).all(1)
-    positive = ((p_cm[..., 0] > 0) | ~mask).all(1)
-    shell_err = (p_cm[..., 0].double().square() - p_cm[..., 1:].double().square().sum(2) - fixed.square()).abs()
-    shell_err = shell_err.masked_fill(~mask | var_all, 0.0)
-    shell_max = shell_err.amax(1)
-    on_shell = shell_max <= 2e-6
-
-    ledger = (q_tbl[cls] * mask[..., None]).sum(1)
     expected_ledger = tbl.init_tensor.to(device)[None]
-    ledger_ok = (ledger == expected_ledger).all(1)
 
-    cm_total = p_cm.double().masked_fill(~mask[..., None], 0.0).sum(1)
-    cm_res = cm_total.clone()
-    cm_res[:, 0] -= phys_m["W"].double()
-    cm_close = cm_res.abs().amax(1)
-
-    p_lab = to_lab(p_cm.double(), phys_m["P"].double(), phys_m["basis"].double()).masked_fill(~mask[..., None], 0.0)
-    incoming = phys_m["initial_p4"].double().sum(1)
-    lab_close = (p_lab.sum(1) - incoming).abs().amax(1)
-    lab_pos = ((p_lab[..., 0] > 0) | ~mask).all(1)
-
-    flags = dict(
-        native=st["fail"].bool(),
-        nonfinite=~finite,
-        roster=~roster,
-        remnant_support=~support,
-        positive_energy=~positive,
-        on_shell=~on_shell,
-        ledger=~ledger_ok,
-        cm_closure=~(cm_close <= 1e-6),
-        lab_closure=~(lab_close <= 1e-6),
-        lab_positive_energy=~lab_pos,
-        vm_exhausted=st["vm_exhausted"] > 0,
+    buckets = partition_sorted_k_buckets(n_slots, int(k_max_slots))
+    flag_names = (
+        "native", "nonfinite", "roster", "remnant_support", "positive_energy",
+        "on_shell", "ledger", "cm_closure", "lab_closure", "lab_positive_energy", "vm_exhausted",
     )
-    fail = torch.stack(tuple(flags.values())).any(0)
-    valid = (~fail).nonzero().flatten()
+    flag_counts: dict[str, int] = {fn: 0 for fn in flag_names}
+    n_k_fail_tot = 0
+    n_valid_tot = 0
+    valid_src_parts: list[torch.Tensor] = []
+    p4_lab_parts: list[torch.Tensor] = []
+    pdg_parts: list[torch.Tensor] = []
+    mask_parts: list[torch.Tensor] = []
+    init_p4_parts: list[torch.Tensor] = []
+    lc_parts: list[torch.Tensor] = []
+    cc_parts: list[torch.Tensor] = []
+    os_parts: list[torch.Tensor] = []
+    ledger_ok_parts: list[torch.Tensor] = []
+
+    for bi, b_idx in enumerate(buckets):
+        if len(buckets) == 1:
+            phys_b = phys_d
+            M = M_global
+        else:
+            phys_b = {
+                kk: (vv[b_idx] if torch.is_tensor(vv) and vv.ndim >= 1 and len(vv) == B_live else vv)
+                for kk, vv in phys_d.items()
+            }
+            M = int(n_slots[b_idx].max().item())
+
+        phys_m = dict(phys_b)
+        for sk in slot_keys:
+            if sk in phys_m and phys_m[sk].ndim >= 2 and phys_m[sk].shape[1] >= M:
+                phys_m[sk] = phys_m[sk][:, :M].contiguous()
+
+        physical_cls = phys_m["classes"].long()
+        mask = phys_m["slot_mask"].bool()
+        bt_proxy = dict(phys_m, classes=proxy_tbl[physical_cls].to(phys_m["classes"].dtype))
+        enc = pack_k_encoded(context(channel, tbl, phys_m), phys_m, zmap)
+
+        g = [torch.Generator(device=device).manual_seed(int(seed) + 100 + bi * 17 + i) for i in range(3)]
+        chart = k_trainer.C.chart(bt_proxy, M)
+        p_cm, st = k.sample(enc, chart, g[0], g[1], gen_c63=g[2])
+
+        b = int(len(p_cm))
+        n = mask.sum(1)
+        a = torch.arange(b, device=device)
+        perm = st["c63_perm"].long()
+        safe = perm.clamp(0, M - 1)
+        placed = torch.arange(M, device=device)[None].expand(b, M)
+        roster = (perm.sort(1).values == placed).all(1) & (perm[a, n - 1] == n - 1)
+        roster &= ((proxy_tbl[physical_cls.gather(1, safe)] == st["c63_cls"].long()) | ~mask).all(1)
+
+        cls = physical_cls.gather(1, safe)
+        pdg = pdg_tbl[cls].masked_fill(~mask, 0)
+        fixed = phys_m["fixed_mass64"].gather(1, safe).double()
+        var_all = phys_m["variable"].gather(1, safe).bool()
+        floor_all = phys_m["mass_lower"].gather(1, safe).double()
+
+        remm = p_cm[a, n - 1].double()
+        var_last = var_all[a, n - 1]
+        floor_last = floor_all[a, n - 1]
+        support = (~var_last | (signed_mass_margin(remm, floor_last) > 0)) & (remm[:, 0] > 0)
+
+        finite = (torch.isfinite(p_cm).all(2) | ~mask).all(1)
+        positive = ((p_cm[..., 0] > 0) | ~mask).all(1)
+        shell_err = (p_cm[..., 0].double().square() - p_cm[..., 1:].double().square().sum(2) - fixed.square()).abs()
+        shell_err = shell_err.masked_fill(~mask | var_all, 0.0)
+        shell_max = shell_err.amax(1)
+        on_shell = shell_max <= 2e-6
+
+        ledger = (q_tbl[cls] * mask[..., None]).sum(1)
+        ledger_ok = (ledger == expected_ledger).all(1)
+
+        cm_total = p_cm.double().masked_fill(~mask[..., None], 0.0).sum(1)
+        cm_res = cm_total.clone()
+        cm_res[:, 0] -= phys_m["W"].double()
+        cm_close = cm_res.abs().amax(1)
+
+        p_lab = to_lab(p_cm.double(), phys_m["P"].double(), phys_m["basis"].double()).masked_fill(~mask[..., None], 0.0)
+        incoming = phys_m["initial_p4"].double().sum(1)
+        lab_close = (p_lab.sum(1) - incoming).abs().amax(1)
+        lab_pos = ((p_lab[..., 0] > 0) | ~mask).all(1)
+
+        flags_b = dict(
+            native=st["fail"].bool(),
+            nonfinite=~finite,
+            roster=~roster,
+            remnant_support=~support,
+            positive_energy=~positive,
+            on_shell=~on_shell,
+            ledger=~ledger_ok,
+            cm_closure=~(cm_close <= 1e-6),
+            lab_closure=~(lab_close <= 1e-6),
+            lab_positive_energy=~lab_pos,
+            vm_exhausted=st["vm_exhausted"] > 0,
+        )
+        fail_b = torch.stack(tuple(flags_b.values())).any(0)
+        valid_b = (~fail_b).nonzero().flatten()
+
+        for fk, fv in flags_b.items():
+            flag_counts[fk] += int(fv.sum().item())
+        n_k_fail_tot += int(fail_b.sum().item())
+        nv_b = int(len(valid_b))
+        n_valid_tot += nv_b
+        if nv_b > 0:
+            valid_src_parts.append(live[b_idx[valid_b]].cpu())
+            p4_lab_parts.append(pad_slot_dim(p_lab[valid_b], M_global).cpu())
+            pdg_parts.append(pad_slot_dim(pdg[valid_b], M_global).cpu())
+            mask_parts.append(pad_slot_dim(mask[valid_b], M_global).cpu())
+            init_p4_parts.append(phys_m["initial_p4"][valid_b].double().cpu())
+            lc_parts.append(lab_close[valid_b].cpu())
+            cc_parts.append(cm_close[valid_b].cpu())
+            os_parts.append(shell_max[valid_b].cpu())
+            ledger_ok_parts.append(ledger_ok[valid_b].cpu())
+
+    if n_valid_tot == 0:
+        return dict(
+            n_total=B,
+            n_c_dead=c_dead_count,
+            n_k_fail=n_k_fail_tot,
+            n_valid=0,
+            n_first_live=n_first_live,
+            n_first_cc=n_first_cc,
+            cc_attempts_total=cc_attempts_total,
+            cc_unresolved=cc_unresolved,
+            flags=flag_counts,
+            valid_src=torch.empty(0, dtype=torch.long),
+            p4_lab=torch.empty(0, M_global, 4, dtype=torch.float64),
+            pdg=torch.empty(0, M_global, dtype=torch.int64),
+            slot_mask=torch.empty(0, M_global, dtype=torch.bool),
+            initial_p4=torch.empty(0, 2, 4, dtype=torch.float64),
+            lab_closure=torch.empty(0, dtype=torch.float64),
+            cm_closure=torch.empty(0, dtype=torch.float64),
+            on_shell_max=torch.empty(0, dtype=torch.float64),
+            ledger_ok=torch.empty(0, dtype=torch.bool),
+        )
 
     return dict(
         n_total=B,
         n_c_dead=c_dead_count,
-        n_k_fail=int(fail.sum().item()),
-        n_valid=int(len(valid)),
+        n_k_fail=n_k_fail_tot,
+        n_valid=n_valid_tot,
         n_first_live=n_first_live,
         n_first_cc=n_first_cc,
         cc_attempts_total=cc_attempts_total,
         cc_unresolved=cc_unresolved,
-        flags={fk: int(fv.sum().item()) for fk, fv in flags.items()},
-        valid_src=live[valid].cpu(),
-        p4_lab=p_lab[valid].cpu(),
-        pdg=pdg[valid].cpu(),
-        slot_mask=mask[valid].cpu(),
-        initial_p4=phys_m["initial_p4"][valid].double().cpu(),
-        lab_closure=lab_close[valid].cpu(),
-        cm_closure=cm_close[valid].cpu(),
-        on_shell_max=shell_max[valid].cpu(),
-        ledger_ok=ledger_ok[valid].cpu(),
+        flags=flag_counts,
+        valid_src=torch.cat(valid_src_parts, dim=0),
+        p4_lab=torch.cat(p4_lab_parts, dim=0),
+        pdg=torch.cat(pdg_parts, dim=0),
+        slot_mask=torch.cat(mask_parts, dim=0),
+        initial_p4=torch.cat(init_p4_parts, dim=0),
+        lab_closure=torch.cat(lc_parts, dim=0),
+        cm_closure=torch.cat(cc_parts, dim=0),
+        on_shell_max=torch.cat(os_parts, dim=0),
+        ledger_ok=torch.cat(ledger_ok_parts, dim=0),
     )
 
 
@@ -663,9 +1020,11 @@ def resolve_validation_contract(saved_ckpt: dict[str, Any], registry: dict[str, 
     """Resolve energy support, k_backbone, slot_cap, and rate_head from checkpoint contract & registry."""
     try:
         from nutmeg.m2.channels import MAX_ALLOWED_E_HI, resolve_energy_support
+        from nutmeg.m2.qmax import resolve_qmax
         from nutmeg.m2.slot_cap import resolve_slot_cap
     except ImportError:
         from nutmeg.m2.channels import MAX_ALLOWED_E_HI, resolve_energy_support
+        from nutmeg.m2.qmax import resolve_qmax
         from nutmeg.m2.slot_cap import resolve_slot_cap
 
     ckpt_contract = saved_ckpt.get("contract") or {}
@@ -686,6 +1045,7 @@ def resolve_validation_contract(saved_ckpt: dict[str, Any], registry: dict[str, 
     )
     k_backbone = str(ckpt_contract.get("k_backbone", "base"))
     slot_cap = resolve_slot_cap(ckpt_contract, default=resolve_slot_cap(registry))
+    qmax = resolve_qmax(ckpt_contract, default=resolve_qmax(registry))
     model_sd = saved_ckpt.get("model") or {}
     has_rate_head = bool(ckpt_contract.get("rate_head", False)) or any(
         str(k_).startswith("composition.rate_head.") for k_ in model_sd
@@ -697,10 +1057,90 @@ def resolve_validation_contract(saved_ckpt: dict[str, Any], registry: dict[str, 
         allow_high_e_beyond_9_gev=allow_high_e_beyond_9_gev,
         k_backbone=k_backbone,
         slot_cap=slot_cap,
+        qmax=qmax,
         rate_head=has_rate_head,
         rate_knots=rate_knots,
         campaign_profile=str(ckpt_contract.get("campaign_profile", registry.get("campaign_profile", "v1"))),
     )
+
+
+def _pick_world_idx_for_energy(e_val: float, pair_worlds: list[tuple[int, dict]]) -> int:
+    for wi, w in pair_worlds:
+        lo, hi = _world_energy_bounds(w)
+        if lo - 1e-9 <= e_val < hi + 1e-9:
+            return int(wi)
+    return int(pair_worlds[0][0])
+
+
+def _sample_model_energies_for_flux(
+    c,
+    channel: str,
+    pair_worlds: list[tuple[int, dict]],
+    e_lo: float,
+    e_hi: float,
+    flux_kind: str,
+    n_events: int,
+    device,
+    seed: int,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Sample incoming E_beam from flux(E) * RateHeadM2(E) with matching world indices."""
+    import torch
+
+    edges = np.geomspace(float(e_lo), float(e_hi), 1025, dtype=np.float64)
+    e_mid = np.sqrt(edges[:-1] * edges[1:])
+    de = edges[1:] - edges[:-1]
+    sig_np = np.empty_like(e_mid)
+    wi_mid = np.array([_pick_world_idx_for_energy(float(ev), pair_worlds) for ev in e_mid], dtype=np.int64)
+    with torch.no_grad():
+        for wi_u in np.unique(wi_mid).tolist():
+            mask_u = wi_mid == int(wi_u)
+            e_t = torch.as_tensor(e_mid[mask_u], dtype=torch.float64, device=device)
+            _, sig_u = c.predict_log_sigma_tot(channel, e_t, int(wi_u))
+            sig_np[mask_u] = sig_u.detach().cpu().numpy()
+
+    phi = np.ones_like(e_mid) if flux_kind == "flat" else (1.0 / np.clip(e_mid, 1e-6, None))
+    p_bin = np.maximum(de * phi * sig_np, 0.0)
+    p_sum = float(np.sum(p_bin))
+    if not (math.isfinite(p_sum) and p_sum > 0.0):
+        raise RuntimeError(f"Non-positive flux*sigma integral for {channel} on [{e_lo}, {e_hi})")
+    p_bin /= p_sum
+
+    rng = np.random.default_rng(int(seed))
+    b_idx = rng.choice(len(p_bin), size=int(n_events), p=p_bin)
+    e_draws = edges[b_idx] + rng.uniform(0.0, 1.0, size=int(n_events)) * de[b_idx]
+    e_draws = np.clip(e_draws, float(e_lo) + 1e-6, float(e_hi) - 1e-6)
+    wi_draws = np.array([_pick_world_idx_for_energy(float(ev), pair_worlds) for ev in e_draws], dtype=np.int64)
+    return e_draws, wi_draws
+
+
+def _build_initial_rows_for_energies(
+    tpl_row: dict[str, Any],
+    tbl,
+    e_draws: np.ndarray,
+    wi_draws: np.ndarray,
+    ndial: int,
+    kmag_fn,
+    scalar_fn,
+) -> dict[str, Any]:
+    """Construct CPU initial rows with sampled incoming energies for C.sample(free_s=False)."""
+    import topo76
+    import torch
+
+    b = int(e_draws.size)
+    mt = float(tbl.target_mass)
+    base: dict[str, Any] = {}
+    for kk, vv in tpl_row.items():
+        if torch.is_tensor(vv) and vv.ndim >= 1 and vv.shape[0] == 1:
+            reps = [b] + [1] * (vv.ndim - 1)
+            base[kk] = vv.repeat(*reps).clone()
+        else:
+            base[kk] = vv
+    s_t = torch.tensor(mt * mt + 2.0 * mt * np.asarray(e_draws, dtype=np.float64), dtype=torch.float64)
+    rows_out = topo76.rows_with_s(base, s_t, kmag_fn, scalar_fn)
+    rows_out["zp_world"] = torch.as_tensor(wi_draws, dtype=torch.long)
+    rows_out["zp_dial"] = torch.zeros((b, 1, int(ndial)), dtype=torch.float32)
+    rows_out["zp_sfac"] = torch.ones((b,), dtype=torch.float64)
+    return rows_out
 
 
 # --------------------------------------------------------------------------- Stage 1: GPU Generate
@@ -711,17 +1151,16 @@ def run_generate(args: argparse.Namespace) -> None:
     os.environ["SC_PARSE65"] = str(args.data_dir / "parse" / "s0p")
 
     device = torch.device(f"cuda:{args.gpu_index}" if torch.cuda.is_available() else "cpu")
-    torch.backends.cuda.matmul.allow_tf32 = False
-    torch.backends.cudnn.allow_tf32 = False
 
     from eval24 import to_lab
 
-    from nutmeg.m2.channels import CHANNELS, build_unified_open_catalog
+    from nutmeg.m2.channels import CHANNELS, TARGET_INFO, build_unified_open_catalog
     from nutmeg.m2.composition import (
         load_multichan_network_state_dict,
         make_multichan_composition,
     )
     from nutmeg.m2.fast.config import M2FastConfig
+    from nutmeg.m2.fast_inference import enable_m2_multichan_fast_inference
     from nutmeg.m2.kinematics import build_multichan_context, build_multichan_k
     from nutmeg.m2.trainer import ParameterEMA, build_zmap_from_registry
 
@@ -731,7 +1170,15 @@ def run_generate(args: argparse.Namespace) -> None:
 
     channels_filter = {c.strip() for c in args.channels.split(",") if c.strip()} if args.channels else None
     gens_filter = {g.strip() for g in args.generators.split(",") if g.strip()} if args.generators else None
-    pairs = _discover_pairs(plan, channels_filter=channels_filter, gens_filter=gens_filter)
+    world_tags_filter = {t.strip() for t in args.world_tags.split(",") if t.strip()} if args.world_tags else None
+    pairs = _discover_pairs(
+        plan,
+        channels_filter=channels_filter,
+        gens_filter=gens_filter,
+        world_tags_filter=world_tags_filter,
+        e_min=args.e_min,
+        e_max=args.e_max,
+    )
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
     claims_dir = args.out_dir / "_claims"
@@ -761,6 +1208,12 @@ def run_generate(args: argparse.Namespace) -> None:
         compile_fast=False,
         rate_head=val_contract["rate_head"],
         rate_knots=val_contract["rate_knots"],
+        rate_mode=str(
+            saved.get("contract", {}).get(
+                "rate_mode",
+                "direct_log_sigma_over_e" if "composition.rate_head.out_proj.weight" in saved["model"] else "s_head_residual",
+            )
+        ),
         e_lo=val_contract["e_lo"],
         e_hi=val_contract["e_hi"],
         slot_cap=val_contract["slot_cap"],
@@ -774,6 +1227,7 @@ def run_generate(args: argparse.Namespace) -> None:
         compile_k=False,
         k_backbone=k_backbone,
         slot_cap=val_contract["slot_cap"],
+        qmax=val_contract["qmax"],
     )
     context = build_multichan_context(ucat, k_backbone=k_backbone).to(device)
     network = torch.nn.ModuleDict({"composition": c, "kinematics": k, "context": context, "zmap": zmap})
@@ -790,6 +1244,14 @@ def run_generate(args: argparse.Namespace) -> None:
     network.eval()
     k._val59 = True
     k.cmp_eps = 0.0
+    fast_meta = enable_m2_multichan_fast_inference(c, ucat, device=device)
+    from nutmeg.model.full_event_cm_brc_stage_a import brc_kmag as _brc_kmag
+    from nutmeg.model.full_event_cm_invariants_first import scalar_context as _scalar_context
+
+    print(
+        f"[rank={args.worker_id} dev={device}] fast_sample={fast_meta} chunk={args.chunk:,d} k_max_slots={args.k_max_slots:,d}",
+        flush=True,
+    )
 
     pdg_tbl_np = ucat["pdg"].cpu().numpy()
     ref_tbl_np = ucat["ref"].cpu().numpy()
@@ -821,13 +1283,53 @@ def run_generate(args: argparse.Namespace) -> None:
         try:
             pair_dir.mkdir(parents=True, exist_ok=True)
             pair_seed = int(args.seed) + idx * 7919
+            flux_plan = _resolve_pair_flux_plan(
+                pair,
+                e_min=args.e_min,
+                e_max=args.e_max,
+                flux_mode=args.flux_mode,
+                energy_sampling=args.energy_sampling,
+            )
             t_load0 = time.monotonic()
-            rows, load_meta = _load_heldout_rows_for_pair(pair, plan, ucat, args.n_events, pair_seed)
+            rows, load_meta = _load_heldout_rows_for_pair(
+                pair,
+                plan,
+                ucat,
+                args.n_events,
+                pair_seed,
+                e_min=flux_plan["e_lo_eff"],
+                e_max=flux_plan["e_hi_eff"],
+                resolved_flux=flux_plan["resolved_flux"],
+            )
             t_load = time.monotonic() - t_load0
             n_rows = int(len(rows["W"]))
             proj, tgt = CHANNELS[ch]
             is_free = bool(c.reactions[ch].free)
             cc_only = pair["selection"] == "cc"
+
+            use_rate_head_energy = (
+                args.energy_sampling == "rate_head"
+                and getattr(c, "rate_head", None) is not None
+                and flux_plan["resolved_flux"] in ("flat", "inv_e")
+            )
+            if use_rate_head_energy:
+                e_draws_all, wi_draws_all = _sample_model_energies_for_flux(
+                    c,
+                    ch,
+                    pair["worlds"],
+                    flux_plan["e_lo_eff"],
+                    flux_plan["e_hi_eff"],
+                    flux_plan["resolved_flux"],
+                    n_rows,
+                    device,
+                    seed=pair_seed + 424242,
+                )
+                tpl_row = {
+                    kk: (vv[:1].clone() if torch.is_tensor(vv) and vv.ndim >= 1 and len(vv) == n_rows else vv)
+                    for kk, vv in rows.items()
+                }
+            else:
+                e_draws_all, wi_draws_all, tpl_row = None, None, None
 
             truth_tables: list[dict[str, np.ndarray]] = []
             gen_tables: list[dict[str, np.ndarray]] = []
@@ -879,8 +1381,21 @@ def run_generate(args: argparse.Namespace) -> None:
                     )
                     t_obs_acc += time.monotonic() - t_o0
 
-                    # Sample generated chunk on GPU
+                    # Sample generated chunk on GPU (natural RateHeadM2*flux E_beam or forced truth E_beam)
                     t_s0 = time.monotonic()
+                    sub_gen = (
+                        _build_initial_rows_for_energies(
+                            tpl_row,
+                            c.reactions[ch],
+                            e_draws_all[start:stop],
+                            wi_draws_all[start:stop],
+                            int(plan["ndial"]),
+                            _brc_kmag,
+                            _scalar_context,
+                        )
+                        if use_rate_head_energy
+                        else sub
+                    )
                     res = _sample_chunk_with_optional_cc_rejection(
                         c,
                         k,
@@ -889,11 +1404,12 @@ def run_generate(args: argparse.Namespace) -> None:
                         k_trainer,
                         ucat,
                         ch,
-                        sub,
+                        sub_gen,
                         device,
                         seed=pair_seed + start,
                         cc_only_reject=cc_only,
                         max_cc_tries=args.max_cc_tries,
+                        k_max_slots=int(args.k_max_slots),
                     )
                     t_sample_acc += time.monotonic() - t_s0
                     tot_n += res["n_total"]
@@ -917,9 +1433,9 @@ def run_generate(args: argparse.Namespace) -> None:
                         ledger_ok_sum += int(res["ledger_ok"].sum().item())
                         lab_closures_all.append(lc)
                         sw_g = (
-                            sub["zp_w"][res["valid_src"]].double().numpy()
-                            if "zp_w" in sub
-                            else None
+                            None
+                            if use_rate_head_energy
+                            else (sub["zp_w"][res["valid_src"]].double().numpy() if "zp_w" in sub else None)
                         )
                         gen_tables.append(
                             _m2_events_to_pv_observables(
@@ -944,6 +1460,108 @@ def run_generate(args: argparse.Namespace) -> None:
 
             lc_cat = np.concatenate(lab_closures_all) if lab_closures_all else np.zeros(1)
             elapsed = time.monotonic() - t_pair
+            # Evaluate explicit RateHeadM2 total cross-section sigma(E)/E curve + collect exact truth references
+            cs_path = pair_dir / "cross_section.json"
+            if getattr(c, "rate_head", None) is not None and pair["worlds"]:
+                try:
+                    import torch
+
+                    e_lo_c = max(float(flux_plan["e_lo_eff"]), 0.12)
+                    e_hi_c = float(flux_plan["e_hi_eff"])
+                    e_grid_np = np.geomspace(e_lo_c, min(e_hi_c * 0.995, e_hi_c - 0.02), 200, dtype=np.float64)
+                    # Evaluate at matching world index for each E_beam across pair_worlds
+                    wi_ref = int(pair["worlds"][0][0])
+                    wi_grid = np.array([_pick_world_idx_for_energy(float(ev), pair["worlds"]) for ev in e_grid_np], dtype=np.int64)
+                    sig_np = np.empty_like(e_grid_np)
+                    with torch.no_grad():
+                        for wi_u in np.unique(wi_grid).tolist():
+                            mu = wi_grid == int(wi_u)
+                            e_t = torch.as_tensor(e_grid_np[mu], dtype=torch.float64, device=device)
+                            _, sig_u = c.predict_log_sigma_tot(ch, e_t, int(wi_u))
+                            sig_np[mu] = sig_u.detach().cpu().numpy()
+                    sig_over_e = (sig_np / e_grid_np).astype(np.float64)
+                    # Collect all calibrated truth references for this (channel, generator) across all energy slices
+                    t_e_list: list[float] = []
+                    t_y_list: list[float] = []
+                    t_hw_list: list[float] = []
+                    for _wi_all, w_all in enumerate(registry.get("worlds", [])):
+                        if w_all.get("channel") != ch:
+                            continue
+                        if f"{w_all['name']}/{w_all['tune']}" != gen:
+                            continue
+                        if bool(w_all.get("held_out", False)) or bool(w_all.get("dial_world", False)):
+                            continue
+                        st_all = w_all.get("s_term") or {}
+                        frb = st_all.get("flux_rate_bins") or w_all.get("flux_rate_bins")
+                        if isinstance(frb, dict) and frb.get("edges") and frb.get("log_int_target_1e38"):
+                            eds = np.asarray(frb["edges"], dtype=np.float64)
+                            l_int = np.asarray(frb["log_int_target_1e38"], dtype=np.float64)
+                            fk = str(frb.get("flux_kind", "")).lower()
+                            for bi in range(len(l_int)):
+                                e0, e1 = float(eds[bi]), float(eds[bi + 1])
+                                b_int = math.exp(float(l_int[bi]))
+                                if fk == "power_law":
+                                    pw = float(frb.get("flux_power", -1.0))
+                                    eref = float(frb.get("flux_reference_gev", 10.0))
+                                    p_eff = pw + 2.0
+                                    denom = (
+                                        math.pow(eref, -pw) * math.log(e1 / e0)
+                                        if abs(p_eff) < 1e-9
+                                        else (math.pow(e1, p_eff) - math.pow(e0, p_eff)) / (p_eff * math.pow(eref, pw))
+                                    )
+                                else:
+                                    val_f = float(frb.get("flux_value", 1.0))
+                                    denom = 0.5 * val_f * (e1 * e1 - e0 * e0)
+                                t_e_list.append(0.5 * (e0 + e1))
+                                t_y_list.append(b_int / max(denom, 1e-300))
+                                t_hw_list.append(0.5 * (e1 - e0))
+                        elif st_all.get("mode") in ("grid", "grid_cc") and isinstance(st_all.get("grid"), dict):
+                            g_blk = st_all["grid"]
+                            ge = np.asarray(g_blk.get("E", []), dtype=np.float64)
+                            if g_blk.get("log_sigma_grid_1e38") is not None:
+                                gsig = np.exp(np.asarray(g_blk["log_sigma_grid_1e38"], dtype=np.float64))
+                            elif g_blk.get("sigma") is not None:
+                                gsig = np.asarray(g_blk["sigma"], dtype=np.float64) * (
+                                    float(TARGET_INFO[int(tgt)].A) / 1.0e-38
+                                )
+                            else:
+                                gsig = np.asarray([], dtype=np.float64)
+                            if ge.size > 0 and gsig.shape == ge.shape:
+                                for ei, si in zip(ge.tolist(), gsig.tolist()):
+                                    if ei > 0.0 and si > 0.0:
+                                        t_e_list.append(float(ei))
+                                        t_y_list.append(float(si / ei))
+                                        t_hw_list.append(0.0)
+                    if args.e_min is not None or args.e_max is not None:
+                        kept_triples = [
+                            (ee, yy, hh)
+                            for ee, yy, hh in zip(t_e_list, t_y_list, t_hw_list)
+                            if (float(e_lo_c) * 0.95 <= ee <= float(e_hi_c) * 1.05)
+                        ]
+                        t_e_list = [x[0] for x in kept_triples]
+                        t_y_list = [x[1] for x in kept_triples]
+                        t_hw_list = [x[2] for x in kept_triples]
+                    vlines = [[10.0, "10 GeV"]] if e_hi_c > 12.0 else []
+                    cs_payload = dict(
+                        channel=ch,
+                        generator=gen,
+                        world_idx=wi_ref,
+                        title=rf"Total cross section $\sigma_{{\mathrm{{tot}}}}(E)/E$ — {ch} ({gen})",
+                        truth_label=f"Truth H5 / spline ({gen})",
+                        model_label=f"M2 step-{step:,d} RateHeadM2 ({gen})",
+                        curve_e_gev=e_grid_np.tolist(),
+                        curve_sigma_over_e=sig_over_e.tolist(),
+                        truth_e_gev=t_e_list,
+                        truth_sigma_over_e=t_y_list,
+                        truth_x_halfwidth=t_hw_list if any(h > 0.0 for h in t_hw_list) else None,
+                        vlines_gev=vlines,
+                        log_x=True,
+                    )
+                    tmp_cs = cs_path.with_suffix(".tmp.json")
+                    tmp_cs.write_text(json.dumps(cs_payload, indent=2))
+                    os.replace(tmp_cs, cs_path)
+                except Exception as exc_cs:
+                    print(f"[warn] cross_section.json evaluation failed for {ch}/{gen}: {exc_cs}", flush=True)
             inv = dict(
                 channel=ch,
                 generator=gen,
@@ -954,8 +1572,11 @@ def run_generate(args: argparse.Namespace) -> None:
                 step=step,
                 weights=weight_tag,
                 temperature=1.0,
-                e_lo_gev=val_contract["e_lo"],
-                e_hi_gev=val_contract["e_hi"],
+                e_lo_gev=flux_plan["e_lo_eff"],
+                e_hi_gev=flux_plan["e_hi_eff"],
+                flux_mode=flux_plan["resolved_flux"],
+                flux_label=flux_plan["flux_label"],
+                energy_sampling=("rate_head" if use_rate_head_energy else "forced_truth"),
                 allow_high_e_beyond_9_gev=val_contract["allow_high_e_beyond_9_gev"],
                 slot_cap=val_contract["slot_cap"],
                 rate_head=val_contract["rate_head"],
@@ -983,6 +1604,9 @@ def run_generate(args: argparse.Namespace) -> None:
                 t_obs_s=round(t_obs_acc, 2),
                 events_per_s=round(n_rows / max(elapsed, 1e-6), 1),
                 worker_id=int(args.worker_id),
+                chunk=int(args.chunk),
+                k_max_slots=int(args.k_max_slots),
+                fast_sample=fast_meta,
             )
             tmp_inv = inv_path.with_suffix(".tmp.json")
             tmp_inv.write_text(json.dumps(inv, indent=2))
@@ -1012,14 +1636,13 @@ def _render_one_pair_suite(task: dict[str, Any]) -> dict[str, Any]:
     import matplotlib
 
     matplotlib.use("Agg")
-    from nutmeg.evaluation.physics_validation import (
-        ValidationRun,
-        _json_clean,
-        compute_metrics,
-        write_master_plot_pdf,
-        write_plots,
-        write_summary,
-    )
+    pv = _import_repo_physics_validation()
+    ValidationRun = pv.ValidationRun
+    _json_clean = pv._json_clean
+    compute_metrics = pv.compute_metrics
+    write_master_plot_pdf = pv.write_master_plot_pdf
+    write_plots = pv.write_plots
+    write_summary = pv.write_summary
 
     pair_dir = Path(task["pair_dir"])
     inv_path = pair_dir / "invariants.json"
@@ -1067,6 +1690,8 @@ def _render_one_pair_suite(task: dict[str, Any]) -> dict[str, Any]:
 
     mode_tag = "CC-cond" if inv.get("cc_only_rejection") else "Incl"
     labels = (f"Truth ({gen}, {mode_tag})", f"M2 step-{step:,d} ({gen})")
+    cs_path = pair_dir / "cross_section.json"
+    cs_curve = json.loads(cs_path.read_text()) if cs_path.exists() else None
     write_plots(
         truth,
         generated,
@@ -1080,6 +1705,7 @@ def _render_one_pair_suite(task: dict[str, Any]) -> dict[str, Any]:
         enable_target_plots=False,
         plot_detail=plot_detail,
         keep_pngs=keep_pngs,
+        cross_section_curve=cs_curve,
     )
     sample_counts = {
         labels[0]: int(len(truth["projectile_energy_GeV"])),
@@ -1235,11 +1861,24 @@ def run_summarize(args: argparse.Namespace) -> None:
         miss_lep_t, miss_lep_g, _ = _rate_diff(metrics, "missing_continuation")
         inv_rem_t, inv_rem_g, _ = _rate_diff(metrics, "invalid_remnant_closure")
 
+        scores_blk = metrics.get("scores") if isinstance(metrics.get("scores"), dict) else {}
+        cats_blk = scores_blk.get("categories") if isinstance(scores_blk.get("categories"), dict) else {}
+
+        def _sev(val: Any) -> float:
+            try:
+                fv = float(val)
+                return fv if math.isfinite(fv) else float("nan")
+            except Exception:
+                return float("nan")
+
         row = dict(
             channel=inv["channel"],
             generator=inv["generator"],
             gen_slug=inv["gen_slug"],
             selection=inv["selection"],
+            flux_mode=inv.get("flux_mode", "world_native"),
+            flux_label=inv.get("flux_label", ""),
+            energy_sampling=inv.get("energy_sampling", "forced_truth"),
             step=inv["step"],
             n_truth=inv["n_truth"],
             n_valid=inv["n_valid"],
@@ -1248,6 +1887,11 @@ def run_summarize(args: argparse.Namespace) -> None:
             max_on_shell_GeV2=inv["max_on_shell_GeV2"],
             ledger_exact_frac=inv["ledger_exact_frac"],
             inclusive_cc_frac_first_attempt=inv["inclusive_cc_frac_first_attempt"],
+            severity_overall=_sev(scores_blk.get("overall")),
+            severity_leptonic_inclusive=_sev(cats_blk.get("leptonic_inclusive_kinematics")),
+            severity_hadronic_kinematics=_sev(cats_blk.get("hadronic_kinematics")),
+            severity_remnant_closure=_sev(cats_blk.get("remnant_closure")),
+            projectile_energy_ks=_metric_get(metrics, "projectile_energy_GeV", "ks"),
             cc_truth=cc_t,
             cc_gen=cc_g,
             cc_abs_diff=cc_diff,
@@ -1585,6 +2229,15 @@ def run_summarize(args: argparse.Namespace) -> None:
         f"[summarize] Wrote {pdf_out} + {len(manifest_rows)} heatmap sidecars + summary_matrix.csv for {len(rows)} pairs.",
         flush=True,
     )
+    for r in rows:
+        print(
+            f"  {r['channel']:<10s} {r['generator']:<22s} "
+            f"sev(all={r['severity_overall']:.2f} lep={r['severity_leptonic_inclusive']:.2f} "
+            f"had={r['severity_hadronic_kinematics']:.2f} rem={r['severity_remnant_closure']:.1f}) "
+            f"KS(E={r['projectile_energy_ks']:.4f} pl={r['lepton_p_ks']:.4f} W={r['W_leptonic_ks']:.4f} "
+            f"Q2={r['Q2_ks']:.4f} dpT={r['delta_pT_ks']:.4f})",
+            flush=True,
+        )
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -1594,9 +2247,31 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--data-dir", type=Path, required=True)
     ap.add_argument("--out-dir", type=Path, required=True)
     ap.add_argument("--n-events", type=int, default=131072, help="Target events per (channel, generator) pair")
-    ap.add_argument("--chunk", type=int, default=1024, help="GPU sampling chunk size")
+    ap.add_argument("--chunk", type=int, default=16384, help="GPU sampling chunk size")
+    ap.add_argument("--k-max-slots", type=int, default=450000, help="Adaptive multiplicity bucket ceiling B*M (0 disables)")
     ap.add_argument("--channels", type=str, default="", help="Optional comma-separated channel filter")
     ap.add_argument("--generators", type=str, default="", help="Optional comma-separated generator filter")
+    ap.add_argument("--world-tags", type=str, default="", help="Optional comma-separated world tag filter (e.g. energy-slice isolation)")
+    ap.add_argument("--e-min", type=float, default=None, help="Optional lower neutrino energy window [GeV]")
+    ap.add_argument("--e-max", type=float, default=None, help="Optional upper neutrino energy window [GeV]")
+    ap.add_argument(
+        "--flux-mode",
+        type=str,
+        default="auto",
+        choices=["auto", "flat", "inv_e", "world_native"],
+        help=(
+            "Target physical flux shape reflected consistently in both truth and model samples. "
+            "'auto' is required for mixed/energy-sliced sweeps (uses inv_e/flat on reweightable worlds and "
+            "world_native on flux_tilt worlds); 'flat'/'inv_e' fail fast on flux_tilt worlds."
+        ),
+    )
+    ap.add_argument(
+        "--energy-sampling",
+        type=str,
+        default="rate_head",
+        choices=["rate_head", "forced_truth"],
+        help="Sample incoming E_beam from flux*RateHeadM2 (rate_head) or copy truth E_beam 1:1 (forced_truth)",
+    )
     ap.add_argument("--gpu-index", type=int, default=0)
     ap.add_argument("--worker-id", type=int, default=0)
     ap.add_argument("--workers", type=int, default=32, help="Parallel CPU workers for --stage report")

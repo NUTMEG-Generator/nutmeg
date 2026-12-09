@@ -355,24 +355,51 @@ def load_fisher_bundle(npz_path: Path | str) -> Dict[str, Any]:
 
 
 def resolve_ckpt_model_spec(ckpt: Dict[str, Any], registry: Dict[str, Any]) -> Dict[str, Any]:
-    """Resolve energy support, k_backbone, and RateHeadM2 contract from checkpoint + registry."""
+    """Resolve energy support, k_backbone, slot_cap, qmax, and RateHeadM2 contract from checkpoint + registry."""
     from nutmeg.m2.channels import resolve_energy_support
+    from nutmeg.m2.qmax import resolve_qmax
+    from nutmeg.m2.slot_cap import resolve_slot_cap
 
     ckpt_contract = ckpt.get("contract") or {}
-    reg_lo, reg_hi = resolve_energy_support(registry)
-    e_lo_eff, e_hi_eff = resolve_energy_support(ckpt_contract, default_e_lo=reg_lo, default_e_hi=reg_hi)
+    allow_high_e = bool(
+        ckpt_contract.get(
+            "allow_high_e_beyond_9_gev",
+            registry.get("allow_high_e_beyond_9_gev", False),
+        )
+    )
+    reg_lo, reg_hi = resolve_energy_support(registry, allow_high_e_beyond_9_gev=allow_high_e)
+    e_lo_eff, e_hi_eff = resolve_energy_support(
+        ckpt_contract,
+        default_e_lo=reg_lo,
+        default_e_hi=reg_hi,
+        allow_high_e_beyond_9_gev=allow_high_e,
+    )
     k_backbone = str(ckpt_contract.get("k_backbone", "base"))
+    slot_cap = resolve_slot_cap(ckpt_contract, default=resolve_slot_cap(registry))
+    qmax = resolve_qmax(ckpt_contract, default=resolve_qmax(registry))
     model_sd = ckpt.get("model") or {}
     has_rate_head = bool(ckpt_contract.get("rate_head", False)) or any(
         str(k_).startswith("composition.rate_head.") for k_ in model_sd
     )
     rate_knots = int(ckpt_contract.get("rate_knots", 5)) if has_rate_head else 5
+    rate_mode = str(
+        ckpt_contract.get(
+            "rate_mode",
+            "direct_log_sigma_over_e"
+            if any(str(k_).startswith("composition.rate_head.out_proj.") for k_ in model_sd)
+            else "s_head_residual",
+        )
+    )
     return {
         "e_lo": e_lo_eff,
         "e_hi": e_hi_eff,
+        "allow_high_e_beyond_9_gev": allow_high_e,
         "k_backbone": k_backbone,
+        "slot_cap": int(slot_cap),
+        "qmax": float(qmax),
         "rate_head": has_rate_head,
         "rate_knots": rate_knots,
+        "rate_mode": rate_mode,
         "campaign_profile": str(ckpt_contract.get("campaign_profile", registry.get("campaign_profile", "v1"))),
     }
 
@@ -425,8 +452,11 @@ def _extract_on_m2_multichan(args: argparse.Namespace) -> None:
         compile_fast=False,
         rate_head=spec["rate_head"],
         rate_knots=spec["rate_knots"],
+        rate_mode=spec["rate_mode"],
         e_lo=spec["e_lo"],
         e_hi=spec["e_hi"],
+        slot_cap=spec["slot_cap"],
+        allow_high_e_beyond_9_gev=spec["allow_high_e_beyond_9_gev"],
     )
     k, k_trainer = build_multichan_k(
         zmap,
@@ -435,6 +465,8 @@ def _extract_on_m2_multichan(args: argparse.Namespace) -> None:
         fast_cfg=None,
         compile_k=False,
         k_backbone=spec["k_backbone"],
+        slot_cap=spec["slot_cap"],
+        qmax=spec["qmax"],
     )
     context = build_multichan_context(ucat, k_backbone=spec["k_backbone"]).to(device)
     context.device_checks = device.type == "cuda"

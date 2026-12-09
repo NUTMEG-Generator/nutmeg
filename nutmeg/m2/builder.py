@@ -237,8 +237,8 @@ EXP_BANKS_BY_CHANNEL: dict[str, list[str]] = {
     "nu-14_Ar40": ["DUNEND_RHC_numubar_Ar40"],
     "nu12_Ar40": ["DUNEND_FHC_nue_Ar40"],
     "nu-12_Ar40": ["DUNEND_RHC_nuebar_Ar40"],
-    "nu14_C12": ["DUNEND_FHC_numu_C12", "DUNEND_FHC_numu_C8H8"],
-    "nu-14_C12": ["DUNEND_RHC_numubar_C12", "DUNEND_RHC_numubar_C8H8"],
+    "nu14_C12": ["DUNEND_FHC_numu_C12", "DUNEND_FHC_numu_C8H8", "NuMIME_FHC_numu_C8H8", "NuMILE_FHC_numu_C8H8"],
+    "nu-14_C12": ["DUNEND_RHC_numubar_C12", "DUNEND_RHC_numubar_C8H8", "NuMIME_RHC_numubar_C8H8", "NuMILE_RHC_numubar_C8H8"],
     "nu12_C12": [],  # Covered by monoenergetic for 7 configs; no pure nue C12 exp bank in NUISANCE
     "nu-12_C12": [],
     "nu14_O16": ["T2KND_FHC_numu_O16", "T2KND_FHC_numu_H2O"],
@@ -432,11 +432,19 @@ def _parse_h5_rate_flux_spec(
     *,
     expected_exposure: float | None = None,
     exposure_rtol: float = 1e-2,
+    src_e_lo: float | None = None,
+    src_e_hi: float | None = None,
+    h5_flux_kind: str | None = None,
+    h5_flux_params: Mapping[str, Any] | None = None,
 ) -> dict[str, Any] | None:
-    """Parse analytic flux law from H5 ``/rate/normalization/source`` and verify exact exposure match.
+    """Parse analytic flux law from H5 ``/rate/normalization/source`` (or ``/rate/groups``) and verify exposure match.
 
-    Fails closed (returns ``None``) unless the parsed flux integrates over ``[e_lo, e_hi]`` to
-    match ``expected_exposure`` within ``exposure_rtol``.
+    Supports both ``power_law`` (e.g. ``1/E``) and ``uniform`` calibrated H5 banks, including
+    world supports ``[e_lo, e_hi]`` that are sub-intervals of a wider calibrated H5 domain
+    ``[src_e_lo, src_e_hi]`` (e.g. ``[0.2, 8.0]`` inside a ``[0.2, 10.0]`` uniform H5).
+
+    Fails closed (returns ``None``) on experimental ``histogram`` fluxes, domain mismatch
+    (``[e_lo, e_hi]`` outside ``[src_e_lo, src_e_hi]``), or exposure mismatch (> ``exposure_rtol``).
     """
     import re
 
@@ -445,46 +453,84 @@ def _parse_h5_rate_flux_spec(
     if not (math.isfinite(e0) and math.isfinite(e1) and 0.0 < e0 < e1):
         return None
 
-    m_pow = re.search(
-        r"power_law:\s*\{[^}]*['\"]power['\"]\s*:\s*([-\d.eE+]+)[^}]*['\"]reference_GeV['\"]\s*:\s*([-\d.eE+]+)",
-        src,
-    )
-    if m_pow:
-        pw = float(m_pow.group(1))
-        eref = float(m_pow.group(2))
+    fk_hint = str(h5_flux_kind).strip().lower() if h5_flux_kind is not None else ""
+    if fk_hint and fk_hint not in ("power_law", "uniform"):
+        # Hard fail-closed guard against experimental histogram / unknown fluxes
+        return None
+
+    # Resolve the H5's full exposure domain [dom_lo, dom_hi]
+    dom_lo, dom_hi = e0, e1
+    if src_e_lo is not None and src_e_hi is not None:
+        dom_lo, dom_hi = float(src_e_lo), float(src_e_hi)
+    else:
+        m_dom = re.search(r"energy_GeV\s*=\s*\[\s*([-\d.eE+]+)\s*,\s*([-\d.eE+]+)\s*\]", src)
+        if m_dom:
+            dom_lo, dom_hi = float(m_dom.group(1)), float(m_dom.group(2))
+    if not (math.isfinite(dom_lo) and math.isfinite(dom_hi) and 0.0 < dom_lo < dom_hi):
+        return None
+    if e0 < dom_lo - 1e-6 or e1 > dom_hi + 1e-6:
+        return None
+
+    # 1. Power-law flux (e.g. 1/E)
+    pw: float | None = None
+    eref: float | None = None
+    if fk_hint == "power_law" and isinstance(h5_flux_params, Mapping):
+        if "power" in h5_flux_params and "reference_GeV" in h5_flux_params:
+            pw = float(h5_flux_params["power"])
+            eref = float(h5_flux_params["reference_GeV"])
+    if pw is None or eref is None:
+        m_pow = re.search(
+            r"power_law:\s*\{[^}]*['\"]power['\"]\s*:\s*([-\d.eE+]+)[^}]*['\"]reference_GeV['\"]\s*:\s*([-\d.eE+]+)",
+            src,
+        )
+        if m_pow:
+            pw = float(m_pow.group(1))
+            eref = float(m_pow.group(2))
+    if pw is not None and eref is not None:
         if not (math.isfinite(pw) and math.isfinite(eref) and eref > 0.0):
             return None
         if abs(pw + 1.0) < 1e-9:
-            exp_calc = eref * math.log(e1 / e0)
+            exp_dom = eref * math.log(dom_hi / dom_lo)
+            exp_sub = eref * math.log(e1 / e0)
         else:
-            exp_calc = (math.pow(e1, pw + 1.0) - math.pow(e0, pw + 1.0)) / ((pw + 1.0) * math.pow(eref, pw))
+            exp_dom = (math.pow(dom_hi, pw + 1.0) - math.pow(dom_lo, pw + 1.0)) / ((pw + 1.0) * math.pow(eref, pw))
+            exp_sub = (math.pow(e1, pw + 1.0) - math.pow(e0, pw + 1.0)) / ((pw + 1.0) * math.pow(eref, pw))
         if expected_exposure is not None:
             if (not math.isfinite(expected_exposure)) or expected_exposure <= 0.0:
                 return None
-            if abs(exp_calc - expected_exposure) / expected_exposure > float(exposure_rtol):
+            if abs(exp_dom - expected_exposure) / expected_exposure > float(exposure_rtol):
                 return None
         return dict(
             flux_kind="power_law",
             flux_power=pw,
             flux_reference_gev=eref,
-            exposure_gev=float(exp_calc),
+            exposure_gev=float(exp_sub),
+            h5_exposure_domain_gev=[float(dom_lo), float(dom_hi)],
         )
 
-    m_uni = re.search(r"uniform:\s*\{[^}]*['\"]value['\"]\s*:\s*([-\d.eE+]+)", src)
-    if m_uni:
-        val = float(m_uni.group(1))
+    # 2. Uniform flux (flat phi(E) = value)
+    val: float | None = None
+    if fk_hint == "uniform" and isinstance(h5_flux_params, Mapping) and "value" in h5_flux_params:
+        val = float(h5_flux_params["value"])
+    if val is None:
+        m_uni = re.search(r"uniform:\s*\{[^}]*['\"]value['\"]\s*:\s*([-\d.eE+]+)", src)
+        if m_uni:
+            val = float(m_uni.group(1))
+    if val is not None:
         if not (math.isfinite(val) and val > 0.0):
             return None
-        exp_calc = val * (e1 - e0)
+        exp_dom = val * (dom_hi - dom_lo)
+        exp_sub = val * (e1 - e0)
         if expected_exposure is not None:
             if (not math.isfinite(expected_exposure)) or expected_exposure <= 0.0:
                 return None
-            if abs(exp_calc - expected_exposure) / expected_exposure > float(exposure_rtol):
+            if abs(exp_dom - expected_exposure) / expected_exposure > float(exposure_rtol):
                 return None
         return dict(
             flux_kind="uniform",
             flux_value=val,
-            exposure_gev=float(exp_calc),
+            exposure_gev=float(exp_sub),
+            h5_exposure_domain_gev=[float(dom_lo), float(dom_hi)],
         )
     return None
 
@@ -502,10 +548,15 @@ def _extract_calibrated_flux_bank_rate(
     min_bin_weight: float = 100.0,
     max_shards: int = 32,
 ) -> tuple[bool, dict[str, Any] | None]:
-    """Extract exact multi-bin flux-weighted rate targets from an ``absolute_calibrated`` H5v2 flux bank.
+    """Extract exact multi-bin flux-weighted rate targets from an ``absolute_calibrated`` H5v2 continuous bank.
 
-    Fails closed (returns ``(False, None)``) on any uncalibrated or normalized-only bank, missing
-    ``/rate/normalization/absolute_calibrated == True``, exposure/flux mismatch (>1%), or sparse bin.
+    Works identically across uniform (``< 10 GeV`` and ``[8, 10] GeV``) and power-law (``[10, 50] GeV`` ``1/E``)
+    calibrated banks. Automatically adapts bin count to ``log(e_hi / e_lo)`` (e.g. 16 bins on broad intervals,
+    4 bins on ``[8, 10] GeV``) and merges sparse near-threshold bins inward while keeping exact bin integrals.
+
+    Fails closed (returns ``(False, None)``) on any uncalibrated or normalized-only bank, experimental
+    ``histogram`` flux, missing ``/rate/normalization/absolute_calibrated == True``, exposure/flux mismatch (>1%),
+    or insufficient bin weight.
     """
     files = sorted(glob.glob(src_glob))
     if not files or int(tgt) not in TARGET_INFO:
@@ -516,6 +567,10 @@ def _extract_calibrated_flux_bank_rate(
         else files
     )
 
+    h5_flux_kind: str | None = None
+    h5_flux_params: dict[str, Any] | None = None
+    src_e_lo: float | None = None
+    src_e_hi: float | None = None
     with h5py.File(sample_files[0], "r") as h0:
         if "rate" not in h0 or "normalization" not in h0["rate"]:
             return False, None
@@ -535,19 +590,74 @@ def _extract_calibrated_flux_bank_rate(
         else:
             src_raw = b""
         src_str = src_raw.decode("utf-8", errors="replace") if isinstance(src_raw, (bytes, np.bytes_)) else str(src_raw)
+        if "groups" in h0["rate"]:
+            gg = h0["rate"]["groups"]
+            if "flux_kind" in gg:
+                fk_raw = gg["flux_kind"][0] if getattr(gg["flux_kind"], "ndim", 0) > 0 else gg["flux_kind"][()]
+                h5_flux_kind = fk_raw.decode("utf-8", errors="replace") if isinstance(fk_raw, (bytes, np.bytes_)) else str(fk_raw)
+            if "flux_params_json" in gg:
+                fp_raw = gg["flux_params_json"][0] if getattr(gg["flux_params_json"], "ndim", 0) > 0 else gg["flux_params_json"][()]
+                fp_str = fp_raw.decode("utf-8", errors="replace") if isinstance(fp_raw, (bytes, np.bytes_)) else str(fp_raw)
+                try:
+                    parsed_fp = json.loads(fp_str)
+                    if isinstance(parsed_fp, dict):
+                        h5_flux_params = parsed_fp
+                except Exception:
+                    pass
+            if "exposure_domain_json" in gg:
+                ed_raw = gg["exposure_domain_json"][0] if getattr(gg["exposure_domain_json"], "ndim", 0) > 0 else gg["exposure_domain_json"][()]
+                ed_str = ed_raw.decode("utf-8", errors="replace") if isinstance(ed_raw, (bytes, np.bytes_)) else str(ed_raw)
+                try:
+                    parsed_ed = json.loads(ed_str)
+                    bnds = (parsed_ed.get("bounds") or {}).get("projectile_energy_GeV")
+                    if isinstance(bnds, (list, tuple)) and len(bnds) == 2:
+                        src_e_lo, src_e_hi = float(bnds[0]), float(bnds[1])
+                except Exception:
+                    pass
 
     if not (math.isfinite(int_target_gev2) and int_target_gev2 > 0.0 and math.isfinite(exposure_h5) and exposure_h5 > 0.0):
         return False, None
 
-    flux_spec = _parse_h5_rate_flux_spec(src_str, e_lo, e_hi, expected_exposure=exposure_h5, exposure_rtol=1e-2)
+    flux_spec = _parse_h5_rate_flux_spec(
+        src_str,
+        e_lo,
+        e_hi,
+        expected_exposure=exposure_h5,
+        exposure_rtol=1e-2,
+        src_e_lo=src_e_lo,
+        src_e_hi=src_e_hi,
+        h5_flux_kind=h5_flux_kind,
+        h5_flux_params=h5_flux_params,
+    )
     if flux_spec is None:
         return False, None
 
-    edges = np.geomspace(float(e_lo), float(e_hi), int(n_bins) + 1, dtype=np.float64)
-    h_bins = np.zeros(int(n_bins), dtype=np.float64)
+    log_ratio = math.log(float(e_hi) / float(e_lo))
+    n_bins_eff = max(4, min(int(n_bins), int(round(10.0 * log_ratio)))) if int(n_bins) >= 4 else max(1, int(n_bins))
+    edges = np.geomspace(float(e_lo), float(e_hi), n_bins_eff + 1, dtype=np.float64)
+    h_bins = np.zeros(n_bins_eff, dtype=np.float64)
     w_in = 0.0
     w_tot = 0.0
     n_used = 0
+    # When clipping a uniform H5 domain [dom_lo, dom_hi] down to [e_lo, e_hi] (e.g. [0.2, 8.0] inside a
+    # legacy [0.2, 10.0] H5), track the last three 1-GeV slices up to dom_hi so a known tail event hole
+    # (like the June-2026 9.25-10 GeV deficit in nu14_Ar40) cannot deflate w_tot and inflate w_in / w_tot!
+    dom_bounds = flux_spec.get("h5_exposure_domain_gev")
+    check_tail_hole = (
+        str(flux_spec.get("flux_kind", "")) == "uniform"
+        and isinstance(dom_bounds, (list, tuple))
+        and len(dom_bounds) == 2
+        and float(dom_bounds[1]) > float(e_hi) + 0.5
+        and float(dom_bounds[1]) - float(dom_bounds[0]) >= 3.5
+    )
+    if check_tail_hole:
+        dom_hi_f = float(dom_bounds[1])
+        tail_edges = np.array([dom_hi_f - 3.0, dom_hi_f - 2.0, dom_hi_f - 1.0, dom_hi_f], dtype=np.float64)
+        tail_w = np.zeros(3, dtype=np.float64)
+    else:
+        tail_edges = None
+        tail_w = None
+
     for fp in sample_files:
         with h5py.File(fp, "r") as h:
             if split not in h:
@@ -555,7 +665,9 @@ def _extract_calibrated_flux_bank_rate(
             g = h[split]
             e = np.asarray(g["initial_p4"][:, 0, 0], dtype=np.float64)
             ipdg = g["initial_pdg"][:]
-            if weight_col and weight_col in g:
+            if "rate" in g and "rate_event_weight" in g["rate"] and weight_col in ("", "metadata/wght", "rate/rate_event_weight"):
+                w = np.asarray(g["rate"]["rate_event_weight"][:], dtype=np.float64)
+            elif weight_col and weight_col in g:
                 w = np.asarray(g[weight_col][:], dtype=np.float64)
             elif "rate" in g and "rate_event_weight" in g["rate"]:
                 w = np.asarray(g["rate"]["rate_event_weight"][:], dtype=np.float64)
@@ -565,6 +677,8 @@ def _extract_calibrated_flux_bank_rate(
             if not np.any(ch_m):
                 continue
             w_tot += float(np.sum(w[ch_m]))
+            if check_tail_hole and tail_edges is not None and tail_w is not None:
+                tail_w += np.histogram(e[ch_m], bins=tail_edges, weights=w[ch_m])[0]
             sup_m = ch_m & (e >= float(e_lo)) & (e <= float(e_hi))
             if np.any(sup_m):
                 e_s = e[sup_m]
@@ -573,7 +687,49 @@ def _extract_calibrated_flux_bank_rate(
                 w_in += float(np.sum(w_s))
                 n_used += int(e_s.size)
 
-    if w_tot <= 0.0 or w_in <= 0.0 or np.any(h_bins < float(min_bin_weight)):
+    if w_tot <= 0.0 or w_in <= 0.0:
+        return False, None
+
+    # Correct w_tot ONLY if an excluded upper-energy tail (>e_hi) exhibits a >10% event-deficit hole
+    tail_hole_corr = 1.0
+    if check_tail_hole and tail_edges is not None and tail_w is not None and tail_w[0] > 0.0 and tail_w[1] > 0.0:
+        # Compare weight per (0.5*(b^2 - a^2)) proportional to sigma(E)/E across the last three 1-GeV slices
+        denom_t = 0.5 * (tail_edges[1:] ** 2 - tail_edges[:-1] ** 2)
+        s0 = tail_w[0] / denom_t[0]
+        s1 = tail_w[1] / denom_t[1]
+        s2_exp = s1 * (s1 / s0)  # constant log-slope continuation across the final 1 GeV
+        w2_exp = s2_exp * denom_t[2]
+        if w2_exp > 0.0 and tail_w[2] < 0.90 * w2_exp:
+            w_tot_corr = w_tot + (w2_exp - tail_w[2])
+            tail_hole_corr = w_tot_corr / w_tot
+            w_tot = w_tot_corr
+
+    # Adaptively merge sparse near-threshold bins inward while preserving exact bin boundaries & integrals
+    edges_l = edges.tolist()
+    h_l = h_bins.tolist()
+    while len(h_l) > 2 and min(h_l) < float(min_bin_weight):
+        idx = int(np.argmin(h_l))
+        if idx == 0:
+            h_l[1] += h_l[0]
+            h_l.pop(0)
+            edges_l.pop(1)
+        elif idx == len(h_l) - 1:
+            h_l[-2] += h_l[-1]
+            h_l.pop(-1)
+            edges_l.pop(-2)
+        else:
+            if h_l[idx - 1] <= h_l[idx + 1]:
+                h_l[idx - 1] += h_l[idx]
+                h_l.pop(idx)
+                edges_l.pop(idx)
+            else:
+                h_l[idx + 1] += h_l[idx]
+                h_l.pop(idx)
+                edges_l.pop(idx + 1)
+    edges = np.asarray(edges_l, dtype=np.float64)
+    h_bins = np.asarray(h_l, dtype=np.float64)
+
+    if np.any(h_bins < float(min_bin_weight)):
         return False, None
 
     r_phi_1e38 = (w_in / w_tot) * int_target_gev2 * _GEV2_TO_1E38
@@ -589,10 +745,302 @@ def _extract_calibrated_flux_bank_rate(
         rate_total_1e38=float(r_phi_1e38),
         log_rate_total_1e38=float(math.log(r_phi_1e38)),
         n_events_used=int(n_used),
+        tail_hole_correction_factor=float(tail_hole_corr),
         source=src_str,
         **flux_spec,
     )
     return True, frb
+
+
+def _extract_calibrated_histogram_flux_sigma(
+    src_glob: str,
+    proj: int,
+    tgt: int,
+    *,
+    weight_col: str = "metadata/wght",
+    split: str = "train",
+    e_lo: float = 0.20,
+    e_hi: float = 50.0,
+    n_bins: int = 24,
+    min_neff: float = 200.0,
+    max_shards: int = 12,
+    exposure_rtol: float = 0.02,
+) -> tuple[bool, dict[str, Any] | None]:
+    """Extract flux-independent binned cross sections ``sigma(E_b)`` from a calibrated ``histogram``-flux H5v2 bank.
+
+    Uses the exact stored flux reference histogram ``/rate/reference/<ref_table_name>/{initial_p4,
+    rate_ref_bin_volume, rate_ref_weight}`` together with ``/rate/normalization/integral_target`` (in
+    ``GeV^-2 * flux_exposure / target``) and per-event weights ``w_i``:
+      ``sigma(E_b) [10^-38 cm^2 / target] = (integral_target * W_b / W_tot) / (sum_{j in b} w_ref_j) * _GEV2_TO_1E38``.
+    Strictly fails closed whenever ``absolute_calibrated != True``, ``flux_kind != 'histogram'``,
+    the flux reference table is missing/mismatched vs ``exposure``, or fewer than 2 bins clear ``min_neff``.
+    """
+    files = sorted(glob.glob(src_glob))
+    if not files:
+        return False, None
+
+    int_target_gev2: float | None = None
+    exposure: float | None = None
+    src_str = ""
+    process_coverage = "inclusive"
+    e_ref: np.ndarray | None = None
+    dv_ref: np.ndarray | None = None
+    w_ref: np.ndarray | None = None
+
+    try:
+        with h5py.File(files[0], "r") as f0:
+            if "rate" not in f0 or "normalization" not in f0["rate"] or "groups" not in f0["rate"]:
+                return False, None
+            rn = f0["rate/normalization"]
+            rg = f0["rate/groups"]
+            n_rg = int(np.asarray(rg["flux_kind"]).size) if "flux_kind" in rg else 0
+            n_rn = int(np.asarray(rn["integral_target"]).size) if "integral_target" in rn else 0
+            if n_rg <= 0 or n_rn <= 0:
+                return False, None
+
+            # 1) Match exact (projectile_pdg, target_pdg_or_code) group row (essential for compound H2O/C8H8 H5s!)
+            gi = -1
+            tgt_all: list[int] = []
+            if "projectile_pdg" in rg and "target_pdg_or_code" in rg:
+                p_arr = np.asarray(rg["projectile_pdg"][:], dtype=np.int64).reshape(-1)
+                t_arr = np.asarray(rg["target_pdg_or_code"][:], dtype=np.int64).reshape(-1)
+                tgt_all = [int(x) for x in t_arr.tolist()]
+                for idx_g in range(min(len(p_arr), len(t_arr))):
+                    if int(p_arr[idx_g]) == int(proj) and int(t_arr[idx_g]) == int(tgt):
+                        gi = idx_g
+                        break
+            elif n_rg == 1:
+                gi = 0
+                tgt_all = [int(tgt)]
+            if gi < 0:
+                return False, None
+
+            # Match exact normalization row by group_id (or norm_group_id)
+            ni = -1
+            gid = int(np.asarray(rg["group_id"][:])[gi]) if "group_id" in rg else gi
+            if "group_id" in rn:
+                rn_gids = np.asarray(rn["group_id"][:], dtype=np.int64).reshape(-1)
+                hits = np.where(rn_gids == gid)[0]
+                if hits.size > 0:
+                    ni = int(hits[0])
+            elif "norm_group_id" in rg and "norm_group_id" in rn:
+                ngid = int(np.asarray(rg["norm_group_id"][:])[gi])
+                rn_ngids = np.asarray(rn["norm_group_id"][:], dtype=np.int64).reshape(-1)
+                hits = np.where(rn_ngids == ngid)[0]
+                if hits.size > 0:
+                    ni = int(hits[0])
+            elif n_rn == n_rg:
+                ni = gi
+            if ni < 0:
+                return False, None
+
+            # 2) Composite-target molecular purity guard: if formula_nucleons > A(tgt) * targets_per_formula_unit
+            #    (e.g. H2O A_formula=18 vs O16 A=16) and rate/groups does NOT separate out any other nuclear
+            #    constituent (besides tgt and atomic e- PDG 11), integral_target is molecular (O16+2H), not pure tgt!
+            spec_raw = f0["rate"].attrs.get("spec_json", None)
+            if spec_raw is not None and int(tgt) in TARGET_INFO:
+                try:
+                    spec_str = spec_raw.decode() if isinstance(spec_raw, (bytes, np.bytes_)) else str(spec_raw)
+                    spec_obj = json.loads(spec_str)
+                    for g_obj in spec_obj.get("groups", []):
+                        if int(g_obj.get("group_id", -999)) == gid:
+                            nuis_meta = g_obj.get("nuisance") or {}
+                            a_form = nuis_meta.get("formula_nucleons")
+                            n_t_form = nuis_meta.get("targets_per_formula_unit")
+                            if a_form is not None and n_t_form is not None:
+                                a_exp = int(TARGET_INFO[int(tgt)].A) * int(n_t_form)
+                                if int(a_form) > a_exp:
+                                    other_nuc = {t for t in tgt_all if t not in (int(tgt), 11)}
+                                    if not other_nuc:
+                                        return False, None
+                            break
+                except Exception:
+                    pass
+
+            if "absolute_calibrated" not in rn or not bool(np.asarray(rn["absolute_calibrated"])[ni]):
+                return False, None
+            if "absolute_calibrated" not in rg or not bool(np.asarray(rg["absolute_calibrated"])[gi]):
+                return False, None
+            fk_raw = np.asarray(rg["flux_kind"])[gi] if "flux_kind" in rg else b""
+            fk = fk_raw.decode() if isinstance(fk_raw, (bytes, np.bytes_)) else str(fk_raw)
+            if fk.strip().lower() != "histogram":
+                return False, None
+            if "ref_table_name" not in rg or "reference" not in f0["rate"]:
+                return False, None
+            ref_raw = np.asarray(rg["ref_table_name"])[gi]
+            ref_name = ref_raw.decode() if isinstance(ref_raw, (bytes, np.bytes_)) else str(ref_raw)
+            if ref_name not in f0["rate/reference"]:
+                return False, None
+            ref_g = f0["rate/reference"][ref_name]
+            if not all(k in ref_g for k in ("initial_p4", "rate_ref_bin_volume", "rate_ref_weight")):
+                return False, None
+            e_ref = np.asarray(ref_g["initial_p4"][:, 0, 0], dtype=np.float64)
+            dv_ref = np.asarray(ref_g["rate_ref_bin_volume"][:], dtype=np.float64)
+            w_ref = np.asarray(ref_g["rate_ref_weight"][:], dtype=np.float64)
+            if e_ref.ndim != 1 or e_ref.size < 4 or dv_ref.shape != e_ref.shape or w_ref.shape != e_ref.shape:
+                return False, None
+
+            int_target_gev2 = float(np.asarray(rn["integral_target"])[ni])
+            exposure = float(np.asarray(rn["exposure"])[ni])
+            if not (math.isfinite(int_target_gev2) and int_target_gev2 > 0.0 and math.isfinite(exposure) and exposure > 0.0):
+                return False, None
+            w_ref_sum = float(np.sum(w_ref[np.isfinite(w_ref) & (w_ref > 0.0)]))
+            if not (math.isfinite(w_ref_sum) and w_ref_sum > 0.0):
+                return False, None
+            if abs(w_ref_sum - exposure) / max(exposure, 1e-300) > float(exposure_rtol):
+                return False, None
+
+            if "source" in rn:
+                s0 = np.asarray(rn["source"])[ni]
+                src_str = s0.decode() if isinstance(s0, (bytes, np.bytes_)) else str(s0)
+            if "exposure_domain_json" in rg:
+                ed0 = np.asarray(rg["exposure_domain_json"])[gi]
+                ed_s = ed0.decode() if isinstance(ed0, (bytes, np.bytes_)) else str(ed0)
+                try:
+                    ed_obj = json.loads(ed_s)
+                    pc = str(ed_obj.get("process_coverage", "inclusive")).strip()
+                    if pc.lower() in ("cc_only", "cc"):
+                        process_coverage = "CC_only"
+                    else:
+                        process_coverage = "inclusive"
+                except Exception:
+                    pass
+    except Exception:
+        return False, None
+
+    if e_ref is None or dv_ref is None or w_ref is None or int_target_gev2 is None or exposure is None:
+        return False, None
+
+    # Sort reference histogram bins by energy and construct bin edges
+    order_ref = np.argsort(e_ref)
+    e_ref = e_ref[order_ref]
+    dv_ref = dv_ref[order_ref]
+    w_ref = w_ref[order_ref]
+    edges_ref = np.concatenate([[e_ref[0] - 0.5 * dv_ref[0]], e_ref + 0.5 * dv_ref])
+
+    # 3) Non-uniform reference bin-width guard (e.g. T2KND FlatTree_FLUX where dv jumps 20x at E=10 GeV
+    #    from 0.05 -> 1.0 GeV while the generator sampled counts-per-bin): restrict calibrated extraction
+    #    strictly to the primary contiguous uniform-dv flux body!
+    pos_w = (w_ref > 0.0) & np.isfinite(dv_ref) & (dv_ref > 0.0)
+    if not np.any(pos_w):
+        return False, None
+    dv_peak = float(dv_ref[int(np.argmax(np.where(pos_w, w_ref, -1.0)))])
+    uniform_dv_mask = np.isfinite(dv_ref) & (np.abs(dv_ref - dv_peak) <= 0.05 * max(dv_peak, 1e-12))
+    e_uniform_hi = float(e_hi)
+    # Clamp strictly below the first bin-width jump above the flux peak
+    peak_idx = int(np.argmax(np.where(pos_w, w_ref, -1.0)))
+    bad_after_peak = np.where(~uniform_dv_mask & (np.arange(e_ref.size) > peak_idx))[0]
+    if bad_after_peak.size > 0:
+        jump_idx = int(bad_after_peak[0])
+        e_uniform_hi = min(e_uniform_hi, float(edges_ref[jump_idx]))
+
+    # Accumulate weighted energy histogram over up to max_shards train files (exact channel filter)
+    n_ref = int(e_ref.size)
+    w_hist = np.zeros(n_ref, dtype=np.float64)
+    w2_hist = np.zeros(n_ref, dtype=np.float64)
+    w_tot = 0.0
+    n_used = 0
+    for fp in files[: max(1, int(max_shards))]:
+        try:
+            with h5py.File(fp, "r") as f:
+                if split not in f or "initial_p4" not in f[split] or "initial_pdg" not in f[split]:
+                    continue
+                g = f[split]
+                ip = np.asarray(g["initial_pdg"][:], dtype=np.int64)
+                ch_m = (ip[:, 0] == int(proj)) & (ip[:, 1] == int(tgt))
+                if not np.any(ch_m):
+                    continue
+                e_ev = np.asarray(g["initial_p4"][:, 0, 0], dtype=np.float64)[ch_m]
+                if weight_col in g:
+                    w_ev = np.asarray(g[weight_col][:], dtype=np.float64)[ch_m]
+                elif "metadata/wght" in g:
+                    w_ev = np.asarray(g["metadata/wght"][:], dtype=np.float64)[ch_m]
+                else:
+                    w_ev = np.ones_like(e_ev)
+                ok_ev = np.isfinite(e_ev) & np.isfinite(w_ev) & (w_ev > 0.0) & (e_ev > 0.0)
+                if not np.any(ok_ev):
+                    continue
+                e_ev = e_ev[ok_ev]
+                w_ev = w_ev[ok_ev]
+                w_tot += float(np.sum(w_ev))
+                n_used += int(e_ev.size)
+                idx = np.clip(np.searchsorted(edges_ref, e_ev, side="right") - 1, 0, n_ref - 1)
+                np.add.at(w_hist, idx, w_ev)
+                np.add.at(w2_hist, idx, w_ev * w_ev)
+        except Exception:
+            continue
+
+    if w_tot <= 0.0 or n_used < int(min_neff):
+        return False, None
+
+    # Rebin onto log-spaced bins covering [max(0.20, e_lo), min(e_uniform_hi, max populated uniform ref energy)]
+    pos_ref = (
+        (w_ref > 0.0)
+        & (w_hist > 0.0)
+        & uniform_dv_mask
+        & (e_ref >= max(0.20, float(e_lo)))
+        & (e_ref < float(e_uniform_hi))
+    )
+    if not np.any(pos_ref):
+        return False, None
+    b_lo = max(0.20, float(e_lo), float(e_ref[pos_ref].min()))
+    b_hi = min(float(e_uniform_hi), float(e_ref[pos_ref].max()) + 0.5 * float(dv_ref[pos_ref][-1]))
+    if b_hi <= b_lo * 1.10:
+        return False, None
+    n_b_eff = max(6, min(int(n_bins), int(round(8.0 * math.log(b_hi / b_lo)))))
+    c_edges = np.geomspace(b_lo, b_hi, n_b_eff + 1, dtype=np.float64)
+
+    e_out: list[float] = []
+    lsig_out: list[float] = []
+    stat_out: list[float] = []
+    neff_out: list[float] = []
+    for bi in range(n_b_eff):
+        lo_i, hi_i = float(c_edges[bi]), float(c_edges[bi + 1])
+        m = (e_ref >= lo_i) & (e_ref < hi_i) & (w_ref > 0.0) & uniform_dv_mask & (e_ref < float(e_uniform_hi))
+        if bi == n_b_eff - 1:
+            m = (e_ref >= lo_i) & (e_ref <= hi_i) & (w_ref > 0.0) & uniform_dv_mask & (e_ref < float(e_uniform_hi))
+        if not np.any(m):
+            continue
+        fb = float(np.sum(w_ref[m]))
+        wb = float(np.sum(w_hist[m]))
+        w2b = float(np.sum(w2_hist[m]))
+        if fb <= 0.0 or wb <= 0.0 or w2b <= 0.0:
+            continue
+        neff = (wb * wb) / w2b
+        if neff < float(min_neff):
+            continue
+        e_mean = float(np.sum(e_ref[m] * w_ref[m]) / fb)
+        if not (float(e_lo) <= e_mean < float(e_uniform_hi)):
+            continue
+        sig_1e38 = (int_target_gev2 * (wb / w_tot) / fb) * _GEV2_TO_1E38
+        if not (math.isfinite(sig_1e38) and sig_1e38 > 0.0):
+            continue
+        e_out.append(e_mean)
+        lsig_out.append(math.log(sig_1e38))
+        stat_out.append(1.0 / math.sqrt(neff))
+        neff_out.append(neff)
+
+    if len(e_out) < 2:
+        return False, None
+
+    # Inverse-variance normalized bin weights with a 0.4% systematic floor (statistically optimal!)
+    iv = np.asarray([1.0 / (s * s + 0.004 * 0.004) for s in stat_out], dtype=np.float64)
+    w_norm = (iv / np.sum(iv)).tolist()
+    csb = dict(
+        e_gev=e_out,
+        log_sigma_1e38=lsig_out,
+        sigma_stat_log=stat_out,
+        weights=w_norm,
+        neff=[round(x, 1) for x in neff_out],
+        process_coverage=process_coverage,
+        n_bins=len(e_out),
+        e_min=float(min(e_out)),
+        e_max=float(max(e_out)),
+        n_events_used=int(n_used),
+        source=src_str,
+        flux_kind="histogram",
+    )
+    return True, csb
 
 
 def audit_high_e_rate_coverage(
@@ -618,7 +1066,9 @@ def audit_high_e_rate_coverage(
             continue
         st = w.get("s_term") or {}
         sup = st.get("support") or (st.get("flux") or {}).get("support") or (st.get("grid") or {}).get("support") or []
-        hi_w = max([float(x) for x in sup], default=float(w.get("e_hi_w", 0.0) or 0.0))
+        csb = st.get("cal_sigma_bins") or w.get("cal_sigma_bins")
+        hi_csb = float(csb.get("e_max", 0.0) or 0.0) if isinstance(csb, dict) else 0.0
+        hi_w = max([float(x) for x in sup] + [hi_csb], default=float(w.get("e_hi_w", 0.0) or 0.0))
         if hi_w > float(threshold_gev) + 1e-6:
             sp = resolve_world_rate_spec(w)
             rec = dict(world_idx=wi, channel=w.get("channel"), tag=w.get("tag"), hi_gev=hi_w, kind=sp["kind"], has_abs_rate=sp["has_abs_rate"])
@@ -660,7 +1110,8 @@ def stamp_world_abs_rate_metadata(
     held_out = bool(world.get("held_out", False))
     dial_world = bool(world.get("dial_world", False))
 
-    if held_out or dial_world or normalized_only or (world.get("has_abs_rate") is False) or mode == "off":
+    is_cc_off = (mode == "off") and (str(world.get("selection", "incl")).lower() == "cc")
+    if held_out or dial_world or normalized_only or (world.get("has_abs_rate") is False) or (mode == "off" and not is_cc_off):
         world["has_abs_rate"] = False
         world["rate_total_1e38"] = None
         world["log_rate_total_1e38"] = None
@@ -668,16 +1119,18 @@ def stamp_world_abs_rate_metadata(
         st.pop("rate_total_1e38", None)
         st.pop("log_rate_total_1e38", None)
         st.pop("flux_rate_bins", None)
+        st.pop("cal_sigma_bins", None)
         if isinstance(st.get("grid"), dict) and (held_out or normalized_only):
             st["grid"]["has_abs_rate"] = False
         return world
 
-    if mode == "flux_tilt":
-        # Calibrated known-flux banks (e.g. 10-50 GeV invE GENIE supplements with /rate/normalization
-        # absolute_calibrated==True) receive exact multi-bin flux-weighted rate supervision;
-        # all uncalibrated / experimental normalized flux banks strictly fail closed to has_abs_rate=False.
+    if mode == "flux_tilt" or is_cc_off:
+        # Calibrated known-flux banks (analytic uniform/power_law -> flux_rate_bins) OR calibrated
+        # histogram-flux experiment banks with verified /rate/reference flux table (-> cal_sigma_bins,
+        # supporting both inclusive CC+NC and CC-only GiBUU via log_pcc); all uncalibrated / normalized_only
+        # banks strictly fail closed to has_abs_rate=False.
         frb = st.get("flux_rate_bins") or world.get("flux_rate_bins")
-        if isinstance(frb, dict) and frb.get("rate_total_1e38") is not None:
+        if mode == "flux_tilt" and isinstance(frb, dict) and frb.get("rate_total_1e38") is not None:
             rt_f = float(frb["rate_total_1e38"])
             if math.isfinite(rt_f) and rt_f > 0.0:
                 world["has_abs_rate"] = True
@@ -688,6 +1141,12 @@ def stamp_world_abs_rate_metadata(
                 st["log_rate_total_1e38"] = math.log(rt_f)
                 st["flux_rate_bins"] = frb
                 return world
+        csb = st.get("cal_sigma_bins") or world.get("cal_sigma_bins")
+        if isinstance(csb, dict) and csb.get("e_gev") and csb.get("log_sigma_1e38"):
+            world["has_abs_rate"] = True
+            st["has_abs_rate"] = True
+            st["cal_sigma_bins"] = csb
+            return world
         src = world.get("source") or {}
         if inspect_h5 and src.get("glob"):
             sup_f = (st.get("flux") or {}).get("support") or st.get("support")
@@ -696,24 +1155,41 @@ def stamp_world_abs_rate_metadata(
             else:
                 e_lo_f = float(world.get("e_lo_w", default_e_lo))
                 e_hi_f = float(world.get("e_hi_w", default_e_hi))
-            ok_f, frb_out = _extract_calibrated_flux_bank_rate(
+            if mode == "flux_tilt":
+                ok_f, frb_out = _extract_calibrated_flux_bank_rate(
+                    str(src["glob"]),
+                    int(world["projectile"]),
+                    int(world["target"]),
+                    weight_col=str(src.get("weight_col", "rate/rate_event_weight")),
+                    split="train",
+                    e_lo=e_lo_f,
+                    e_hi=e_hi_f,
+                )
+                if ok_f and frb_out is not None:
+                    rt_f = float(frb_out["rate_total_1e38"])
+                    world["has_abs_rate"] = True
+                    world["rate_total_1e38"] = rt_f
+                    world["log_rate_total_1e38"] = math.log(rt_f)
+                    st["has_abs_rate"] = True
+                    st["rate_total_1e38"] = rt_f
+                    st["log_rate_total_1e38"] = math.log(rt_f)
+                    st["flux_rate_bins"] = frb_out
+                    return world
+            ok_h, csb_out = _extract_calibrated_histogram_flux_sigma(
                 str(src["glob"]),
                 int(world["projectile"]),
                 int(world["target"]),
-                weight_col=str(src.get("weight_col", "rate/rate_event_weight")),
+                weight_col=str(src.get("weight_col", "metadata/wght")),
                 split="train",
                 e_lo=e_lo_f,
                 e_hi=e_hi_f,
             )
-            if ok_f and frb_out is not None:
-                rt_f = float(frb_out["rate_total_1e38"])
+            if ok_h and csb_out is not None:
+                if is_cc_off:
+                    csb_out["process_coverage"] = "CC_only"
                 world["has_abs_rate"] = True
-                world["rate_total_1e38"] = rt_f
-                world["log_rate_total_1e38"] = math.log(rt_f)
                 st["has_abs_rate"] = True
-                st["rate_total_1e38"] = rt_f
-                st["log_rate_total_1e38"] = math.log(rt_f)
-                st["flux_rate_bins"] = frb_out
+                st["cal_sigma_bins"] = csb_out
                 return world
         world["has_abs_rate"] = False
         world["rate_total_1e38"] = None
@@ -722,6 +1198,7 @@ def stamp_world_abs_rate_metadata(
         st.pop("rate_total_1e38", None)
         st.pop("log_rate_total_1e38", None)
         st.pop("flux_rate_bins", None)
+        st.pop("cal_sigma_bins", None)
         return world
 
     if mode in ("grid", "grid_cc"):
@@ -736,7 +1213,57 @@ def stamp_world_abs_rate_metadata(
         st["log_rate_total_1e38"] = world["log_rate_total_1e38"]
         return world
 
-    # stock / weighted
+    # stock / weighted continuous-energy worlds: prefer unified multi-bin flux_rate_bins
+    # (identical supervision to calibrated flux_tilt banks across all energy slices); fall back
+    # to scalar rate_total_1e38 only when multi-bin extraction is unavailable (e.g. legacy
+    # source_files-only banks or inspect_h5=False).
+    frb_existing = st.get("flux_rate_bins") or world.get("flux_rate_bins")
+    if isinstance(frb_existing, dict) and frb_existing.get("rate_total_1e38") is not None:
+        rt_f = float(frb_existing["rate_total_1e38"])
+        if math.isfinite(rt_f) and rt_f > 0.0:
+            lrt_f = math.log(rt_f)
+            world["has_abs_rate"] = True
+            world["rate_total_1e38"] = rt_f
+            world["log_rate_total_1e38"] = lrt_f
+            st["has_abs_rate"] = True
+            st["rate_total_1e38"] = rt_f
+            st["log_rate_total_1e38"] = lrt_f
+            st["flux_rate_bins"] = frb_existing
+            return world
+
+    src = world.get("source") or {}
+    if inspect_h5 and src.get("glob"):
+        sup_s = st.get("support")
+        if isinstance(sup_s, (list, tuple)) and len(sup_s) >= 2:
+            e_lo_w, e_hi_w = float(sup_s[0]), float(sup_s[1])
+        elif float(default_e_hi) <= MAX_ALLOWED_E_HI + 1e-12:
+            e_lo_w, e_hi_w = resolve_world_energy_support(
+                world, default_e_lo=default_e_lo, default_e_hi=default_e_hi
+            )
+        else:
+            e_lo_w = max(float(default_e_lo), float(world.get("e_lo_w", default_e_lo)))
+            e_hi_w = min(float(default_e_hi), float(world.get("e_hi_w", default_e_hi)))
+        ok_f, frb_out = _extract_calibrated_flux_bank_rate(
+            str(src["glob"]),
+            int(world["projectile"]),
+            int(world["target"]),
+            weight_col=str(src.get("weight_col", "metadata/wght")),
+            split="train",
+            e_lo=e_lo_w,
+            e_hi=e_hi_w,
+        )
+        if ok_f and frb_out is not None:
+            rt_f = float(frb_out["rate_total_1e38"])
+            lrt_f = math.log(rt_f)
+            world["has_abs_rate"] = True
+            world["rate_total_1e38"] = rt_f
+            world["log_rate_total_1e38"] = lrt_f
+            st["has_abs_rate"] = True
+            st["rate_total_1e38"] = rt_f
+            st["log_rate_total_1e38"] = lrt_f
+            st["flux_rate_bins"] = frb_out
+            return world
+
     rt_explicit = world.get("rate_total_1e38", st.get("rate_total_1e38", None))
     if rt_explicit is not None:
         rt_f = float(rt_explicit)
@@ -755,7 +1282,6 @@ def stamp_world_abs_rate_metadata(
         st["has_abs_rate"] = False
         return world
 
-    src = world.get("source") or {}
     if inspect_h5 and src.get("glob"):
         if float(default_e_hi) <= MAX_ALLOWED_E_HI + 1e-12:
             e_lo_w, e_hi_w = resolve_world_energy_support(
@@ -1454,9 +1980,10 @@ def make_multichan_plan(
                 )
 
         # 2. All 9 core NUISANCE generator configurations (monoenergetic + experiment flux)
-        #    When allow_high_e_beyond_9_gev is enabled (e_hi > 9.0), keep legacy 32-slot NUISANCE banks
-        #    capped at < 9.0 GeV so high-E (>9 GeV) rows come exclusively from clean cap120 supplements.
-        legacy_nuis_e_hi = min(e_hi_eff, DEFAULT_E_HI) if allow_high_e_beyond_9_gev else e_hi_eff
+        #    The 9 GeV cap applied only to our problematic June-2026 GENIE banks; clean NUISANCE
+        #    experiment banks (DUNE/NuMI/NOvA/T2K across GiBUU, NEUT, NuWro, GENIE) run up to full e_hi_eff.
+        nuis_exp_e_hi = e_hi_eff
+        nuis_mono_e_hi = min(e_hi_eff, DEFAULT_E_HI) if allow_high_e_beyond_9_gev else e_hi_eff
         mono_sub = ch  # e.g. nu14_Ar40, nu-12_O16, nu14_C12
         for gtag, name, release, tune, gdir, has_mono, weighted, selection in NUISANCE_GENS:
             is_gibuu = gtag == "gibuu"
@@ -1465,7 +1992,7 @@ def make_multichan_plan(
 
             mb = os.path.join(nuis_root, gdir, "monoenergetic", mono_sub)
             has_this_mono = has_mono and bool(glob.glob(f"{mb}/h5_shards_1M_v2/train/*.h5"))
-            eb = _find_exp_bank(nuis_root, gdir, ch, e_lo=e_lo_eff, e_hi=legacy_nuis_e_hi)
+            eb = _find_exp_bank(nuis_root, gdir, ch, e_lo=e_lo_eff, e_hi=nuis_exp_e_hi)
             has_this_exp = eb is not None
 
             if not has_this_mono and not has_this_exp:
@@ -1484,7 +2011,7 @@ def make_multichan_plan(
                 s_m, s_e = 0.0, base_w
 
             if has_this_mono:
-                blk, nf = _mono_grid_block(mb, weighted=weighted, target_pdg=tgt, e_lo=e_lo_eff, e_hi=legacy_nuis_e_hi)
+                blk, nf = _mono_grid_block(mb, weighted=weighted, target_pdg=tgt, e_lo=e_lo_eff, e_hi=nuis_mono_e_hi)
                 smode = "grid_cc" if is_gibuu else "grid"
                 add_world(
                     channel=ch,
@@ -1501,17 +2028,17 @@ def make_multichan_plan(
                     held=held,
                     mono_stratified=True,
                     e_lo_w=e_lo_eff,
-                    e_hi_w=legacy_nuis_e_hi,
+                    e_hi_w=nuis_mono_e_hi,
                     source_extra=dict(window=2000),
                     note=f"NUISANCE mono {gdir}/{mono_sub} ({nf} files, stratified round-robin)",
                 )
             if has_this_exp:
                 if is_gibuu:
-                    # GiBUU experiment rows train K + conditional C_list (option3) over [e_lo, e_hi);
-                    # GiBUU's s(E) law is trained cleanly via grid_cc on monoenergetic banks.
+                    # GiBUU experiment rows train K + conditional C_list (option3) over [e_lo, e_hi_eff);
+                    # s_term mode stays "off" for s_head while cal_sigma_bins provides 0.25-50 GeV CC rate supervision!
                     sterm = dict(mode="off")
                 else:
-                    fb, nf = _exp_flux_block(eb, e_lo=e_lo_eff, e_hi=legacy_nuis_e_hi)
+                    fb, nf = _exp_flux_block(eb, e_lo=e_lo_eff, e_hi=nuis_exp_e_hi)
                     sterm = dict(mode="flux_tilt", flux=fb)
                 add_world(
                     channel=ch,
@@ -1527,7 +2054,7 @@ def make_multichan_plan(
                     selection=selection,
                     held=held,
                     e_lo_w=e_lo_eff,
-                    e_hi_w=legacy_nuis_e_hi,
+                    e_hi_w=nuis_exp_e_hi,
                     source_extra=dict(window=20000),
                     note=f"NUISANCE exp {gdir}/{os.path.basename(eb)}",
                 )
@@ -1545,7 +2072,7 @@ def make_multichan_plan(
                     sub_kind,
                     ch,
                     e_lo=e_lo_eff,
-                    e_hi=legacy_nuis_e_hi,
+                    e_hi=nuis_exp_e_hi,
                     skipped_out=skipped_empty_banks,
                 )
                 if not eb_list:
@@ -1560,7 +2087,7 @@ def make_multichan_plan(
                         nf = len(glob.glob(f"{eb_path}/h5_shards_1M_v2/train/*.h5"))
                         mode_note = "selection=cc, option3, s_mode=off, has_abs_rate=False"
                     else:
-                        fb, nf = _exp_flux_block(eb_path, e_lo=e_lo_eff, e_hi=legacy_nuis_e_hi)
+                        fb, nf = _exp_flux_block(eb_path, e_lo=e_lo_eff, e_hi=nuis_exp_e_hi)
                         sterm_unseen = dict(mode="flux_tilt", flux=fb)
                         mode_note = "flux_tilt, has_abs_rate=False"
                     suffix = f"_{b_idx}" if len(eb_list) > 1 else ""
@@ -1579,7 +2106,7 @@ def make_multichan_plan(
                         held=False,
                         normalized_only=True,
                         e_lo_w=e_lo_eff,
-                        e_hi_w=legacy_nuis_e_hi,
+                        e_hi_w=nuis_exp_e_hi,
                         source_extra=dict(window=20000),
                         note=f"Stream A unseen NUISANCE {gdir}/{bname} ({nf} files, {mode_note})",
                     )
@@ -1943,6 +2470,166 @@ def open_env_multichan(unified_catalog: dict, *, slot_cap: int = DEFAULT_SLOT_CA
     return E, E2
 
 
+HIGH_E_SHELL_REL_TOL: float = 2e-6
+HIGH_E_BRC_ROUNDTRIP_ABS_TOL: float = 1e-6
+HIGH_E_BRC_ROUNDTRIP_REL_TOL: float = 1e-6
+
+
+def _convert_rows_high_e(E: dict, raw: dict, stats: dict, A: Any) -> dict | None:
+    """High-energy equivalent of ``build_ar.convert_rows`` for ``allow_high_e_beyond_9_gev=True``.
+
+    Eliminates two legacy ``<9 GeV`` false-drop artifacts while preserving every physical invariant:
+      1. Replaces the legacy float32 flow-matching ``tp.decode(t)`` ``2e-6`` roundtrip cut
+         (which dropped 13–19% of valid 10–50 GeV rows due to ~3.5 keV float32 rounding and
+         biased ``<E_nu>`` downward) with an exact float64 BRC ``dec['p4_cm']`` roundtrip check
+         against ``proj['p4_cm']`` (typically ``~1e-14 GeV``).
+      2. Uses an energy-scaled float32-safe on-shell tolerance (``max(shell_tol, 2e-6 * E^2)``)
+         for the pre-projection raw-H5 check, because GENIE's float32 4-vectors at 30–50 GeV have
+         ``~2e-7 * E^2`` ULP rounding before ``peel.project_truth`` projects them onto exact
+         float64 on-shell ``<= 1e-14``.
+    """
+    if not (hasattr(A, "sub") and "brc" in E and "peel" in E):
+        return A.convert_rows(E, raw, stats)
+    tp, subset, brc, peel, m = E["tp"], A.sub, E["brc"], E["peel"], E["m"]
+    w = raw["event_loss_weight"]
+    bad = (
+        raw["was_truncated"]
+        | raw["remnant_mass_approximated"]
+        | (raw["target_recoil_present"] & ~raw["target_recoil_matches_closure"])
+        | ~torch.isfinite(w)
+        | (w < 0)
+    )
+    stats["flag_cut"] += int(bad.sum())
+    ids = np.flatnonzero(~bad.numpy())
+    if not len(ids):
+        return None
+    raw = subset(raw, ids)
+    t, kept, ndrop = A._build_targets_safe(E, raw)
+    stats["build_exception"] += ndrop
+    if t is None:
+        return None
+    raw = subset(raw, kept)
+    if "nuclear_support_valid" in t and not bool(t["nuclear_support_valid"].all()):
+        raise A.Fatal("new nuclear support counterexample; never filter it")
+
+    # Energy-scaled float32-safe pre-projection on-shell check on fixed-mass visible slots.
+    p4_d = t["p4"].double()
+    m_d = t["masses"].double()
+    sm_b = t["slot_mask"].bool()
+    var_b = t["variable"].bool()
+    shell_res = (p4_d[..., 0].square() - p4_d[..., 1:].square().sum(-1) - m_d.square()).abs()
+    shell_tol_base = float(getattr(E.get("geometry"), "SHELL_TOL", 1e-5))
+    shell_tol_scaled = (HIGH_E_SHELL_REL_TOL * p4_d[..., 0].square()).clamp_min(shell_tol_base)
+    shell_ok_hi = t["shell_valid"] | ((shell_res <= shell_tol_scaled) | ~sm_b | var_b).all(-1)
+    # Recompute validity allowing float32 high-E shell ULP rounding that peel.project_truth will fix.
+    rad_clip = t["radial_clipped"].any(1) if "radial_clipped" in t else torch.zeros_like(shell_ok_hi)
+    ok_t = (
+        (t["valid"] | (~t["shell_valid"] & shell_ok_hi))
+        & shell_ok_hi
+        & t["closure_valid"]
+        & t["ledger_valid"]
+        & ~t["unsupported_boundary"]
+        & ~rad_clip
+    )
+    stats["target_cut"] += int((~ok_t).sum())
+    t = subset(t, ok_t)
+    raw = subset(raw, ok_t)
+    if not len(raw["initial_p4"]):
+        return None
+
+    b = tp.prepare_initial(raw)
+    ref = m.catalog.reference_mass[t["classes"]]
+    proj = peel.project_truth(t["p4"], t["masses"], t["slot_mask"], t["P"], t["basis"])
+    e = brc.encode(
+        proj["p4_cm"],
+        t["masses"],
+        t["slot_mask"],
+        proj["W"],
+        t["fixed_mass"],
+        t["mass_lower"],
+        t["variable"],
+        ref,
+    )
+    ok_brc = e["valid"] & proj["converged"]
+    stats["brc_cut"] += int((~ok_brc).sum())
+    sel = ok_brc.nonzero().flatten()
+    if not len(sel):
+        return None
+    t = subset(t, sel)
+    b = subset(b, sel)
+    ref = ref[sel]
+    proj_p4_cm = proj["p4_cm"][sel].double()
+    e = {k: (v[sel] if torch.is_tensor(v) and v.dim() and len(v) == len(ok_brc) else v) for k, v in e.items()}
+
+    t = m.angular_masks(t["classes"], t)
+    north = torch.zeros_like(e["direction"])
+    north[..., 2] = 1
+    dm = t["direction_mask"].to(e["direction"].device)
+    radial = e["radial"].to(t["radial"]).masked_fill(~t["radial_mask"], 0)
+    direction = torch.where(dm[..., None], e["direction"], north).to(t["direction"])
+    mass_coordinate = e["mass_coordinate"].to(t["mass_coordinate"]).masked_fill(~t["mass_mask"], 0)
+
+    r = torch.arange(len(sel))
+    pidx = b["projectile_index"].long()
+    beam = b["initial_p4"][r, pidx]
+    kmag = E["brc_kmag"](beam, t["P"], t["W"])
+    scal = E["scalar_context"](b["initial_p4"][r, pidx, 0], t["W"])
+    pdg = m.catalog.pdg[t["classes"]].abs()
+    role0 = m.catalog.role[t["classes"]] == 0
+    lep = ((pdg == 13) | (pdg == 14)) & t["slot_mask"].bool() & role0
+    out = dict(
+        **{k: b[k] for k in E["INIT_KEYS"]},
+        classes=t["classes"].to(torch.int16),
+        modes=t["modes"].to(torch.int16),
+        fixed_mass=t["fixed_mass"].float(),
+        variable=t["variable"].bool(),
+        slot_mask=t["slot_mask"].bool(),
+        scalars=scal.float(),
+        weight=b["event_loss_weight"].float(),
+        lead=lep[:, 0],
+        lep_ok=lep.sum(1) == 1,
+        lep_slot=lep.long().argmax(1).to(torch.int8),
+        fixed_mass64=t["fixed_mass"].double(),
+        mass_lower=t["mass_lower"].double(),
+        reference=ref.double(),
+        kmag=kmag.double(),
+        W=t["W"].double(),
+        P=t["P"].double(),
+        basis=t["basis"].double(),
+        beam=beam.double(),
+        source_row_id=b["source_row_id"].to(torch.int64),
+    )
+    out["initial_species_id"] = out["initial_species_id"].to(torch.int32)
+    out["projectile_index"] = out["projectile_index"].to(torch.int8)
+    out["initial_masses"] = out["initial_masses"].float()
+
+    # Exact float64 BRC decode + roundtrip verification (replaces legacy float32 tp.decode cut).
+    dec = brc.decode(
+        radial.double(),
+        direction.double(),
+        mass_coordinate.double(),
+        out["fixed_mass64"],
+        out["mass_lower"],
+        out["variable"],
+        out["slot_mask"],
+        out["P"],
+        out["basis"],
+        reference_mass=out["reference"],
+    )
+    ok_dec = dec["valid"]
+    stats["decode_cut"] += int((~ok_dec).sum())
+    rt_diff = (dec["p4_cm"].double() - proj_p4_cm).masked_fill(~out["slot_mask"][..., None], 0.0).abs()
+    rt_tol = HIGH_E_BRC_ROUNDTRIP_ABS_TOL + HIGH_E_BRC_ROUNDTRIP_REL_TOL * proj_p4_cm.abs()
+    ok_rt = (rt_diff <= rt_tol).all(-1).all(-1)
+    stats["roundtrip_cut"] += int((ok_dec & ~ok_rt).sum())
+    ok_final = ok_dec & ok_rt
+    if not bool(ok_final.any()):
+        return None
+    out = {k: v[ok_final] for k, v in out.items()}
+    out["p"] = dec["p4_cm"][ok_final]
+    return out
+
+
 def _make_rows_high_e(
     E: dict,
     BW,
@@ -2030,7 +2717,7 @@ def _make_rows_high_e(
             if raw is None:
                 continue
             E["m"].catalog.nuclear_support.validate_initial(raw)
-            t = A.convert_rows(E, raw, stats)
+            t = _convert_rows_high_e(E, raw, stats, A)
             if t is not None:
                 t["zp_raw_weight"] = torch.tensor(
                     [float(wsel[pos[int(r)]]) for r in t["source_row_id"].tolist()], dtype=torch.float64

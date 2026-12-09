@@ -1,0 +1,39 @@
+{
+  "profile_name": "m2-multichan-inference-v1",
+  "scope": "Broadband (up to 50 GeV, cap120) and low-energy M2 multi-channel generation/evaluation",
+  "settings": {
+    "chunk_default": 16384,
+    "chunk_a100_40gb_recommended": 32768,
+    "k_max_slots": 450000,
+    "vm_sync_stride": 8,
+    "fused_inverse": "both",
+    "fast_c_sample": true,
+    "allow_tf32": true,
+    "canonicalize_closure_slot": true,
+    "weights": "ema"
+  },
+  "expected_throughput_a100": {
+    "broadband_50gev_cap120_gpu_ev_per_s": [1100, 1700],
+    "low_energy_9gev_gpu_ev_per_s": [1500, 3000],
+    "alarm_floor_gpu_ev_per_s": 400
+  },
+  "qualification": {
+    "date": "2026-12-07",
+    "hardware": "NVIDIA A100-40GB",
+    "model": "m2_multichan ext20k step_0020000.pt EMA (cap120 broadband 50 GeV)",
+    "baseline_legacy_chunk1024_ev_per_s": 85.9,
+    "fast_chunk16384_kmax450k_ev_per_s": 774.0,
+    "fast_chunk32768_kmax450k_ev_per_s": 1591.3,
+    "speedup": 18.5,
+    "peak_vram_gb": 11.06,
+    "failures": 0,
+    "parity": {
+      "nu14_Ar40_max_abs_logq_closure": 7.11e-14,
+      "nu14_Ar40_max_abs_onshell": 2.05e-12,
+      "nu14_Ar40_c_nll_max_diff": 3.245e-4,
+      "nu14_p_max_abs_logq_closure": 3.55e-15,
+      "nu14_p_max_abs_onshell": 2.0e-15,
+      "nu14_p_c_nll_max_diff": 1.652e-4
+    }
+  }
+}

@@ -690,6 +690,7 @@ def evaluate_ckpt_ema_shead_and_pcc(
     )
     from nutmeg.m2.kinematics import build_multichan_context, build_multichan_k
     from nutmeg.m2.option3_fast import _make_energy_grid_init, fast_p_cc_nograd
+    from nutmeg.m2.qmax import resolve_qmax
     from nutmeg.m2.slot_cap import resolve_slot_cap
     from nutmeg.m2.trainer import ParameterEMA, build_zmap_from_registry
 
@@ -704,16 +705,36 @@ def evaluate_ckpt_ema_shead_and_pcc(
     registry = json.loads(worlds_json.read_text(encoding="utf-8"))
     ckpt = torch.load(str(ckpt_path), map_location="cpu", weights_only=False)
     ckpt_contract = ckpt.get("contract") or {}
-    reg_lo, reg_hi = resolve_energy_support(registry)
-    ck_lo, ck_hi = resolve_energy_support(ckpt_contract, default_e_lo=reg_lo, default_e_hi=reg_hi)
+    allow_high_e = bool(
+        ckpt_contract.get(
+            "allow_high_e_beyond_9_gev",
+            registry.get("allow_high_e_beyond_9_gev", False),
+        )
+    )
+    reg_lo, reg_hi = resolve_energy_support(registry, allow_high_e_beyond_9_gev=allow_high_e)
+    ck_lo, ck_hi = resolve_energy_support(
+        ckpt_contract,
+        default_e_lo=reg_lo,
+        default_e_hi=reg_hi,
+        allow_high_e_beyond_9_gev=allow_high_e,
+    )
     e_lo_eff = ck_lo if e_lo is None else float(e_lo)
     e_hi_eff = ck_hi if e_hi is None else float(e_hi)
     k_backbone = str(ckpt_contract.get("k_backbone", "base"))
     slot_cap = resolve_slot_cap(ckpt_contract, default=resolve_slot_cap(registry))
+    qmax = resolve_qmax(ckpt_contract, default=resolve_qmax(registry))
     has_rate_head = bool(ckpt_contract.get("rate_head", False)) or any(
         str(k_).startswith("composition.rate_head.") for k_ in ckpt["model"]
     )
     rate_knots = int(ckpt_contract.get("rate_knots", 5)) if has_rate_head else 5
+    rate_mode = str(
+        ckpt_contract.get(
+            "rate_mode",
+            "direct_log_sigma_over_e"
+            if any(str(k_).startswith("composition.rate_head.out_proj.") for k_ in ckpt["model"])
+            else "s_head_residual",
+        )
+    )
 
     all_channels = sorted(registry["channels"].keys())
     ucat = build_unified_open_catalog()
@@ -729,9 +750,11 @@ def evaluate_ckpt_ema_shead_and_pcc(
         compile_fast=False,
         rate_head=has_rate_head,
         rate_knots=rate_knots,
+        rate_mode=rate_mode,
         e_lo=e_lo_eff,
         e_hi=e_hi_eff,
         slot_cap=slot_cap,
+        allow_high_e_beyond_9_gev=allow_high_e,
     )
     k, _ = build_multichan_k(
         zmap,
@@ -741,6 +764,7 @@ def evaluate_ckpt_ema_shead_and_pcc(
         compile_k=False,
         k_backbone=k_backbone,
         slot_cap=slot_cap,
+        qmax=qmax,
     )
     context = build_multichan_context(ucat, k_backbone=k_backbone).to(dev)
     context.device_checks = False
@@ -839,6 +863,8 @@ def evaluate_ckpt_ema_shead_and_pcc(
         "ckpt_step": ckpt_step,
         "e_lo_gev": e_lo_eff,
         "e_hi_gev": e_hi_eff,
+        "allow_high_e_beyond_9_gev": bool(allow_high_e),
+        "rate_mode": rate_mode,
         "has_rate_head": bool(has_rate_head),
         "device_used": str(dev),
         "z_worlds": z_worlds,
@@ -872,12 +898,16 @@ def map_ar40_plan_entries(
         lbl = f"{x['name']} / {x['release']} / {x['tune']}"
         tag = str(x["tag"])
         entry = ar_by_label.setdefault(lbl, {"selection": str(x.get("selection", "incl"))})
+        if "_highe_" in tag:
+            # High-E 8-10 / 10-50 GeV extension banks supplement the primary low-E bank
+            # and do not carry NUISANCE experiment source_files/flux_hist_edges.
+            continue
         if tag.endswith("_mono"):
             entry["mono"] = str(x["source"]["glob"])
         elif re.search(r"_exp(_\d+)?$", tag) or str(x.get("s_mode", "")) == "flux_tilt":
             entry.setdefault("exp", str(x["source"]["glob"]))
         else:
-            entry["single"] = str(x["source"]["glob"])
+            entry.setdefault("single", str(x["source"]["glob"]))
 
     channels_by_label: Dict[str, set[str]] = {}
     for w in registry.get("worlds", []):
@@ -1026,11 +1056,20 @@ def main() -> None:
     plan = json.loads(plan_json.read_text(encoding="utf-8"))
     from nutmeg.m2.channels import resolve_energy_support
 
-    reg_lo, reg_hi = resolve_energy_support(registry)
+    allow_high_e = bool(registry.get("allow_high_e_beyond_9_gev", False))
+    if args.ckpt is not None and Path(args.ckpt).exists():
+        import torch
+
+        _ck_hdr = torch.load(str(args.ckpt), map_location="cpu", weights_only=False)
+        _ck_ct = _ck_hdr.get("contract") or {}
+        allow_high_e = bool(_ck_ct.get("allow_high_e_beyond_9_gev", allow_high_e))
+        del _ck_hdr
+    reg_lo, reg_hi = resolve_energy_support(registry, allow_high_e_beyond_9_gev=allow_high_e)
     e_lo_eff, e_hi_eff = resolve_energy_support(
         None,
         default_e_lo=reg_lo if args.e_lo is None else float(args.e_lo),
         default_e_hi=reg_hi if args.e_hi is None else float(args.e_hi),
+        allow_high_e_beyond_9_gev=allow_high_e,
     )
 
     labels_all, families_all, rep_ids_all, held_out_all = deduplicate_base_worlds(registry)
@@ -1327,6 +1366,8 @@ def main() -> None:
         "channel": CHANNEL,
         "e_lo_gev": e_lo_eff,
         "e_hi_gev": e_hi_eff,
+        "allow_high_e_beyond_9_gev": bool(ema_out.get("allow_high_e_beyond_9_gev", allow_high_e)),
+        "rate_mode": str(ema_out.get("rate_mode", "s_head_residual")),
         "units": "10^-38 cm^2 per Ar40 nucleus (40 nucleons)",
         "ckpt": str(args.ckpt),
         "ckpt_step": int(ema_out["ckpt_step"]),
@@ -1367,6 +1408,7 @@ def main() -> None:
         out_npz,
         e_lo_gev=np.float64(e_lo_eff),
         e_hi_gev=np.float64(e_hi_eff),
+        allow_high_e_beyond_9_gev=np.bool_(bool(ema_out.get("allow_high_e_beyond_9_gev", allow_high_e))),
         labels=np.asarray(labels, dtype=object),
         families=np.asarray(families, dtype=object),
         rep_world_ids=np.asarray(rep_world_ids, dtype=np.int64),

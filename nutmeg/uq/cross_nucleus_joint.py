@@ -52,16 +52,20 @@ from nutmeg.uq.external_ch_experiments import (
     MINERvALESTVEvaluator,
     T2KND280STVEvaluator,
     _calibrate_beta2_external,
+    compute_shape_subspace_v25_t1_cov,
     interpolate_ar40_spline_delta_to_grid,
     whitened_quad_nll_and_coverage,
 )
 from nutmeg.uq.joint_rate_shape import (
+    DatasetTensionResult,
     ExperimentBlockSpec,
     MultiExperimentRateShapeTarget,
+    _equilibrated_solve,
     build_microboone_2609_2402_joint_target,
     compute_dataset_tension_diagnostic,
     evaluate_multi_experiment_bma_and_tension,
     inflate_t1_cov_for_tension,
+    replace_target_covariance,
 )
 from nutmeg.uq.microboone_2402_19216 import (
     NON_REDUNDANT_1D_BLOCKS,
@@ -86,6 +90,8 @@ from nutmeg.uq.rate_flux import (
 from nutmeg.uq.t1_bounds import (
     DEFAULT_T1_SHRINKAGE_MODE,
     compute_invariant_v25_t1_cov,
+    evaluate_v25_ood_gate,
+    run_exposure_invariant_v25_ood_gate,
 )
 
 # ---------------------------------------------------------------------------
@@ -156,12 +162,13 @@ class C12LogSplineRateShift:
         shape_prior_sd: float = 0.08,
         shape_smooth_weight: float = 4.0,
         lock_norm_offset: bool = False,
+        allow_high_e_beyond_9_gev: bool = False,
     ) -> None:
         e_lo = float(e_lo_gev)
         e_hi = float(e_hi_gev)
         if not (math.isfinite(e_lo) and math.isfinite(e_hi)) or e_lo <= 0.0 or e_lo >= e_hi:
             raise ValueError(f"Invalid C12 energy support [{e_lo}, {e_hi})")
-        if e_hi > MODEL_E_MAX_GEV + 1e-12:
+        if not allow_high_e_beyond_9_gev and e_hi > MODEL_E_MAX_GEV + 1e-12:
             raise ValueError(
                 f"C12 upper energy bound e_hi={e_hi} GeV violates strict 9-10 GeV exclusion (max {MODEL_E_MAX_GEV})"
             )
@@ -313,25 +320,28 @@ class C12LogSplineRateShift:
 
 @dataclass(frozen=True)
 class PerNucleusRateConfig:
-    """Explicit parameter layout & per-nucleus isolation contract for ``[z', theta_ar40, theta_c12]``."""
+    """Explicit parameter layout & per-nucleus isolation contract for ``[z', theta_ar40, theta_c12 (, theta_p)]``."""
 
     z_dim: int
     k_ar40: int
     k_c12: int
     rate_shift_mode: str = "per_nucleus_spline"
+    k_p: int = 0
 
     def __post_init__(self) -> None:
         mode = str(self.rate_shift_mode).strip().lower()
         if mode not in RATE_SHIFT_MODES:
             raise ValueError(f"Unsupported rate_shift_mode={self.rate_shift_mode!r}; expected one of {RATE_SHIFT_MODES}")
-        if self.z_dim <= 0 or self.k_ar40 < 0 or self.k_c12 < 0:
-            raise ValueError(f"Invalid dimensions: z_dim={self.z_dim}, k_ar40={self.k_ar40}, k_c12={self.k_c12}")
+        if self.z_dim <= 0 or self.k_ar40 < 0 or self.k_c12 < 0 or self.k_p < 0:
+            raise ValueError(
+                f"Invalid dimensions: z_dim={self.z_dim}, k_ar40={self.k_ar40}, k_c12={self.k_c12}, k_p={self.k_p}"
+            )
         if mode != "per_nucleus_spline" and self.k_c12 != 0:
             raise ValueError(f"k_c12 must be 0 when rate_shift_mode={mode!r}, got {self.k_c12}")
 
     @property
     def d_xi(self) -> int:
-        return int(self.z_dim + self.k_ar40 + self.k_c12)
+        return int(self.z_dim + self.k_ar40 + self.k_c12 + self.k_p)
 
     @property
     def slice_z(self) -> slice:
@@ -343,13 +353,18 @@ class PerNucleusRateConfig:
 
     @property
     def slice_c12(self) -> slice:
-        return slice(self.z_dim + self.k_ar40, self.d_xi)
+        return slice(self.z_dim + self.k_ar40, self.z_dim + self.k_ar40 + self.k_c12)
+
+    @property
+    def slice_p(self) -> slice:
+        return slice(self.z_dim + self.k_ar40 + self.k_c12, self.d_xi)
 
     def pack_xi(
         self,
         z: np.ndarray,
         theta_ar40: Optional[np.ndarray] = None,
         theta_c12: Optional[np.ndarray] = None,
+        theta_p: Optional[np.ndarray] = None,
     ) -> np.ndarray:
         zv = np.asarray(z, dtype=np.float64).reshape(self.z_dim)
         ta = (
@@ -362,11 +377,38 @@ class PerNucleusRateConfig:
             if theta_c12 is None
             else np.asarray(theta_c12, dtype=np.float64).reshape(self.k_c12)
         )
-        return np.concatenate([zv, ta, tc], axis=0)
+        tp = (
+            np.zeros(self.k_p, dtype=np.float64)
+            if theta_p is None
+            else np.asarray(theta_p, dtype=np.float64).reshape(self.k_p)
+        )
+        return np.concatenate([zv, ta, tc, tp], axis=0)
 
     def unpack_xi(self, xi: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
         xv = np.asarray(xi, dtype=np.float64).reshape(self.d_xi)
         return xv[self.slice_z].copy(), xv[self.slice_ar40].copy(), xv[self.slice_c12].copy()
+
+    def unpack_xi_full(self, xi: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        xv = np.asarray(xi, dtype=np.float64).reshape(self.d_xi)
+        return xv[self.slice_z].copy(), xv[self.slice_ar40].copy(), xv[self.slice_c12].copy(), xv[self.slice_p].copy()
+
+    def embed_p_vec(self, v_z: np.ndarray, v_p: Optional[np.ndarray] = None) -> np.ndarray:
+        """Embed a ``nu14_p`` vector ``(v_z, v_p)`` into ``R^{d_xi}`` with exact 0 on ``ar40`` and ``c12``."""
+        out = np.zeros(self.d_xi, dtype=np.float64)
+        out[self.slice_z] = np.asarray(v_z, dtype=np.float64).reshape(self.z_dim)
+        if self.k_p > 0 and v_p is not None:
+            out[self.slice_p] = np.asarray(v_p, dtype=np.float64).reshape(self.k_p)
+        return out
+
+    def embed_p_scores(self, s_z: np.ndarray, s_p: Optional[np.ndarray] = None) -> np.ndarray:
+        """Embed per-event ``nu14_p`` scores ``(N, z_dim)`` + ``(N, k_p)`` -> ``(N, d_xi)``."""
+        sz = np.asarray(s_z, dtype=np.float64)
+        n = int(sz.shape[0])
+        out = np.zeros((n, self.d_xi), dtype=np.float64)
+        out[:, self.slice_z] = sz
+        if self.k_p > 0 and s_p is not None:
+            out[:, self.slice_p] = np.asarray(s_p, dtype=np.float64)
+        return out
 
     def embed_ar40_vec(self, v_z: np.ndarray, v_ar40: Optional[np.ndarray] = None) -> np.ndarray:
         """Embed an ``Ar40``-only vector ``(v_z, v_ar40)`` into ``R^{d_xi}`` with exact 0 on ``theta_c12``."""
@@ -483,6 +525,7 @@ def build_ch_experiment_block_specs(
     observable_names: Optional[Sequence[str]] = None,
     ch_cov_policy: str = "unscaled",
     n_ref_wphys: float = 10000.0,
+    objective_mode: str = "additive",
 ) -> Tuple[List[ExperimentBlockSpec], Dict[str, float]]:
     """Build ``ExperimentBlockSpec`` list for T2K or MINERvA CH observables (``j_flux=None``, ``rho=0``).
 
@@ -505,6 +548,9 @@ def build_ch_experiment_block_specs(
     policy = str(ch_cov_policy).strip().lower()
     if policy not in CH_COV_POLICIES:
         raise ValueError(f"Unsupported ch_cov_policy={ch_cov_policy!r}; expected one of {CH_COV_POLICIES}")
+    obj_mode = str(objective_mode).strip().lower()
+    if obj_mode not in ("additive", "norm_shape_bd"):
+        raise ValueError(f"Unsupported objective_mode={objective_mode!r}; expected 'additive' or 'norm_shape_bd'")
 
     obs_list = tuple(default_obs if observable_names is None else observable_names)
     if not obs_list:
@@ -516,12 +562,20 @@ def build_ch_experiment_block_specs(
     for on in obs_list:
         obs = evaluator.observable(on)
         bname = f"{ek}_{on}"
-        raw_spec = obs.to_experiment_block_spec(
-            beamline=beamline,
-            channel=CHANNEL_C12,
-            n_ref_wphys=n_ref_wphys,
-            block_name=bname,
-        )
+        if obj_mode == "norm_shape_bd":
+            raw_spec = obs.to_norm_shape_block_spec(
+                beamline=beamline,
+                channel=CHANNEL_C12,
+                n_ref_wphys=n_ref_wphys,
+                block_name=bname,
+            )
+        else:
+            raw_spec = obs.to_experiment_block_spec(
+                beamline=beamline,
+                channel=CHANNEL_C12,
+                n_ref_wphys=n_ref_wphys,
+                block_name=bname,
+            )
         if cov_scale != 1.0:
             meta = dict(raw_spec.metadata)
             meta["ch_cov_policy"] = policy
@@ -647,11 +701,12 @@ def build_cross_nucleus_joint_target(
     det_split_frac: float = 0.80,
     n_ref_wphys: float = 10000.0,
     ch_cov_policy: str = "unscaled",
+    objective_mode: str = "additive",
 ) -> Dict[str, Any]:
     """Build exact cross-nucleus ``MultiExperimentRateShapeTarget`` (BNB ``rho=1``, CH ``rho=0``).
 
     Guarantees:
-      - MicroBooNE ``2609 + 2402`` share ``BNBSharedFluxBasis`` with ``beamline_rho["bnb"] = mb_flux_corr_rho``.
+      - MicroBooNE ``2609 + 2402`` share ``BNBSharedFluxBasis`` with ``beamline_rho = mb_flux_corr_rho``.
       - T2K (``t2k_nd280_fhc``) and/or MINERvA (``numi_le_fhc``) have ``beamline_rho == 0.0`` and
         EXACT ``0.0`` cross-beamline off-diagonal blocks in both ``c_joint`` and ``w_joint``.
       - Preserves ``< 1e-12`` equilibrated Woodbury dense-solve closure across all scales.
@@ -659,6 +714,9 @@ def build_cross_nucleus_joint_target(
     mode = str(fit_mode).strip().lower()
     if mode not in FIT_MODES:
         raise ValueError(f"Unsupported fit_mode={fit_mode!r}; expected one of {FIT_MODES}")
+    obj_mode = str(objective_mode).strip().lower()
+    if obj_mode not in ("additive", "norm_shape_bd"):
+        raise ValueError(f"Unsupported objective_mode={objective_mode!r}; expected 'additive' or 'norm_shape_bd'")
 
     mb_target, flux_basis, jop_2402 = build_microboone_2609_2402_joint_target(
         z_2609,
@@ -678,6 +736,7 @@ def build_cross_nucleus_joint_target(
         opaque_max_flux_eig_frac=opaque_max_flux_eig_frac,
         det_split_frac=det_split_frac,
         n_ref_wphys=n_ref_wphys,
+        objective_mode=obj_mode,
     )
 
     all_specs: List[ExperimentBlockSpec] = list(mb_target.experiments)
@@ -685,7 +744,14 @@ def build_cross_nucleus_joint_target(
     ch_blocks_by_exp: Dict[str, List[str]] = {}
     ch_obs_by_exp: Dict[str, Tuple[str, ...]] = {}
     ch_cov_scale_by_block: Dict[str, float] = {}
-    beamline_rho: Dict[str, float] = {BEAMLINE_BNB: float(mb_flux_corr_rho)}
+    ns_by_ch_block: Dict[str, Any] = {}
+    if obj_mode == "norm_shape_bd":
+        beamline_rho: Dict[str, float] = {
+            "bnb__norm": float(mb_flux_corr_rho),
+            "bnb__shape": float(mb_flux_corr_rho),
+        }
+    else:
+        beamline_rho = {BEAMLINE_BNB: float(mb_flux_corr_rho)}
 
     if "t2k" in ch_exps:
         if ev_t2k is None:
@@ -696,11 +762,15 @@ def build_cross_nucleus_joint_target(
             observable_names=t2k_observables,
             ch_cov_policy=ch_cov_policy,
             n_ref_wphys=n_ref_wphys,
+            objective_mode=obj_mode,
         )
         all_specs.extend(t2k_specs)
         ch_blocks_by_exp["t2k"] = [s.name for s in t2k_specs]
         ch_obs_by_exp["t2k"] = tuple(str(s.metadata["observable"]) for s in t2k_specs)
         ch_cov_scale_by_block.update(t2k_scales)
+        if obj_mode == "norm_shape_bd":
+            for s in t2k_specs:
+                ns_by_ch_block[s.name] = ev_t2k.observable(str(s.metadata["observable"])).norm_shape_transform()
         beamline_rho[BEAMLINE_T2K] = 0.0
 
     if "minerva" in ch_exps:
@@ -712,11 +782,15 @@ def build_cross_nucleus_joint_target(
             observable_names=minerva_observables,
             ch_cov_policy=ch_cov_policy,
             n_ref_wphys=n_ref_wphys,
+            objective_mode=obj_mode,
         )
         all_specs.extend(min_specs)
         ch_blocks_by_exp["minerva"] = [s.name for s in min_specs]
         ch_obs_by_exp["minerva"] = tuple(str(s.metadata["observable"]) for s in min_specs)
         ch_cov_scale_by_block.update(min_scales)
+        if obj_mode == "norm_shape_bd":
+            for s in min_specs:
+                ns_by_ch_block[s.name] = ev_minerva.observable(str(s.metadata["observable"])).norm_shape_transform()
         beamline_rho[BEAMLINE_MINERVA] = 0.0
 
     joint_target = MultiExperimentRateShapeTarget.from_experiments(
@@ -738,12 +812,31 @@ def build_cross_nucleus_joint_target(
     ch_names = tuple(n for n in joint_target.experiment_names if n not in mb_names)
     mb_ndof = sum(int(e.ndof) for e in mb_target.experiments)
 
+    # Full sandwich covariance in working joint coordinates (exact c_joint when additive; restores norm-shape
+    # off-diagonals c_full_ns while keeping shared BNB norm+shape flux off-diagonals intact for NSbd).
+    c_full_joint = joint_target.c_joint.copy()
+    if obj_mode == "norm_shape_bd":
+        c_mb_full_ns = jop_2402.get("c_mb_full_ns")
+        if c_mb_full_ns is None:
+            raise RuntimeError("norm_shape_bd requires c_mb_full_ns from build_microboone_2609_2402_joint_target")
+        c_full_joint[:mb_ndof, :mb_ndof] = np.asarray(c_mb_full_ns, dtype=np.float64)
+        for bn, ns_b in ns_by_ch_block.items():
+            sl_b = joint_target.experiment_slices[bn]
+            sc_b = float(ch_cov_scale_by_block.get(bn, 1.0))
+            c_full_joint[sl_b, sl_b] = sc_b * np.asarray(ns_b.c_full_ns, dtype=np.float64)
+        c_full_joint = 0.5 * (c_full_joint + c_full_joint.T)
+
     return {
         "fit_mode": mode,
+        "objective_mode": obj_mode,
         "joint_target": joint_target,
         "mb_target": mb_target,
         "flux_basis": flux_basis,
         "jop_2402": jop_2402,
+        "ns_2609": jop_2402.get("ns_2609"),
+        "ns_2402": jop_2402.get("ns_2402"),
+        "ns_by_ch_block": ns_by_ch_block,
+        "c_full_joint": c_full_joint,
         "mb_block_names": mb_names,
         "ch_block_names": ch_names,
         "ch_blocks_by_exp": ch_blocks_by_exp,
@@ -1179,9 +1272,11 @@ def compute_ch_experiment_is_stats(
     sig_c12 = float(sigma_tot_c12_1e38)
 
     y_by_block: Dict[str, np.ndarray] = {}
+    y_phys_by_block: Dict[str, np.ndarray] = {}
     r_by_block: Dict[str, np.ndarray] = {}
     r_raw_by_block: Dict[str, np.ndarray] = {}
     dy_by_block: Dict[str, np.ndarray] = {}
+    dy_phys_by_block: Dict[str, np.ndarray] = {}
     y_parts: List[np.ndarray] = []
     dy_parts: List[np.ndarray] = []
 
@@ -1195,9 +1290,12 @@ def compute_ch_experiment_is_stats(
         r0 = np.mean(ind[ok_anc], axis=0) if np.any(ok_anc) else rp
         r_raw = w_inc @ ind
         r_est = (rp - r0) + r_raw
+        l_map = obs.m_diff_from_inc_prob()  # (n_bins, n_bins)
         l_proj = obs.m_proj_from_inc_prob()  # (ndof, n_bins)
+        y_phys = sig_c12 * (l_map @ r_est)
         y_blk = sig_c12 * (l_proj @ r_est)
 
+        y_phys_by_block[bname] = y_phys
         y_by_block[bname] = y_blk
         r_by_block[bname] = r_est
         r_raw_by_block[bname] = r_raw
@@ -1206,7 +1304,9 @@ def compute_ch_experiment_is_stats(
         if want_jac:
             assert s_inc_c is not None and d_log_sig is not None
             dr_dxi = (ind - r_raw[None, :]).T @ (w_inc[:, None] * s_inc_c)
+            dy_phys = np.outer(y_phys, d_log_sig) + sig_c12 * (l_map @ dr_dxi)
             dy_blk = np.outer(y_blk, d_log_sig) + sig_c12 * (l_proj @ dr_dxi)
+            dy_phys_by_block[bname] = dy_phys
             dy_by_block[bname] = dy_blk
             dy_parts.append(dy_blk)
 
@@ -1214,6 +1314,7 @@ def compute_ch_experiment_is_stats(
         "st_inc": st_inc,
         "sigma_tot_c12_1e38": sig_c12,
         "y_by_block": y_by_block,
+        "y_phys_by_block": y_phys_by_block,
         "r_by_block": r_by_block,
         "r_raw_by_block": r_raw_by_block,
         "y_stacked": np.concatenate(y_parts, axis=0) if y_parts else np.zeros(0, dtype=np.float64),
@@ -1222,6 +1323,7 @@ def compute_ch_experiment_is_stats(
     }
     if want_jac:
         out["dy_by_block"] = dy_by_block
+        out["dy_phys_by_block"] = dy_phys_by_block
         out["dy_stacked_dxi"] = np.vstack(dy_parts) if dy_parts else np.zeros((0, d_log_sig.size), dtype=np.float64)
         out["fisher_inc"] = st_inc["fisher"]
     return out
@@ -1281,6 +1383,8 @@ def compute_ch_experiment_backprop_weights(
     g_by_block: Mapping[str, np.ndarray],
     ch_stats: Mapping[str, Any],
     obs_specs: Sequence[Tuple[str, ExternalObservableData, np.ndarray, np.ndarray]],
+    *,
+    jac_u_y_by_block: Optional[Mapping[str, np.ndarray]] = None,
 ) -> Dict[str, Any]:
     """Exact zero-sum inclusive event weights ``(c_inc, c_log_sigma_tot)`` for one CH experiment."""
     w_inc = np.asarray(ch_stats["st_inc"]["w_full"], dtype=np.float64)
@@ -1289,14 +1393,22 @@ def compute_ch_experiment_backprop_weights(
     c_log_sig = 0.0
 
     for bname, obs, ind_inc, _ in obs_specs:
-        g_blk = np.asarray(g_by_block[bname], dtype=np.float64).reshape(obs.ndof)
-        y_blk = np.asarray(ch_stats["y_by_block"][bname], dtype=np.float64)
+        g_blk = np.asarray(g_by_block[bname], dtype=np.float64).reshape(-1)
         r_raw = np.asarray(ch_stats["r_raw_by_block"][bname], dtype=np.float64)
-        l_proj = obs.m_proj_from_inc_prob()
-        u_blk = sig_c12 * (g_blk @ l_proj)
         ind = np.asarray(ind_inc, dtype=np.float64)
+        if jac_u_y_by_block is not None and bname in jac_u_y_by_block:
+            j_u = np.asarray(jac_u_y_by_block[bname], dtype=np.float64)
+            v_phys = j_u.T @ g_blk
+            l_map = obs.m_diff_from_inc_prob()
+            y_phys = np.asarray(ch_stats["y_phys_by_block"][bname], dtype=np.float64)
+            u_blk = sig_c12 * (v_phys @ l_map)
+            c_log_sig += float(np.dot(y_phys, v_phys))
+        else:
+            y_blk = np.asarray(ch_stats["y_by_block"][bname], dtype=np.float64)
+            l_proj = obs.m_proj_from_inc_prob()
+            u_blk = sig_c12 * (g_blk @ l_proj)
+            c_log_sig += float(g_blk @ y_blk)
         c_inc += w_inc * ((ind @ u_blk) - float(r_raw @ u_blk))
-        c_log_sig += float(g_blk @ y_blk)
 
     return {
         "c_inc": c_inc,
@@ -1324,17 +1436,19 @@ def solve_cross_nucleus_xi_gn_step(
     ar40_rate_prior_prec: Optional[np.ndarray] = None,
     c12_rate_prior_grad: Optional[np.ndarray] = None,
     c12_rate_prior_prec: Optional[np.ndarray] = None,
+    p_rate_prior_grad: Optional[np.ndarray] = None,
+    p_rate_prior_prec: Optional[np.ndarray] = None,
     g_th_xi: Optional[np.ndarray] = None,
     h_th_xi: Optional[np.ndarray] = None,
     damping: float = 1e-2,
     max_fisher_step: float = 0.25,
 ) -> Dict[str, Any]:
-    """Equilibrated partitioned-Woodbury Gauss-Newton step for ``xi = [z', theta_ar40, theta_c12]``.
+    """Equilibrated partitioned-Woodbury Gauss-Newton step for ``xi = [z', theta_ar40, theta_c12 (, theta_p)]``.
 
     Minimizes the quadratic model of:
         0.5 * ||r - J dxi||_{W_joint}^2
         + lam_kl_ar40 * D_KL^{Ar40} + lam_kl_c12 * D_KL^{C12}
-        + prior(z', theta_ar40, theta_c12)
+        + prior(z', theta_ar40, theta_c12, theta_p)
     using ``joint_target.woodbury.apply_w_wood`` (never raw un-equilibrated dense inversion).
     """
     d_xi = rate_cfg.d_xi
@@ -1355,12 +1469,24 @@ def solve_cross_nucleus_xi_gn_step(
         cp_inv = 0.5 * (np.asarray(cov_prior_z_inv, dtype=np.float64) + np.asarray(cov_prior_z_inv, dtype=np.float64).T)
         p_prior[rate_cfg.slice_z, rate_cfg.slice_z] = float(lam_prior_z) * cp_inv
         g_prior[rate_cfg.slice_z] = float(lam_prior_z) * (cp_inv @ (z_cur - np.asarray(z_mean_prior, dtype=np.float64)))
-    if rate_cfg.k_ar40 > 0 and ar40_rate_prior_prec is not None and ar40_rate_prior_grad is not None:
-        p_prior[rate_cfg.slice_ar40, rate_cfg.slice_ar40] = np.asarray(ar40_rate_prior_prec, dtype=np.float64)
-        g_prior[rate_cfg.slice_ar40] = np.asarray(ar40_rate_prior_grad, dtype=np.float64)
-    if rate_cfg.k_c12 > 0 and c12_rate_prior_prec is not None and c12_rate_prior_grad is not None:
-        p_prior[rate_cfg.slice_c12, rate_cfg.slice_c12] = np.asarray(c12_rate_prior_prec, dtype=np.float64)
-        g_prior[rate_cfg.slice_c12] = np.asarray(c12_rate_prior_grad, dtype=np.float64)
+    if rate_cfg.k_ar40 > 0:
+        if (ar40_rate_prior_prec is None) != (ar40_rate_prior_grad is None):
+            raise ValueError("ar40_rate_prior_grad and ar40_rate_prior_prec must both be provided or both None")
+        if ar40_rate_prior_prec is not None:
+            p_prior[rate_cfg.slice_ar40, rate_cfg.slice_ar40] = np.asarray(ar40_rate_prior_prec, dtype=np.float64)
+            g_prior[rate_cfg.slice_ar40] = np.asarray(ar40_rate_prior_grad, dtype=np.float64)
+    if rate_cfg.k_c12 > 0:
+        if (c12_rate_prior_prec is None) != (c12_rate_prior_grad is None):
+            raise ValueError("c12_rate_prior_grad and c12_rate_prior_prec must both be provided or both None")
+        if c12_rate_prior_prec is not None:
+            p_prior[rate_cfg.slice_c12, rate_cfg.slice_c12] = np.asarray(c12_rate_prior_prec, dtype=np.float64)
+            g_prior[rate_cfg.slice_c12] = np.asarray(c12_rate_prior_grad, dtype=np.float64)
+    if rate_cfg.k_p > 0:
+        if (p_rate_prior_prec is None) != (p_rate_prior_grad is None):
+            raise ValueError("p_rate_prior_grad and p_rate_prior_prec must both be provided or both None")
+        if p_rate_prior_prec is not None:
+            p_prior[rate_cfg.slice_p, rate_cfg.slice_p] = np.asarray(p_rate_prior_prec, dtype=np.float64)
+            g_prior[rate_cfg.slice_p] = np.asarray(p_rate_prior_grad, dtype=np.float64)
 
     w_j = joint_target.woodbury.apply_w_wood(jj)
     w_r = joint_target.woodbury.apply_w_wood(r)
@@ -1393,12 +1519,13 @@ def solve_cross_nucleus_xi_gn_step(
         f_step *= sc
         z_fisher_step *= sc
 
-    dz, dth_ar40, dth_c12 = rate_cfg.unpack_xi(dxi)
+    dz, dth_ar40, dth_c12, dth_p = rate_cfg.unpack_xi_full(dxi)
     return {
         "dxi": dxi,
         "dz": dz,
         "dtheta_rate_ar40": dth_ar40,
         "dtheta_rate_c12": dth_c12,
+        "dtheta_rate_p": dth_p,
         "dz_l2": float(np.linalg.norm(dz)),
         "z_fisher_step": z_fisher_step,
         "f_step": f_step,
@@ -1432,7 +1559,10 @@ def load_stage1_ch_base_worlds(
         ft = meta.get("flux_truncation", {}) if isinstance(meta.get("flux_truncation"), Mapping) else {}
         s1_e_lo = float(meta.get("e_lo_support", ft.get("e_min_support_GeV", MODEL_E_MIN_GEV)))
         s1_e_hi = float(meta.get("e_hi_support", ft.get("e_max_support_GeV", MODEL_E_MAX_GEV)))
-        if s1_e_hi > MODEL_E_MAX_GEV + 1e-6:
+        allow_high_e_s1 = bool(meta.get("allow_high_e_beyond_9_gev", False)) or (
+            expected_e_hi is not None and float(expected_e_hi) > MODEL_E_MAX_GEV + 1e-6
+        )
+        if not allow_high_e_s1 and s1_e_hi > MODEL_E_MAX_GEV + 1e-6:
             raise ValueError(
                 f"Stage-1 {ek} e_hi_support={s1_e_hi} GeV violates strict 9-10 GeV exclusion (must be <= {MODEL_E_MAX_GEV})"
             )
@@ -1526,11 +1656,19 @@ def compute_cross_nucleus_tension_summary(
     per_exp_bma_weights: Optional[Mapping[str, np.ndarray]] = None,
     joint_bma_weights: Optional[np.ndarray] = None,
     p_threshold: float = 0.01,
+    c_true_joint: Optional[np.ndarray] = None,
 ) -> Dict[str, Any]:
     """Compute exact dataset-tension diagnostics at BOTH all-block and grouped ``Ar40 vs CH`` levels."""
     r = np.asarray(r_joint, dtype=np.float64).reshape(joint_target.ndof)
     jj = np.asarray(j_joint, dtype=np.float64)
     rt = 0.5 * (np.asarray(r_theta, dtype=np.float64) + np.asarray(r_theta, dtype=np.float64).T)
+    c_base = (
+        joint_target.c_joint
+        if c_true_joint is None
+        else 0.5 * (np.asarray(c_true_joint, dtype=np.float64) + np.asarray(c_true_joint, dtype=np.float64).T)
+    )
+    if c_base.shape != (joint_target.ndof, joint_target.ndof):
+        raise ValueError(f"c_true_joint shape {c_base.shape} != ({joint_target.ndof}, {joint_target.ndof})")
 
     # 1. All individual blocks inside joint_target
     tension_all = compute_dataset_tension_diagnostic(
@@ -1541,6 +1679,7 @@ def compute_cross_nucleus_tension_summary(
         per_exp_bma_weights=per_exp_bma_weights,
         joint_bma_weights=joint_bma_weights,
         p_threshold=float(p_threshold),
+        c_true_joint=c_true_joint,
     )
 
     # 2. Pure two-block Ar40 vs CH cross-nucleus tension (exact rho = 0 between nuclear blocks!)
@@ -1558,7 +1697,7 @@ def compute_cross_nucleus_tension_summary(
         beamline=BEAMLINE_BNB,
         channel=CHANNEL_AR40,
         y_data=joint_target.y_data[mb_idx].copy(),
-        c_tot=joint_target.c_joint[np.ix_(mb_idx, mb_idx)].copy(),
+        c_tot=c_base[np.ix_(mb_idx, mb_idx)].copy(),
         j_flux=None,
         w_phys=joint_target.w_phys_joint[np.ix_(mb_idx, mb_idx)].copy(),
     )
@@ -1567,7 +1706,7 @@ def compute_cross_nucleus_tension_summary(
         beamline="ch_independent",
         channel=CHANNEL_C12,
         y_data=joint_target.y_data[ch_idx].copy(),
-        c_tot=joint_target.c_joint[np.ix_(ch_idx, ch_idx)].copy(),
+        c_tot=c_base[np.ix_(ch_idx, ch_idx)].copy(),
         j_flux=None,
         w_phys=joint_target.w_phys_joint[np.ix_(ch_idx, ch_idx)].copy(),
     )
@@ -1673,6 +1812,153 @@ def compute_t1_norm_shape_decomposition(
     }
 
 
+def compute_joint_target_v25_ood_and_loo(
+    *,
+    joint_target: MultiExperimentRateShapeTarget,
+    c_true_joint: np.ndarray,
+    y_cent_tr: np.ndarray,
+    y_w_tr: np.ndarray,
+    w_prior: np.ndarray,
+    j_tr: np.ndarray,
+    a_t2: np.ndarray,
+    n_boot: int = 1024,
+    n_ref_norm: float = 10000.0,
+    seed: int = 20261207,
+) -> Dict[str, Any]:
+    """Run exposure-invariant ``P_prof`` V2.5 OOD gate & W-world LOO ``d_phys`` on a joint target.
+
+    Builds block-diagonal reference covariance ``c_ref`` from each shape block's ``W_phys^+``
+    (plus exact ``1 / n_ref_norm`` on log-norm coordinates so ``c_ref`` is SPD), forms PSD
+    ``c_syst = (c_true_joint - c_ref)_+``, routes observed and null-bootstrap residuals through
+    ``run_exposure_invariant_v25_ood_gate``, and scores LOO residuals under the exact same ``P_prof``.
+    """
+    ndof = int(joint_target.ndof)
+    c_true = 0.5 * (np.asarray(c_true_joint, dtype=np.float64) + np.asarray(c_true_joint, dtype=np.float64).T)
+    p_res = np.eye(ndof, dtype=np.float64) - np.asarray(j_tr, dtype=np.float64) @ np.asarray(a_t2, dtype=np.float64)
+
+    c_ref = np.zeros((ndof, ndof), dtype=np.float64)
+    block_ops: List[Tuple[str, np.ndarray, np.ndarray, int]] = []
+    block_eval_meta: List[Tuple[str, slice, np.ndarray, int, np.ndarray, int]] = []
+
+    for e in joint_target.experiments:
+        sl = joint_target.experiment_slices[e.name]
+        c_m = 0.5 * (c_true[sl, sl] + c_true[sl, sl].T)
+        nsbd_part = e.metadata.get("nsbd_part")
+        is_unsplit_nsbd = nsbd_part is None and e.metadata.get("objective_mode") == "norm_shape_bd"
+
+        if nsbd_part == "norm":
+            c_ref[sl, sl] = np.eye(int(e.ndof), dtype=np.float64) / float(max(n_ref_norm, 1.0))
+            continue
+
+        ev_m, vec_m = np.linalg.eigh(c_m)
+        keep_m = ev_m > 1e-10 * max(float(ev_m[-1]), 1e-30)
+        m_exp = (vec_m[:, keep_m] / ev_m[keep_m][None, :]) @ vec_m[:, keep_m].T
+        m_exp = 0.5 * (m_exp + m_exp.T)
+        d_e = max(int(np.sum(keep_m)), 1)
+
+        if e.w_phys is None:
+            w_phys_m = m_exp
+            c_ref[sl, sl] = c_m
+            d_m = max(int(e.ndof), 1)
+        else:
+            w_phys_m = 0.5 * (np.asarray(e.w_phys, dtype=np.float64) + np.asarray(e.w_phys, dtype=np.float64).T).copy()
+            if is_unsplit_nsbd and w_phys_m.shape[0] > 1:
+                w_phys_m[0, :] = 0.0
+                w_phys_m[:, 0] = 0.0
+            d_m = max(int(e.ndof) - 1, 1) if is_unsplit_nsbd else max(int(e.ndof), 1)
+
+            ev_w, u_w = np.linalg.eigh(w_phys_m)
+            max_w = float(ev_w[-1]) if ev_w.size > 0 else 0.0
+            keep_w = ev_w > 1e-12 * max(max_w, 1e-30)
+            c_ref_blk = (u_w[:, keep_w] / ev_w[keep_w][None, :]) @ u_w[:, keep_w].T if np.any(keep_w) else np.zeros_like(w_phys_m)
+            c_ref_blk = 0.5 * (c_ref_blk + c_ref_blk.T)
+            if is_unsplit_nsbd and c_ref_blk.shape[0] > 1:
+                c_ref_blk[0, :] = 0.0
+                c_ref_blk[:, 0] = 0.0
+                c_ref_blk[0, 0] = 1.0 / float(max(n_ref_norm, 1.0))
+            elif not np.all(keep_w):
+                u_null = u_w[:, ~keep_w]
+                null_scale = max(float(np.median(np.diag(c_ref_blk)[np.diag(c_ref_blk) > 0.0])) if np.any(np.diag(c_ref_blk) > 0.0) else 1e-4, 1e-4) / float(max(n_ref_norm, 1.0)) * 100.0
+                c_ref_blk = 0.5 * ((c_ref_blk + null_scale * (u_null @ u_null.T)) + (c_ref_blk + null_scale * (u_null @ u_null.T)).T)
+            c_ref[sl, sl] = c_ref_blk
+
+        j_b = np.zeros((int(e.ndof), ndof), dtype=np.float64)
+        j_b[:, sl] = np.eye(int(e.ndof), dtype=np.float64)
+        block_ops.append((e.name, j_b, w_phys_m, d_m))
+        block_eval_meta.append((e.name, sl, m_exp, d_e, w_phys_m, d_m))
+
+    c_syst = 0.5 * ((c_true - c_ref) + (c_true - c_ref).T)
+    ev_cs, u_cs = np.linalg.eigh(c_syst)
+    c_syst = (u_cs * np.maximum(ev_cs, 0.0)[None, :]) @ u_cs.T
+    c_syst = 0.5 * (c_syst + c_syst.T)
+
+    r_obs = np.asarray(joint_target.y_data, dtype=np.float64) - np.asarray(y_cent_tr, dtype=np.float64)
+    gate_out = run_exposure_invariant_v25_ood_gate(
+        r_obs,
+        c_true,
+        c_ref,
+        block_ops,
+        c_syst=c_syst,
+        j_f=np.asarray(j_tr, dtype=np.float64),
+        a_t2=np.asarray(a_t2, dtype=np.float64),
+        n_boot=int(n_boot),
+        delta0_floor=0.0,
+        seed=int(seed),
+        return_projector=True,
+    )
+    gate_obs = gate_out["gate"]
+    p_prof = gate_out["p_prof"]
+    boot_qg = gate_out["boot_q_global"]
+    boot_qb = gate_out["boot_q_blocks"]
+    boot_e2b = gate_out["boot_e2_blocks"]
+
+    n_w = int(y_w_tr.shape[0])
+    w_pr = np.asarray(w_prior, dtype=np.float64).reshape(-1)
+    r_loo = np.zeros((ndof, n_w), dtype=np.float64)
+    for i in range(n_w):
+        others = [j for j in range(n_w) if j != i]
+        w_o = w_pr[others]
+        w_o = w_o / max(float(np.sum(w_o)), 1e-30)
+        r_loo[:, i] = p_res @ (np.asarray(y_w_tr[i], dtype=np.float64) - w_o @ np.asarray(y_w_tr[others], dtype=np.float64))
+
+    r_loo_prof = p_prof @ r_loo
+    w_r_loo = _equilibrated_solve(c_true, r_loo)
+    loo_qg = np.maximum(np.sum(r_loo * w_r_loo, axis=0) / float(max(ndof, 1)), 0.0)
+    n_blk = len(block_eval_meta)
+    loo_qb = np.zeros((n_w, n_blk), dtype=np.float64)
+    loo_e2b = np.zeros((n_w, n_blk), dtype=np.float64)
+    for bi, (_, sl, m_exp, d_e, w_phys_m, d_m) in enumerate(block_eval_meta):
+        rm = r_loo[sl, :]
+        rm_p = r_loo_prof[sl, :]
+        loo_qb[:, bi] = np.maximum(np.einsum("ib,ij,jb->b", rm, m_exp, rm) / float(d_e), 0.0)
+        loo_e2b[:, bi] = np.maximum(np.einsum("ib,ij,jb->b", rm_p, w_phys_m, rm_p) / float(d_m), 0.0)
+
+    d_phys_loo = np.zeros(n_w, dtype=np.float64)
+    for i in range(n_w):
+        gi = evaluate_v25_ood_gate(
+            float(loo_qg[i]),
+            loo_qb[i],
+            loo_e2b[i],
+            boot_qg,
+            boot_qb,
+            boot_e2b,
+            delta0=float(gate_obs.delta0),
+        )
+        d_phys_loo[i] = float(gi.d_phys_top_k)
+
+    return {
+        "delta_eff": float(gate_obs.delta_eff),
+        "delta0": float(gate_obs.delta0),
+        "d_phys_obs": float(gate_obs.d_phys_top_k),
+        "is_stat_ood": bool(gate_obs.is_stat_ood),
+        "d_boot_q95": float(gate_out["d_boot_q95"]),
+        "d_phys_loo": d_phys_loo,
+        "per_block_ood": gate_out["blocks"],
+        "syst_profiled": bool(gate_out["syst_profiled"]),
+        "projector_mode": str(gate_out["projector_mode"]),
+    }
+
+
 def evaluate_cross_nucleus_blind_ch_transfer_uq(
     *,
     obs: ExternalObservableData,
@@ -1700,6 +1986,9 @@ def evaluate_cross_nucleus_blind_ch_transfer_uq(
     fixed_eta1: float = 0.10,
     fixed_tau0: float = 0.10,
     tension_p_threshold: float = 0.01,
+    c_train_sandwich: Optional[np.ndarray] = None,
+    tension_train: Optional[DatasetTensionResult] = None,
+    shape_subspace_t1: bool = True,
 ) -> Dict[str, Any]:
     """Track 3 ``rank_aware_neff`` Mode A (``rho = 0``) ``T1 x T2`` transfer onto a blind cross-CH holdout.
 
@@ -1740,7 +2029,11 @@ def evaluate_cross_nucleus_blind_ch_transfer_uq(
     # Training residuals & linear T2 transfer operator L_T2 = J_blind @ A_T2_train
     y_c_tr = np.asarray(y_cent_train, dtype=np.float64).reshape(joint_target_train.ndof)
     r_tr = joint_target_train.y_data - y_c_tr
-    c_tr = joint_target_train.c_joint
+    c_tr = (
+        joint_target_train.c_joint
+        if c_train_sandwich is None
+        else 0.5 * (np.asarray(c_train_sandwich, dtype=np.float64) + np.asarray(c_train_sandwich, dtype=np.float64).T)
+    )
     j_tr = np.asarray(j_train, dtype=np.float64)
     a_t2 = np.asarray(a_t2_train, dtype=np.float64)
     cov_a = 0.5 * (np.asarray(cov_alpha_t2_train, dtype=np.float64) + np.asarray(cov_alpha_t2_train, dtype=np.float64).T)
@@ -1750,7 +2043,20 @@ def evaluate_cross_nucleus_blind_ch_transfer_uq(
     cov_t2_q = 0.5 * ((j_b_q @ cov_a @ j_b_q.T) + (j_b_q @ cov_a @ j_b_q.T).T)
     cov_t2_phys = 0.5 * ((j_b_phys @ cov_a @ j_b_phys.T) + (j_b_phys @ cov_a @ j_b_phys.T).T)
 
-    # Shift-invariant tension between joint training set and blind cross-CH holdout at rho = 0
+    # Causal training-only tension (strictly zero blind-label dependence)
+    tension_train_use: Optional[DatasetTensionResult] = tension_train
+    if tension_train_use is None and joint_target_train.n_experiments >= 2:
+        tension_train_use = compute_dataset_tension_diagnostic(
+            joint_target_train,
+            r_tr,
+            j_tr,
+            r_t2,
+            p_threshold=float(tension_p_threshold),
+            c_true_joint=c_tr,
+        )
+
+    # Post-hoc shift-invariant tension between joint training set and blind cross-CH holdout at rho = 0
+    # (reported solely as a diagnostic; NEVER used to inflate blind T1 predictions).
     spec_tr = ExperimentBlockSpec(
         name="cross_nuc_train_joint",
         beamline="train_joint_group",
@@ -1848,22 +2154,54 @@ def evaluate_cross_nucleus_blind_ch_transfer_uq(
             delta0=float(delta0_train),
         )
 
-        # Primary: Track 3 rank_aware_neff (default shrinkage_mode)
-        t1_ra = compute_invariant_v25_t1_cov(
-            e_w_q[act],
-            y_w_b_q[act],
-            w_act,
-            obs.c_proj,
-            np.zeros_like(cb_q),
-            delta_eff=float(delta_eff_train),
-            beta2=beta2_val,
-            eta1=(float(fixed_eta1) if shrinkage_mode == "fixed" else None),
-            tau0=(float(fixed_tau0) if shrinkage_mode == "fixed" else None),
-            include_bias=True,
-            shrinkage_mode=str(shrinkage_mode),
-            n_eff=n_eff_use,
-        )
-        sig_t1_ra_q = 0.5 * ((t1_ra["cov_t1_v25"] + t1_ra["cov_t1_term2"]) + (t1_ra["cov_t1_v25"] + t1_ra["cov_t1_term2"]).T)
+        # Primary: Track 3 rank_aware_neff (default shrinkage_mode).
+        # When shape_subspace_t1=True, decompose Q_proj via the width-orthogonal oblique basis
+        # preserving norm-shape cross-covariance and exact raw-limit identity.
+        if bool(shape_subspace_t1):
+            t1_ra = compute_shape_subspace_v25_t1_cov(
+                e_w_q[act],
+                y_w_b_q[act],
+                y_c_q,
+                w_act,
+                obs.c_proj,
+                np.zeros_like(cb_q),
+                obs.widths,
+                obs.q_proj,
+                delta_eff=float(delta_eff_train),
+                beta2=beta2_val,
+                eta1=(float(fixed_eta1) if shrinkage_mode == "fixed" else None),
+                tau0=(float(fixed_tau0) if shrinkage_mode == "fixed" else None),
+                include_bias=True,
+                shrinkage_mode=str(shrinkage_mode),
+                n_eff=n_eff_use,
+            )
+            sig_t1_ra_q = 0.5 * ((t1_ra["cov_t1_v25"] + t1_ra["cov_t1_term2"]) + (t1_ra["cov_t1_v25"] + t1_ra["cov_t1_term2"]).T)
+            cov_prior_ra_q = t1_ra["cov_prior"]
+            t1_ra_chi_bar = float(t1_ra["chi_bar"])
+            t1_ra_tr_t1 = float(t1_ra["tr_t1_white"])
+            t1_ra_tr_pr = float(t1_ra["tr_pr_white"])
+            t1_ra_telemetry = dict(t1_ra["shrinkage_telemetry"])
+        else:
+            t1_ra = compute_invariant_v25_t1_cov(
+                e_w_q[act],
+                y_w_b_q[act],
+                w_act,
+                obs.c_proj,
+                np.zeros_like(cb_q),
+                delta_eff=float(delta_eff_train),
+                beta2=beta2_val,
+                eta1=(float(fixed_eta1) if shrinkage_mode == "fixed" else None),
+                tau0=(float(fixed_tau0) if shrinkage_mode == "fixed" else None),
+                include_bias=True,
+                shrinkage_mode=str(shrinkage_mode),
+                n_eff=n_eff_use,
+            )
+            sig_t1_ra_q = 0.5 * ((t1_ra["cov_t1_v25"] + t1_ra["cov_t1_term2"]) + (t1_ra["cov_t1_v25"] + t1_ra["cov_t1_term2"]).T)
+            cov_prior_ra_q = t1_ra["cov_prior"]
+            t1_ra_chi_bar = float(t1_ra["chi_bar"])
+            t1_ra_tr_t1 = float(t1_ra["tr_t1_white"])
+            t1_ra_tr_pr = float(t1_ra["tr_pr_white"])
+            t1_ra_telemetry = {**t1_ra["shrinkage_telemetry"], "shape_subspace_t1": False}
 
         # Side-by-side legacy fixed LW(0.10, 0.10) & raw (0, 0) for direct diff vs Zero-Retraining Opener
         t1_fix = compute_invariant_v25_t1_cov(
@@ -1896,15 +2234,25 @@ def evaluate_cross_nucleus_blind_ch_transfer_uq(
         )
         sig_t1_raw_q = 0.5 * ((t1_raw["cov_t1_v25"] + t1_raw["cov_t1_term2"]) + (t1_raw["cov_t1_v25"] + t1_raw["cov_t1_term2"]).T)
 
-        # Tension-inflated Track 3 T1 (EXACT IDENTITY when not tension_blind.tension_detected!)
-        infl_ra = inflate_t1_cov_for_tension(
-            sig_t1_ra_q,
-            tension_blind,
-            j_target=j_b_q,
-            cov_prior_target=t1_ra["cov_prior"],
-            c_exp_target=obs.c_proj,
-            chi_bar_target=float(t1_ra["chi_bar"]),
-        )
+        # Causal tension-inflated Track 3 T1 (driven ONLY by tension_train_use; EXACT IDENTITY if None or undetected!)
+        if tension_train_use is not None:
+            infl_ra = inflate_t1_cov_for_tension(
+                sig_t1_ra_q,
+                tension_train_use,
+                j_target=j_b_q,
+                cov_prior_target=cov_prior_ra_q,
+                c_exp_target=obs.c_proj,
+                chi_bar_target=t1_ra_chi_bar,
+            )
+        else:
+            sig_base_sym = 0.5 * (sig_t1_ra_q + sig_t1_ra_q.T)
+            infl_ra = {
+                "cov_t1_inflated": sig_base_sym.copy(),
+                "cov_t1_tension_add": np.zeros_like(sig_base_sym),
+                "inflation_active": False,
+                "trace_ratio_vs_base": 1.0,
+                "whitened_trace_add": 0.0,
+            }
         sig_t1_ra_infl_q = infl_ra["cov_t1_inflated"]
 
         # Exact Mode A (rho = 0) transfer verification via compute_same_beamline_transfer_cov
@@ -1953,12 +2301,12 @@ def evaluate_cross_nucleus_blind_ch_transfer_uq(
             "ess_weights": ess_simp,
             "n_eff_used": n_eff_use,
             "shrinkage_mode": str(shrinkage_mode),
-            "shrinkage_telemetry": t1_ra["shrinkage_telemetry"],
+            "shrinkage_telemetry": t1_ra_telemetry,
             "beta2": float(beta2_val),
             "beta2_source": beta2_src,
-            "chi_bar": float(t1_ra["chi_bar"]),
-            "tr_t1_white": float(t1_ra["tr_t1_white"]),
-            "tr_pr_white": float(t1_ra["tr_pr_white"]),
+            "chi_bar": t1_ra_chi_bar,
+            "tr_t1_white": t1_ra_tr_t1,
+            "tr_pr_white": t1_ra_tr_pr,
             "t1xt2_rank_aware": _pack_m(m_ra),
             "t1xt2_rank_aware_tension_inflated": _pack_m(m_infl),
             "t1xt2_fixed_lw": _pack_m(m_fix),
@@ -1987,6 +2335,35 @@ def evaluate_cross_nucleus_blind_ch_transfer_uq(
 
     int_data = float(np.sum(obs.y_data_1e38 * obs.widths))
     int_pred = float(np.sum(y_c * obs.widths))
+    y_cent_v = np.asarray(y_c, dtype=np.float64).reshape(-1)
+    y_data_raw = np.asarray(obs.y_data_1e38, dtype=np.float64).reshape(-1)
+    cov_raw = np.asarray(obs.cov_tot_1e38, dtype=np.float64)
+    chi2_diag_raw = float(np.sum(((y_cent_v - y_data_raw) ** 2) / np.maximum(np.diag(cov_raw), 1e-30)))
+    chi2_diag_ndof = float(chi2_diag_raw / float(max(int(y_data_raw.size), 1)))
+    ns_decomp: Optional[Dict[str, Any]] = None
+    if hasattr(obs, "norm_shape_transform"):
+        try:
+            ns_sc = obs.norm_shape_transform().score(y_cent_v)
+            ns_decomp = {
+                "chi2_nsbd": float(ns_sc["chi2_nsbd"]),
+                "ndof_nsbd": int(ns_sc["ndof_nsbd"]),
+                "chi2_nsbd_per_ndof": float(ns_sc["chi2_nsbd"] / max(int(ns_sc["ndof_nsbd"]), 1)),
+                "chi2_norm": float(ns_sc["chi2_norm"]),
+                "chi2_shape": float(ns_sc["chi2_shape"]),
+                "ndof_shape": int(ns_sc["ndof_shape"]),
+                "chi2_shape_per_ndof": float(ns_sc["chi2_shape"] / max(int(ns_sc["ndof_shape"]), 1)),
+                "log_rate_ratio": float(ns_sc["log_rate_ratio"]),
+                "sigma_log_rate": float(ns_sc["sigma_log_rate"]),
+            }
+        except Exception:
+            ns_decomp = None
+
+    exp_only_pack = _pack_m(m_exp)
+    exp_only_pack["chi2_diag"] = chi2_diag_raw
+    exp_only_pack["chi2_diag_per_ndof"] = chi2_diag_ndof
+    exp_only_pack["full_to_diag_ratio"] = float(m_exp["chi2"]) / max(chi2_diag_raw, 1e-30)
+    exp_only_pack["norm_shape_decomp"] = ns_decomp
+
     tension_dict = tension_blind.to_dict()
     tension_dict["t1_inflation_trace_ratio_local_bma"] = float(prior_variants["w_local_bma"]["t1_inflation_trace_ratio"])
     tension_dict["t1_inflation_trace_ratio_ske_18ch"] = float(prior_variants["w_ske_18ch"]["t1_inflation_trace_ratio"])
@@ -2003,7 +2380,7 @@ def evaluate_cross_nucleus_blind_ch_transfer_uq(
         "integrated_data_1e38": int_data,
         "integrated_pred_1e38": int_pred,
         "rate_ratio": int_pred / max(int_data, 1e-30),
-        "exp_only": _pack_m(m_exp),
+        "exp_only": exp_only_pack,
         "t2_only": {
             **_pack_m(m_t2),
             "rho0_mode_a_vs_b_chi2_diff": abs(
@@ -2012,6 +2389,9 @@ def evaluate_cross_nucleus_blind_ch_transfer_uq(
         },
         "prior_variants": prior_variants,
         "dataset_tension": tension_dict,
+        "posthoc_train_vs_blind_tension": dict(tension_dict),
+        "tension_train": (tension_train_use.to_dict() if tension_train_use is not None else None),
+        "tension_inflation_source": ("tension_train" if tension_train_use is not None else "none"),
     }
     return {"summary": summary, "arrays": band_arrays, "tension_result": tension_blind}
 
@@ -2031,10 +2411,12 @@ def compute_cross_nucleus_bma_weights(
     y_cent_joint: np.ndarray,
     r_t2: np.ndarray,
     dial_to_alpha_z: Optional[np.ndarray] = None,
-    bma_mode: str = "exact_chi2_k200",
-    min_ess: float = 2.0,
+    bma_mode: str = "bma_mog_k200",
+    min_ess: float = 3.5,
     veto_delta_q: float = 6.0,
     p_threshold: float = 0.01,
+    use_kernel_ess: bool = True,
+    c_true_joint: Optional[np.ndarray] = None,
 ) -> Dict[str, Any]:
     """Compute joint multi-experiment local BMA weights (``Ar40 + fitted CH``) + SKE 18ch & tension."""
     z_w = np.asarray(z_worlds, dtype=np.float64)
@@ -2048,8 +2430,9 @@ def compute_cross_nucleus_bma_weights(
         [np.asarray(f_all_dict[ch], dtype=np.float64) for ch in ch_names_f],
         channel_weights=[float(ch_weight_dict.get(ch, 1.0)) for ch in ch_names_f],
     )
-    ske_ar40 = compute_fisher_geometry_weights(z_wh_ar40, method="simplex_kernel_energy")
-    ske_all = compute_fisher_geometry_weights(z_wh_all, method="simplex_kernel_energy")
+    # Canonical global SKE & structured local BMA prior weights consistently use matern32 kernel.
+    ske_ar40 = compute_fisher_geometry_weights(z_wh_ar40, method="simplex_kernel_energy", kernel="matern32")
+    ske_all = compute_fisher_geometry_weights(z_wh_all, method="simplex_kernel_energy", kernel="matern32")
 
     alpha_worlds = (z_w - z_c[None, :]) @ fs.T
     prior_res: StructuredPriorResult = build_structured_prior_cov(
@@ -2057,10 +2440,14 @@ def compute_cross_nucleus_bma_weights(
         n_z=int(alpha_worlds.shape[1]),
         dial_to_alpha_z=dial_to_alpha_z,
         weighting="simplex_kernel_energy",
+        kernel="matern32",
         distance_alphas=z_wh_all,
     )
+    target_for_bma = (
+        replace_target_covariance(joint_target, c_true_joint) if c_true_joint is not None else joint_target
+    )
     res = evaluate_multi_experiment_bma_and_tension(
-        joint_target,
+        target_for_bma,
         alpha_worlds,
         prior_res,
         r_joint,
@@ -2070,7 +2457,7 @@ def compute_cross_nucleus_bma_weights(
         mode=str(bma_mode),
         min_ess=float(min_ess),
         veto_delta_q=float(veto_delta_q),
-        use_kernel_ess=True,
+        use_kernel_ess=bool(use_kernel_ess),
         p_threshold=float(p_threshold),
     )
     w_ske_18 = np.asarray(ske_all.weights, dtype=np.float64)
@@ -2134,7 +2521,12 @@ def run_synthetic_cross_nucleus_smoke_fit(
         rate_shift_mode=rate_shift_mode,
     )
     d_xi = rate_cfg.d_xi
-    c12_spline = C12LogSplineRateShift(e_lo_gev=e_lo_gev, e_hi_gev=e_hi_gev, n_knots=k_c12_eff)
+    c12_spline = C12LogSplineRateShift(
+        e_lo_gev=e_lo_gev,
+        e_hi_gev=e_hi_gev,
+        n_knots=k_c12_eff,
+        allow_high_e_beyond_9_gev=(float(e_hi_gev) > MODEL_E_MAX_GEV + 1e-12),
+    )
 
     # Synthetic linear forward model respecting strict per-nucleus rate shift isolation!
     sd_tr = np.sqrt(np.maximum(np.diag(joint_target.c_joint), 1e-12))
@@ -2379,6 +2771,7 @@ def run_synthetic_cross_nucleus_smoke_fit(
                 delta_eff_train=0.0,
                 delta0_train=1.0,
                 shrinkage_mode=DEFAULT_T1_SHRINKAGE_MODE,
+                tension_train=tension_res["all_blocks_result"],
             )
             obs_rep[on] = uq_bl["summary"]
             for ak, av in uq_bl["arrays"].items():
@@ -2476,6 +2869,7 @@ __all__ = [
     "compute_ch_experiment_is_stats",
     "compute_cross_nucleus_bma_weights",
     "compute_cross_nucleus_tension_summary",
+    "compute_joint_target_v25_ood_and_loo",
     "compute_nucleus_audit_metrics",
     "compute_t1_norm_shape_decomposition",
     "default_blind_eval_for_fit_mode",

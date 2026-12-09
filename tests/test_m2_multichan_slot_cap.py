@@ -2889,7 +2889,7 @@ def test_stream_a_section8_pittsburgh_hygiene_at_50gev_cap120(monkeypatch, tmp_p
     by_tag = {w["tag"]: w for w in plan["worlds"]}
     # 1. NUWRO_Pittsburgh2019 permanently excluded
     assert not any("pitt_nuwro" in tag or "NUWRO_Pittsburgh2019" in w["source"]["glob"] for tag, w in by_tag.items())
-    # 2. Pittsburgh G18_02a strictly selection="cc", s_mode="off", has_abs_rate=False, e_hi_w=9.0
+    # 2. Pittsburgh G18_02a strictly selection="cc", s_mode="off", has_abs_rate=False, e_hi_w=50.0 (no artificial 9 GeV cap on exp banks)
     for tag in ("nu14_Ar40__pitt_g18_02a_exp", "nu14_C12__pitt_g18_02a_exp"):
         assert tag in by_tag
         w = by_tag[tag]
@@ -2897,7 +2897,7 @@ def test_stream_a_section8_pittsburgh_hygiene_at_50gev_cap120(monkeypatch, tmp_p
         assert w["s_mode"] == "off"
         assert w["has_abs_rate"] is False
         assert w["normalized_only"] is True
-        assert w["e_hi_w"] == 9.0
+        assert w["e_hi_w"] == 50.0
     # 3. Clean NEUT_Pittsburgh2019 & NUWRO_SF kept as selection="incl", flux_tilt
     assert by_tag["nu14_Ar40__pitt_neut_exp"]["selection"] == "incl"
     assert by_tag["nu14_Ar40__pitt_neut_exp"]["s_mode"] == "flux_tilt"

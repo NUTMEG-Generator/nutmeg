@@ -1674,7 +1674,7 @@ def build_minerva_ood_gate_geometry(
             err_stat_q = np.sqrt(np.maximum(np.diag(c_st_q), 0.0))
 
         cs_b, cy_b = decompose_stat_syst_spd(obs.c_proj, err_stat=err_stat_q)
-        w_phys_b = obs.build_wphys_matrix(n_ref=float(n_ref))
+        w_phys_b = obs.build_wphys_matrix(n_ref=float(n_ref), pure_shape=False)
         ev_w, u_w = np.linalg.eigh(w_phys_b)
         ev_w = np.maximum(ev_w, 1e-12 * max(float(ev_w[-1]), 1e-30))
         c_ref_b = (u_w / ev_w[None, :]) @ u_w.T

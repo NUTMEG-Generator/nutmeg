@@ -182,6 +182,18 @@ from nutmeg.uq.woodbury import (
 REPO_ROOT = Path(__file__).resolve().parents[2]
 EVAL_PROFILE_PATH = REPO_ROOT / "configs" / "uq_eval_defaults.json"
 SOLVER_PROFILE_PATH = REPO_ROOT / "configs" / "uq_solver_defaults.json"
+UQ_FAST_ADAPT_CONTRACT = "2026-12-08-r2fixes"
+
+
+def assert_uq_fast_adapt_contract(expected: str = UQ_FAST_ADAPT_CONTRACT) -> str:
+    """Fail closed if the loaded ``nutmeg.uq`` package does not match ``expected``."""
+    actual = globals().get("UQ_FAST_ADAPT_CONTRACT", None)
+    if actual != expected:
+        raise RuntimeError(
+            f"uq contract mismatch: loaded UQ_FAST_ADAPT_CONTRACT={actual!r}, expected {expected!r}. "
+            "Sync nutmeg/uq/ before launching adaptation scripts."
+        )
+    return str(actual)
 
 
 def load_eval_defaults() -> dict:
@@ -257,6 +269,8 @@ __all__ = [
     "PhysicalOodGateResult",
     "RankAwareShrinkageResult",
     "SOLVER_PROFILE_PATH",
+    "UQ_FAST_ADAPT_CONTRACT",
+    "assert_uq_fast_adapt_contract",
     "StructuredPriorResult",
     "T1xT2UnifiedInterval",
     "DEFAULT_ENU_BANDS_9GEV",

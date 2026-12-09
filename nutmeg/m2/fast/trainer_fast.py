@@ -189,6 +189,10 @@ def configure_inductor(cfg: M2FastConfig):
         # on dynamic-shape causal transformer blocks with concatenated node prefixes.
         if hasattr(iconf, "triton") and hasattr(iconf.triton, "coalesce_tiling_analysis"):
             iconf.triton.coalesce_tiling_analysis = False
+        # PyTorch 2.13 Inductor MixOrderReduction hits CantSplit on dynamic-shape
+        # concatenated C transformer buckets when B*L >= 20,480 (e.g., mb=2048).
+        if hasattr(iconf, "triton") and hasattr(iconf.triton, "mix_order_reduction"):
+            iconf.triton.mix_order_reduction = False
         if os.environ.get("M2_FAST_CPP_WRAPPER", "0") == "1":
             iconf.cpp_wrapper = True
     except Exception:

@@ -64,6 +64,13 @@ from .kinematics import (
     pack_k_encoded,
 )
 from .option3_fast import GaugeAnchorCache, fast_p_cc_grad, fast_p_cc_nograd
+from .qmax import (
+    DEFAULT_QMAX,
+    assert_qmax_checkpoint_compatible,
+    install_k_qmax,
+    parse_qmax_arg,
+    validate_qmax,
+)
 from .slot_cap import (
     DEFAULT_SLOT_CAP,
     SUPPORTED_SLOT_CAPS,
@@ -109,23 +116,26 @@ def _to_np_tree(obj: Any) -> Any:
     return obj
 
 
-def _from_np_tree(obj: Any) -> Any:
-    """Recursively unpack NumPy IPC trees back into zero-copy CPU PyTorch tensors."""
+def _from_np_tree(obj: Any, pin_memory: bool = False) -> Any:
+    """Recursively unpack NumPy IPC trees back into zero-copy CPU PyTorch tensors (optionally pinned)."""
+    do_pin = bool(pin_memory) and torch.cuda.is_available()
     if isinstance(obj, np.ndarray):
         arr = obj if obj.flags.writeable else obj.copy()
-        return torch.from_numpy(arr)
+        t = torch.from_numpy(arr)
+        return t.pin_memory() if do_pin else t
     if isinstance(obj, tuple):
         if len(obj) == 2 and isinstance(obj[0], str):
             if obj[0] == _IPC_BF16_TAG:
                 arr = obj[1] if obj[1].flags.writeable else obj[1].copy()
-                return torch.from_numpy(arr).view(torch.bfloat16)
+                t = torch.from_numpy(arr).view(torch.bfloat16)
+                return t.pin_memory() if do_pin else t
             if obj[0] == _IPC_RAW_NP_TAG:
                 return obj[1]
-        return tuple(_from_np_tree(v) for v in obj)
+        return tuple(_from_np_tree(v, pin_memory=pin_memory) for v in obj)
     if isinstance(obj, dict):
-        return {k: _from_np_tree(v) for k, v in obj.items()}
+        return {k: _from_np_tree(v, pin_memory=pin_memory) for k, v in obj.items()}
     if isinstance(obj, list):
-        return [_from_np_tree(v) for v in obj]
+        return [_from_np_tree(v, pin_memory=pin_memory) for v in obj]
     return obj
 
 
@@ -134,6 +144,7 @@ def _init_prefetch_worker(
     lowprio: bool,
     max_resident: int = 24,
     slot_cap: int = DEFAULT_SLOT_CAP,
+    qmax: float = DEFAULT_QMAX,
 ):
     """Initialize one isolated worker process with its own RaggedTable LRU, bld65, GF, and en50._LEP."""
     if lowprio:
@@ -145,6 +156,7 @@ def _init_prefetch_worker(
         os.environ[_env_k] = "1"
     torch.set_num_threads(1)
     cap = validate_slot_cap(slot_cap)
+    qmax_val = validate_qmax(qmax)
     os.environ["SC_PARSE61"] = str(Path(data_dir) / "parse" / "parse61")
     os.environ["SC_PARSE65"] = str(Path(data_dir) / "parse" / "s0p")
 
@@ -152,6 +164,7 @@ def _init_prefetch_worker(
     import trainzp_m2 as trainer
     from zp.gfchain import install_wrappers
 
+    install_k_qmax(qmax_val)
     install_k_data_slot_cap(cap)
     patch_fastsc_stream(FS, cap)
     # trainzp_m2 import installs cfg62/63/65 & geom91; install_wrappers attaches c63cls/O65B to GF.geometry.
@@ -165,6 +178,7 @@ def _init_prefetch_worker(
         lru=OrderedDict(),
         max_resident=max(1, int(max_resident)),
         slot_cap=cap,
+        qmax=qmax_val,
     )
 
 
@@ -270,9 +284,9 @@ def _prepare_microbatch_ipc(
     return _to_np_tree(_prepare_microbatch_worker(channel, shard_path, row_offset, width, parse_code, t3_rows_limit))
 
 
-def _unpack_microbatch_ipc(payload: Any):
-    """Parent IPC unpacker converting NumPy payloads back to zero-copy CPU PyTorch tensors."""
-    return _from_np_tree(payload)
+def _unpack_microbatch_ipc(payload: Any, pin_memory: bool = False):
+    """Parent IPC unpacker converting NumPy payloads back to zero-copy CPU PyTorch tensors (optionally pinned)."""
+    return _from_np_tree(payload, pin_memory=pin_memory)
 
 
 # --------------------------------------------------------------------------- Helpers
@@ -310,7 +324,11 @@ class ParameterEMA:
         self.decay = float(state["decay"])
         self.updates = int(state["updates"])
         upgraded = upcast_ema_state_dict(state, self.shadow)
-        loaded = {k: v.to(device=device, dtype=torch.float32) for k, v in upgraded["shadow"].items()}
+        loaded = {}
+        for k, v in upgraded["shadow"].items():
+            if "rate_head." in k and (k not in self.shadow or tuple(v.shape) != tuple(self.shadow[k].shape)):
+                continue
+            loaded[k] = v.to(device=device, dtype=torch.float32)
         for k, v in self.shadow.items():
             if k not in loaded and "rate_head." in k:
                 loaded[k] = v.to(device=device, dtype=torch.float32)
@@ -517,6 +535,18 @@ def _to_device(tree, device: torch.device):
     return tree
 
 
+def _clone_tree(tree: Any) -> Any:
+    if torch.is_tensor(tree):
+        return tree.clone()
+    if isinstance(tree, dict):
+        return {k: _clone_tree(v) for k, v in tree.items()}
+    if isinstance(tree, tuple):
+        return tuple(_clone_tree(v) for v in tree)
+    if isinstance(tree, list):
+        return [_clone_tree(v) for v in tree]
+    return tree
+
+
 def extract_zmap_vocab_from_registry(registry: Mapping[str, Any]) -> dict[str, list[str]]:
     """Build exact ``{name, release, tune}`` sorted vocab lists matching ``build_zmap_from_registry`` / ``ZMap``."""
     worlds = registry.get("worlds")
@@ -597,6 +627,7 @@ def warm_start_multichan_network(
     target_slot_cap: int,
     target_e_lo: float,
     target_e_hi: float,
+    target_qmax: float = DEFAULT_QMAX,
     weights_mode: str = "ema",
     init_from_worlds: str | Path | None = None,
 ) -> dict[str, Any]:
@@ -632,6 +663,7 @@ def warm_start_multichan_network(
     src_cap = validate_slot_cap(int(src_contract.get("slot_cap", DEFAULT_SLOT_CAP)))
     if src_cap > dst_cap:
         raise ValueError(f"Refusing slot_cap downcast during warm-start: src_slot_cap={src_cap} > target_slot_cap={dst_cap}")
+    assert_qmax_checkpoint_compatible(target_qmax, src_contract, context=f"warm-start ({src_label})")
 
     src_e_lo, src_e_hi = resolve_energy_support(src_contract, default_e_lo=DEFAULT_E_LO, default_e_hi=DEFAULT_E_HI)
     dst_e_lo, dst_e_hi = float(target_e_lo), float(target_e_hi)
@@ -717,7 +749,7 @@ def warm_start_multichan_network(
     z_sd = {k[len("zmap.") :]: v for k, v in src_sd.items() if k.startswith("zmap.")}
 
     c_mod = network["composition"]
-    rh_w_key = "rate_head.net.2.weight"
+    rh_w_key = "rate_head.out_proj.weight" if "rate_head.out_proj.weight" in c_sd else "rate_head.net.2.weight"
     src_rate_knots = int(c_sd[rh_w_key].shape[0]) if rh_w_key in c_sd else 0
     dst_rh = getattr(c_mod, "rate_head", None)
     dst_rate_knots = int(dst_rh.rate_knots) if dst_rh is not None else 0
@@ -732,15 +764,21 @@ def warm_start_multichan_network(
         )
         rate_head_action = "dropped_target_disabled" if src_rate_knots > 0 else "disabled"
     else:
+        src_is_direct = "rate_head.out_proj.weight" in c_sd
+        dst_is_direct = getattr(dst_rh, "rate_mode", "s_head_residual") == "direct_log_sigma_over_e"
+        mode_changed = (src_rate_knots > 0) and (src_is_direct != dst_is_direct)
         incomp = load_multichan_c_state_dict(
             c_mod,
             c_sd,
-            allow_rate_knots_projection=True,
+            allow_rate_knots_projection=not mode_changed,
+            allow_rate_head_upgrade=mode_changed,
             src_rate_e_lo=src_e_lo,
             src_rate_e_hi=src_e_hi,
             allow_slot_cap_upcast=True,
         )
-        if src_rate_knots == 0 and getattr(incomp, "missing_keys", None):
+        if mode_changed:
+            rate_head_action = "upgraded_zero_offset_init"
+        elif src_rate_knots == 0 and getattr(incomp, "missing_keys", None):
             rate_head_action = "zero_offset_init_from_pre_rate_ckpt"
         elif (
             src_rate_knots != dst_rate_knots
@@ -887,6 +925,42 @@ def rate_step_schedule(
     return bool(is_log_step), 0.0, bool(is_log_step)
 
 
+def theory_step_want_stats(
+    step: int,
+    *,
+    t1_every: int,
+    log_every: int,
+    goal_step: int,
+    is_log_step: bool,
+    has_t1: bool = True,
+    is_periodic: bool = False,
+) -> bool:
+    """Return True iff theory regularizer should extract scalar telemetry on ``step``.
+
+    Ensures at least one T1 stats capture per ``log_every`` logging window (even when
+    ``t1_every > 1`` does not divide ``log_every``) and captures periodic ``grad_ratio_*``
+    audits on active theory steps, while eliminating GPU-CPU syncs on all other steps.
+    """
+    st = int(step)
+    t1_ev = max(1, int(t1_every))
+    log_ev = max(1, int(log_every))
+    is_t1 = bool(has_t1) and (st % t1_ev == 0)
+    if not (is_t1 or bool(is_periodic)):
+        return False
+    if is_t1:
+        if bool(is_log_step):
+            return True
+        if t1_ev > 1:
+            next_log = min((((st - 1) // log_ev) + 1) * log_ev, int(goal_step))
+            if (st + t1_ev) > next_log:
+                return True
+    if st in (1, 10, 50) or (st % 100 == 0):
+        return True
+    if is_t1 and t1_ev > 1 and (st == t1_ev or (st % 100) < t1_ev):
+        return True
+    return False
+
+
 def select_diverse_ref_worlds(
     registry: dict[str, Any],
     active_channels: list[str],
@@ -1018,6 +1092,7 @@ def evaluate_validation(
     rank: int = 0,
     world_size: int = 1,
     slot_cap: int | None = None,
+    val_cache: dict[tuple, tuple[dict, dict, dict]] | None = None,
 ) -> dict[str, Any]:
     """Evaluate raw or EMA C + K likelihood on validation shards (sharded across DDP ranks when ddp=True)."""
     import bld65
@@ -1051,17 +1126,33 @@ def evaluate_validation(
             pts = sorted((data_dir / "shards").glob(f"ar_mix_{ch}_val_*.pt"))
             if not pts:
                 continue
-            raw = torch.load(pts[0], map_location="cpu", weights_only=False)
-            bld65.attach_stream(FS)
-            tab = FS.RaggedTable(raw, "cpu") if cap_eff == DEFAULT_SLOT_CAP else FS.RaggedTable(raw, "cpu", M=cap_eff)
-            tab.path = str(pts[0])
-            tab.c65 = bld65.Cand(bld65.side_path(str(pts[0]), "train"), len(tab), "cpu", bld65.rid_base(str(pts[0])))
-            n_take = min(len(tab), int(val_rows))
-            rows = tab.gather(torch.arange(n_take, dtype=torch.long))
-            phys, geo = k_geometry_multichan(k_trainer, ucat, ch, rows, 55021)
+            cache_key = (str(pts[0]), ch, int(cap_eff), int(val_rows))
+            cached = val_cache.get(cache_key) if val_cache is not None else None
+            if cached is not None:
+                rows, phys, geo = cached
+                n_take = (
+                    int(rows["zp_world"].shape[0])
+                    if "zp_world" in rows
+                    else next((int(v.shape[0]) for v in rows.values() if torch.is_tensor(v) and v.ndim >= 1), int(val_rows))
+                )
+            else:
+                raw = torch.load(pts[0], map_location="cpu", weights_only=False)
+                bld65.attach_stream(FS)
+                tab = FS.RaggedTable(raw, "cpu") if cap_eff == DEFAULT_SLOT_CAP else FS.RaggedTable(raw, "cpu", M=cap_eff)
+                tab.path = str(pts[0])
+                tab.c65 = bld65.Cand(bld65.side_path(str(pts[0]), "train"), len(tab), "cpu", bld65.rid_base(str(pts[0])))
+                n_take = min(len(tab), int(val_rows))
+                rows = tab.gather(torch.arange(n_take, dtype=torch.long))
+                phys, geo = k_geometry_multichan(k_trainer, ucat, ch, rows, 55021)
+                if val_cache is not None:
+                    val_cache[cache_key] = (rows, phys, geo)
             phys_d = _to_device(phys, device)
             geo_d = _to_device(geo, device)
             rows_d = _to_device(rows, device)
+            if val_cache is not None and device.type == "cpu":
+                phys_d = _clone_tree(phys_d)
+                geo_d = _clone_tree(geo_d)
+                rows_d = _clone_tree(rows_d)
 
             enc = pack_k_encoded(context(ch, c.reactions[ch], phys_d), rows_d, zmap)
             kloss, k_out = k.nll(enc, geo_d, aux=0.0)
@@ -1085,11 +1176,17 @@ def evaluate_validation(
             ch_rate = float("nan")
             if rate_mgr is not None and getattr(c, "rate_head", None) is not None:
                 lpc_val: dict[int, torch.Tensor | None] = {}
-                if sterms is not None and gauge_cache is not None and ch in sterms.by_channel:
-                    t_ch = sterms.by_channel[ch]
-                    for wi_cc in t_ch.cc_worlds:
-                        if step > pcc_warmup:
-                            lpc_val[wi_cc] = gauge_cache.get_grid_cc_log_pcc(c, ch, wi_cc, t_ch.pcc_E, step)
+                if gauge_cache is not None:
+                    if sterms is not None and ch in sterms.by_channel:
+                        t_ch = sterms.by_channel[ch]
+                        for wi_cc in t_ch.cc_worlds:
+                            if step > pcc_warmup:
+                                lpc_val[wi_cc] = gauge_cache.get_grid_cc_log_pcc(c, ch, wi_cc, t_ch.pcc_E, step)
+                    for wi_cc in rate_mgr.cc_worlds_by_channel.get(ch, []):
+                        if wi_cc not in lpc_val and step > pcc_warmup:
+                            lpc_val[wi_cc] = gauge_cache.get_grid_cc_log_pcc(
+                                c, ch, wi_cc, rate_mgr.specs[wi_cc]["e_grid"], step
+                            )
                 _, r_st = rate_mgr.loss_and_stats(
                     c,
                     ch,
@@ -1125,6 +1222,24 @@ def evaluate_validation(
                 n=n_take,
                 n_trained=int(is_trained.sum().item()),
             )
+            if "beam" in rows_d:
+                e_beam = rows_d["beam"][:, 0].float()
+                for sname, smask in (
+                    ("lt8", e_beam < 8.0),
+                    ("8_10", (e_beam >= 8.0) & (e_beam < 10.0)),
+                    ("ge10", e_beam >= 10.0),
+                ):
+                    m_tr = is_trained & smask
+                    n_tr_s = int(m_tr.sum().item())
+                    if n_tr_s > 0:
+                        mk_s = ok_k_tr & smask
+                        mc_s = ok_c_tr & smask
+                        ch_rec[f"n_{sname}"] = n_tr_s
+                        ch_rec[f"ok_k_frac_{sname}"] = round(float(mk_s.sum().item()) / float(n_tr_s), 5)
+                        if bool(mk_s.any()):
+                            ch_rec[f"K_{sname}"] = round(float(knll[mk_s].mean().item()), 4)
+                        if bool(mc_s.any()):
+                            ch_rec[f"C_list_{sname}"] = round(float(c_info["nll_list"][mc_s].mean().item()), 4)
             results[ch] = ch_rec
 
             # Per-generator summary (explicitly tracks held-out worlds like GiBUU / hf_qel separately!)
@@ -1180,6 +1295,12 @@ def evaluate_validation(
         total_nll_with_s=round(mean_k + mean_c + mean_s, 4),
         all_rows_total_nll=round(mean_all, 4),
     )
+    for sname in ("lt8", "8_10", "ge10"):
+        for mkey in ("K", "C_list", "ok_k_frac"):
+            key = f"{mkey}_{sname}"
+            vals = [float(v[key]) for v in ch_vals if key in v and math.isfinite(float(v[key]))]
+            if vals:
+                summary[key] = round(float(np.mean(vals)), 5 if mkey == "ok_k_frac" else 4)
     return dict(summary=summary, by_channel=results, by_generator=gen_summary)
 
 
@@ -1252,8 +1373,36 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--rate-every", type=int, default=1, help="Run C_rate supervision every R steps with exact Rx Horvitz-Thompson weight")
     p.add_argument("--disable-rate-head", action="store_true", help="Disable native C.rate_head attachment and supervision")
     p.add_argument("--rate-knots", type=int, default=5, help="Number of B-spline basis parameters in C.rate_head")
+    p.add_argument(
+        "--rate-mode",
+        choices=("s_head_residual", "direct_log_sigma_over_e"),
+        default="s_head_residual",
+        help="RateHeadM2 parameterization ('s_head_residual' legacy, or 'direct_log_sigma_over_e' decoupled from s_head)",
+    )
     p.add_argument("--rate-huber-delta", type=float, default=1.0, help="Huber transition (nats) for C_rate log-sigma residual")
     p.add_argument("--rate-smooth-weight", type=float, default=1e-3, help="Second-difference smoothness weight on C.rate_head shape")
+    p.add_argument(
+        "--rate-world-balance",
+        choices=("row", "equal"),
+        default="row",
+        help="Per-world weighting inside C_rate ('row'=legacy batch-fraction weighting, 'equal'=undiluted equal weight per calibrated world)",
+    )
+    p.add_argument(
+        "--rate-eval-all-worlds",
+        action="store_true",
+        help="Evaluate equal-weight C_rate across ALL calibrated worlds on ALL channels every rate step (~2-3 ms, eliminates channel-weight starvation)",
+    )
+    p.add_argument(
+        "--rate-head-lr-mult",
+        type=float,
+        default=1.0,
+        help="Dedicated LR multiplier for C.rate_head parameters relative to --lr-c (e.g. 5.0 for rapid rate-head convergence)",
+    )
+    p.add_argument(
+        "--allow-rate-head-upgrade",
+        action="store_true",
+        help="With --init-from, cleanly replace incompatible legacy rate_head weights when upgrading rate_mode/rate_knots",
+    )
     p.add_argument("--seed", type=int, default=20261130)
     p.add_argument("--prefetch-workers", type=int, default=2)
     p.add_argument("--prefetch-depth", type=int, default=4)
@@ -1277,6 +1426,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
         choices=SUPPORTED_SLOT_CAPS,
         default=DEFAULT_SLOT_CAP,
         help="Particle slot capacity (33=stock S_MAX=32, 64=native 64-bit S_MAX=63, 120=two-word 128-bit S_MAX=119)",
+    )
+    p.add_argument(
+        "--qmax",
+        type=str,
+        default="default",
+        help="K91 subsystem/pair excess C2F ceiling QMAX in GeV ('default'=10.0 backward-compatible, 'auto'=ceil(e_hi) for scratch high-E runs, or float in [10, 200])",
     )
     p.add_argument(
         "--init-from-ckpt",
@@ -1313,6 +1468,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--theory-t1-weight", type=float, default=0.05, help="Weight on T1 rate-head structural prior")
     p.add_argument("--theory-t1-extrap-scale", type=float, default=1.55, help="Out-of-hull z' extrapolation chord scale for T1")
     p.add_argument("--theory-t1-grad-zmap", action="store_true", help="Allow T1 gradients into ZMap vertex embeddings (default detached)")
+    p.add_argument(
+        "--theory-t1-vertex-mode",
+        choices=("all", "unsupervised_only"),
+        default="all",
+        help="T1 probe masking on generator vertices ('all'=legacy, 'unsupervised_only'=apply T1 on vertices strictly above E_cal_max while keeping full T1 on interior/extrap)",
+    )
     p.add_argument("--theory-t2-weight", type=float, default=0.02, help="Weight on T2 interior/extrapolated Full-Born + Positivity Cone + LFU/CSym penalty")
     p.add_argument("--theory-t2-grad-scope", choices=("c_rate_only", "c_z_rate", "joint_zck"), default="c_z_rate")
     p.add_argument("--theory-t2-grad-routing", choices=("within_cell_centered", "naive", "decoupled_rate_lepton"), default="within_cell_centered")
@@ -1410,6 +1571,8 @@ def main(argv: list[str] | None = None):
     validate_trainer_slot_cap_against_registry(args.slot_cap, registry)
     e_lo_eff, e_hi_eff = resolve_energy_support(registry)
     allow_high_e_eff = e_hi_eff > MAX_ALLOWED_E_HI + 1e-12
+    has_warm_or_resume = bool((args.run_dir / "checkpoint.pt").exists() or args.init_from is not None or args.init_from_ckpt)
+    qmax_eff = parse_qmax_arg(args.qmax, e_hi=e_hi_eff, has_warm_or_resume=has_warm_or_resume)
     campaign_profile = str(registry.get("campaign_profile", "v1"))
     active_channels = sorted(registry["channels"].keys())
     ucat = build_unified_open_catalog()
@@ -1426,6 +1589,7 @@ def main(argv: list[str] | None = None):
         compile_fast=not args.no_compile,
         rate_head=not args.disable_rate_head,
         rate_knots=args.rate_knots,
+        rate_mode=str(args.rate_mode),
         e_lo=e_lo_eff,
         e_hi=e_hi_eff,
         slot_cap=args.slot_cap,
@@ -1439,6 +1603,7 @@ def main(argv: list[str] | None = None):
         compile_k=not args.no_compile,
         k_backbone=args.k_backbone,
         slot_cap=args.slot_cap,
+        qmax=qmax_eff,
     )
     context = build_multichan_context(ucat, k_backbone=args.k_backbone).to(device)
     context.device_checks = device.type == "cuda"
@@ -1464,11 +1629,25 @@ def main(argv: list[str] | None = None):
 
     k_flat = FastFlatGrad(k_group_params, world_size, zmap_params=zmap_params, compute_noise=False)
     c_flat = FastFlatGrad(c_params, world_size, compute_noise=False)
-    optimizer = torch.optim.Adam(
-        [
+    rate_head_lr_mult = float(args.rate_head_lr_mult)
+    if rate_head_lr_mult <= 0.0:
+        raise ValueError(f"--rate-head-lr-mult must be > 0, got {rate_head_lr_mult}")
+    if (abs(rate_head_lr_mult - 1.0) > 1e-12) and (getattr(c, "rate_head", None) is not None):
+        rh_ids = {id(x) for x in c.rate_head.parameters()}
+        c_non_rh_params = [p_ for p_ in c_params if id(p_) not in rh_ids]
+        c_rh_params = [p_ for p_ in c_params if id(p_) in rh_ids]
+        opt_groups = [
+            {"params": k_group_params, "lr": args.lr_k, "base_lr": args.lr_k},
+            {"params": c_non_rh_params, "lr": args.lr_c, "base_lr": args.lr_c},
+            {"params": c_rh_params, "lr": args.lr_c * rate_head_lr_mult, "base_lr": args.lr_c * rate_head_lr_mult},
+        ]
+    else:
+        opt_groups = [
             {"params": k_group_params, "lr": args.lr_k, "base_lr": args.lr_k},
             {"params": c_params, "lr": args.lr_c, "base_lr": args.lr_c},
-        ],
+        ]
+    optimizer = torch.optim.Adam(
+        opt_groups,
         betas=(0.9, 0.95),
         eps=1e-8,
         fused=(device.type == "cuda"),
@@ -1481,6 +1660,7 @@ def main(argv: list[str] | None = None):
             device=device,
             huber_delta=args.rate_huber_delta,
             smooth_weight=args.rate_smooth_weight,
+            world_balance=str(args.rate_world_balance),
             e_lo=e_lo_eff,
             e_hi=e_hi_eff,
         )
@@ -1533,6 +1713,7 @@ def main(argv: list[str] | None = None):
         t1_weight=float(args.theory_t1_weight),
         t1_extrap_scale=float(args.theory_t1_extrap_scale),
         t1_detach_z=not bool(args.theory_t1_grad_zmap),
+        t1_vertex_mode=str(args.theory_t1_vertex_mode),
         t2_weight=float(args.theory_t2_weight),
         t2_grad_scope=str(args.theory_t2_grad_scope),
         t2_grad_routing=str(args.theory_t2_grad_routing),
@@ -1605,8 +1786,19 @@ def main(argv: list[str] | None = None):
         fast_tier=fast_cfg.tier,
         k_backbone=args.k_backbone,
         slot_cap=int(args.slot_cap),
+        qmax=float(qmax_eff),
         seed=args.seed,
     )
+    if (not args.disable_rate_head) and str(args.rate_mode) != "s_head_residual":
+        contract["rate_mode"] = str(args.rate_mode)
+    if (not args.disable_rate_head) and bool(args.rate_eval_all_worlds):
+        contract["rate_eval_all_worlds"] = True
+    if (not args.disable_rate_head) and str(args.rate_world_balance) != "row":
+        contract["rate_world_balance"] = str(args.rate_world_balance)
+    if (not args.disable_rate_head) and abs(float(args.rate_smooth_weight) - 1e-3) > 1e-12:
+        contract["rate_smooth_weight"] = float(args.rate_smooth_weight)
+    if (not args.disable_rate_head) and abs(float(args.rate_head_lr_mult) - 1.0) > 1e-12:
+        contract["rate_head_lr_mult"] = float(args.rate_head_lr_mult)
     if allow_high_e_eff:
         contract["allow_high_e_beyond_9_gev"] = True
         if registry.get("legacy_e_hi_cap") is not None:
@@ -1633,9 +1825,11 @@ def main(argv: list[str] | None = None):
 
     if ckpt_path.exists():
         saved = torch.load(ckpt_path, map_location=device, weights_only=False)
-        saved_cmp = {kk: vv for kk, vv in saved["contract"].items() if kk != "microbatch"}
+        _resume_volatile_keys = {"microbatch", "fast_tier"}
+        saved_cmp = {kk: vv for kk, vv in saved["contract"].items() if kk not in _resume_volatile_keys}
         saved_cmp.setdefault("k_backbone", "base")
         saved_cmp.setdefault("slot_cap", DEFAULT_SLOT_CAP)
+        saved_cmp.setdefault("qmax", DEFAULT_QMAX)
         saved_cmp.setdefault("campaign_profile", "v1")
         saved_cmp.setdefault("e_lo", DEFAULT_E_LO)
         saved_cmp.setdefault("e_hi", DEFAULT_E_HI)
@@ -1645,7 +1839,7 @@ def main(argv: list[str] | None = None):
             saved_cmp["rate_head"] = contract["rate_head"]
             saved_cmp["rate_knots"] = contract["rate_knots"]
             saved_cmp["rate_loss_weight"] = contract["rate_loss_weight"]
-        now_cmp = {kk: vv for kk, vv in contract.items() if kk != "microbatch"}
+        now_cmp = {kk: vv for kk, vv in contract.items() if kk not in _resume_volatile_keys}
         if saved_cmp != now_cmp:
             raise ValueError(f"Checkpoint contract mismatch:\n  saved={saved['contract']}\n  now={contract}")
         load_multichan_network_state_dict(network, saved["model"])
@@ -1673,6 +1867,8 @@ def main(argv: list[str] | None = None):
                         ckpt=str(ckpt_path),
                         recover_count=recover_count,
                         k_lr_damp=round(k_lr_damp, 6),
+                        fast_tier=fast_cfg.tier,
+                        prev_fast_tier=saved["contract"].get("fast_tier"),
                     )
                 ),
                 flush=True,
@@ -1680,7 +1876,12 @@ def main(argv: list[str] | None = None):
         del saved
     elif args.init_from is not None:
         init_saved = torch.load(args.init_from, map_location=device, weights_only=False)
-        load_multichan_network_state_dict(network, init_saved["model"])
+        assert_qmax_checkpoint_compatible(qmax_eff, init_saved.get("contract"), context=f"--init-from ({args.init_from})")
+        load_multichan_network_state_dict(
+            network,
+            init_saved["model"],
+            allow_rate_head_upgrade=bool(args.allow_rate_head_upgrade),
+        )
         used_ema = False
         if (not bool(args.init_from_raw)) and ("ema" in init_saved):
             tmp_ema = ParameterEMA(network, decay=float(args.ema_decay))
@@ -1717,6 +1918,7 @@ def main(argv: list[str] | None = None):
             target_slot_cap=int(args.slot_cap),
             target_e_lo=e_lo_eff,
             target_e_hi=e_hi_eff,
+            target_qmax=qmax_eff,
             weights_mode=args.init_from_weights,
             init_from_worlds=args.init_from_worlds or None,
         )
@@ -1747,6 +1949,7 @@ def main(argv: list[str] | None = None):
             bool(args.lowprio_workers),
             max_resident_eff,
             int(args.slot_cap),
+            float(qmax_eff),
         ),
     )
 
@@ -1774,6 +1977,9 @@ def main(argv: list[str] | None = None):
     val_channels = [ch for ch in ("nu14_Ar40", "nu-14_Ar40", "nu12_Ar40", "nu14_C12", "nu-12_O16", "nu14_p") if ch in active_channels]
     if not val_channels:
         val_channels = active_channels[: min(4, len(active_channels))]
+
+    val_cache: dict[tuple, tuple[dict, dict, dict]] = {}
+    pin_ipc = (device.type == "cuda") and (os.environ.get("M2_FAST_PIN_IPC", "1") != "0")
 
     t_report = time.monotonic()
     step_report = start_step
@@ -1809,10 +2015,18 @@ def main(argv: list[str] | None = None):
             if step_idx + args.prefetch_depth < goal_step:
                 pending.append(_submit_step(step_idx + args.prefetch_depth))
             _tw0 = time.monotonic()
-            batches = [_unpack_microbatch_ipc(f.result(timeout=args.prefetch_timeout)) for f in futs]
+            batches = [
+                _unpack_microbatch_ipc(f.result(timeout=args.prefetch_timeout), pin_memory=pin_ipc)
+                for f in futs
+            ]
             t_wait_acc += time.monotonic() - _tw0
 
             is_log_step = (step == 1) or (step % args.log_every == 0) or (step >= goal_step)
+            want_gpu_ev = is_log_step and (device.type == "cuda") and (rank == 0)
+            gpu_k_evs: list[tuple[torch.cuda.Event, torch.cuda.Event]] = []
+            gpu_c_evs: list[tuple[torch.cuda.Event, torch.cuda.Event]] = []
+            gpu_th_evs: list[tuple[torch.cuda.Event, torch.cuda.Event]] = []
+            gpu_sync_evs: list[tuple[torch.cuda.Event, torch.cuda.Event]] = []
             k_nll_sum = 0.0
             c_nll_sum = 0.0
             c_tok_sum = 0.0
@@ -1824,18 +2038,22 @@ def main(argv: list[str] | None = None):
             mix_rows_total = 0
 
             do_mds_step = mds.on and (step % mds.every == 0)
-            hold_k_async = (theory_mgr is not None) and theory_mgr.needs_k_grad_on_step(step)
-            hold_c_async = (theory_mgr is not None) and theory_mgr.needs_c_grad_on_step(step)
-            last_batch_for_theory: tuple[str, dict[str, torch.Tensor], dict[str, torch.Tensor]] | None = None
             run_rate_step, rate_ht_scale, want_rate_stats = rate_step_schedule(
                 step,
                 args.rate_every,
                 rate_loss_weight=args.rate_loss_weight,
                 is_log_step=is_log_step,
             )
+            do_all_worlds_rate = (rate_mgr is not None) and bool(args.rate_eval_all_worlds) and run_rate_step
+            hold_k_async = (theory_mgr is not None) and theory_mgr.needs_k_grad_on_step(step)
+            hold_c_async = ((theory_mgr is not None) and theory_mgr.needs_c_grad_on_step(step)) or do_all_worlds_rate
+            last_batch_for_theory: tuple[str, dict[str, torch.Tensor], dict[str, torch.Tensor]] | None = None
 
             for m_i, (channel, rows_cpu, phys_cpu, geo_cpu, t3_raw_cpu) in enumerate(batches):
                 _tk0 = time.monotonic()
+                if want_gpu_ev:
+                    _ev_k0 = torch.cuda.Event(enable_timing=True)
+                    _ev_k0.record()
                 rows_d = _to_device(rows_cpu, device)
                 phys_d = _to_device(phys_cpu, device)
                 geo_d = _to_device(geo_cpu, device)
@@ -1864,6 +2082,12 @@ def main(argv: list[str] | None = None):
                 if ddp and m_i == n_micro - 1 and fast_cfg.ddp_overlap_k_sync and not hold_k_async:
                     k_flat.start_async_k_only()
                 _tc0 = time.monotonic()
+                if want_gpu_ev:
+                    _ev_k1 = torch.cuda.Event(enable_timing=True)
+                    _ev_k1.record()
+                    gpu_k_evs.append((_ev_k0, _ev_k1))
+                    _ev_c0 = torch.cuda.Event(enable_timing=True)
+                    _ev_c0.record()
                 t_k_acc += _tc0 - _tk0
 
                 # 3. C forward + STerms + GiBUU option3 + zero-bias gauge anchor + backward
@@ -1942,14 +2166,16 @@ def main(argv: list[str] | None = None):
                             cert = (res["bound"] <= 1e-3 * lP.detach().exp()) & torch.isfinite(lP.detach())
                             n_cert = int(cert.sum().item())
                             gibuu_stats["sel_cert"] += n_cert
-                            gibuu_stats["pruned_max"] = max(gibuu_stats["pruned_max"], float(res["bound"].max().item()))
+                            if is_log_step:
+                                gibuu_stats["pruned_max"] = max(gibuu_stats["pruned_max"], float(res["bound"].max().item()))
                             if n_cert > 0:
                                 cert_idx = idx_enum[cert]
                                 lP_cert = lP[cert]
                                 w_cert = rows_d["zp_w"][cert_idx].double()
                                 w_c = w_c.index_copy(0, cert_idx, w_cert * scale_pcc)
                                 tl = tl.index_add(0, cert_idx, lP_cert.to(tl.dtype))
-                                gibuu_stats["log_pcc"].append(float(lP_cert.detach().mean().item()))
+                                if is_log_step:
+                                    gibuu_stats["log_pcc"].append(float(lP_cert.detach().mean().item()))
 
                                 # Zero-bias P(CC) gauge anchor toward detached inclusive reference!
                                 if args.pcc_lambda > 0.0:
@@ -1960,11 +2186,12 @@ def main(argv: list[str] | None = None):
                                     if lp_ref is not None:
                                         g_term = args.pcc_lambda * ((lP_cert - lp_ref) ** 2) * w_cert * scale_pcc
                                         gauge_loss = g_term.sum() / float(args.global_batch)
-                                        gibuu_stats["log_pcc_ref"].append(float(lp_ref.mean().item()))
-                                        gibuu_stats["gauge_loss"] += float(gauge_loss.detach().item())
+                                        if is_log_step:
+                                            gibuu_stats["log_pcc_ref"].append(float(lp_ref.mean().item()))
+                                            gibuu_stats["gauge_loss"] += float(gauge_loss.detach().item())
 
                 loss_c_mb = (torch.where(ok_c, tl * w_c, torch.zeros_like(tl)).sum() / float(args.global_batch)) + gauge_loss
-                if rate_mgr is not None and run_rate_step:
+                if rate_mgr is not None and run_rate_step and (not do_all_worlds_rate):
                     if rate_ht_scale > 0.0:
                         loss_rate_mb, r_stats = rate_mgr.loss_and_stats(
                             c,
@@ -2004,6 +2231,10 @@ def main(argv: list[str] | None = None):
                 if theory_mgr is not None and m_i == n_micro - 1 and theory_mgr.t3 is not None and t3_raw_cpu is not None:
                     t3_rows_cpu, t3_phys_cpu = t3_raw_cpu
                     last_batch_for_theory = (channel, t3_rows_cpu, t3_phys_cpu)
+                if want_gpu_ev:
+                    _ev_c1 = torch.cuda.Event(enable_timing=True)
+                    _ev_c1.record()
+                    gpu_c_evs.append((_ev_c0, _ev_c1))
                 t_c_acc += time.monotonic() - _tc0
 
                 if is_log_step:
@@ -2131,9 +2362,70 @@ def main(argv: list[str] | None = None):
                     (pen / float(world_size)).backward()
             t_mds_acc += time.monotonic() - _tm1
 
+            # 5a. Equal-weight all-worlds C_rate supervision across ALL channels (DDP-sharded, strictly BEFORE c_flat() sync!)
+            if do_all_worlds_rate and rate_mgr is not None:
+                _tr0 = time.monotonic()
+                if want_gpu_ev:
+                    _ev_r0 = torch.cuda.Event(enable_timing=True)
+                    _ev_r0.record()
+                all_lpc_map: dict[int, torch.Tensor | None] = {}
+                if step > args.pcc_warmup:
+                    for ch_cc, cc_wis in rate_mgr.cc_worlds_by_channel.items():
+                        if ch_cc not in c.reactions:
+                            continue
+                        for wi_cc in cc_wis:
+                            all_lpc_map[wi_cc] = gauge_cache.get_grid_cc_log_pcc(
+                                c, ch_cc, wi_cc, rate_mgr.specs[wi_cc]["e_grid"], step
+                            )
+                if rate_ht_scale > 0.0:
+                    loss_rate_all, r_all_st = rate_mgr.all_worlds_loss(
+                        c,
+                        lpc_map=all_lpc_map,
+                        step=step,
+                        pcc_warmup=args.pcc_warmup,
+                        want_stats=want_rate_stats,
+                        rank=rank,
+                        world_size=world_size,
+                        ddp=ddp,
+                    )
+                    if r_all_st.get("n_local_worlds", r_all_st["n_worlds"]) > 0 and loss_rate_all.requires_grad:
+                        ((float(args.rate_loss_weight) * rate_ht_scale / float(world_size)) * loss_rate_all).backward()
+                else:
+                    with torch.no_grad():
+                        _, r_all_st = rate_mgr.all_worlds_loss(
+                            c,
+                            lpc_map=all_lpc_map,
+                            step=step,
+                            pcc_warmup=args.pcc_warmup,
+                            want_stats=want_rate_stats,
+                            rank=rank,
+                            world_size=world_size,
+                            ddp=ddp,
+                        )
+                if want_rate_stats and r_all_st["n_worlds"] > 0:
+                    c_rate_win_sum += float(r_all_st["loss_sum"])
+                    c_rate_win_rows += int(r_all_st["n_worlds"])
+                if want_gpu_ev:
+                    _ev_r1 = torch.cuda.Event(enable_timing=True)
+                    _ev_r1.record()
+                    gpu_c_evs.append((_ev_r0, _ev_r1))
+                t_c_acc += time.monotonic() - _tr0
+
             # 5b. Opt-in soft theory penalties (strictly BEFORE k_flat() / c_flat() DDP sync!)
             if theory_mgr is not None:
                 _tth0 = time.monotonic()
+                if want_gpu_ev:
+                    _ev_th0 = torch.cuda.Event(enable_timing=True)
+                    _ev_th0.record()
+                want_theory_stats = (rank == 0) and theory_step_want_stats(
+                    step,
+                    t1_every=theory_cfg.t1_every,
+                    log_every=args.log_every,
+                    goal_step=goal_step,
+                    is_log_step=is_log_step,
+                    has_t1=(theory_mgr.t1 is not None),
+                    is_periodic=theory_mgr.is_periodic_step(step),
+                )
                 th_m = theory_mgr.step_backward(
                     step,
                     network=network,
@@ -2146,15 +2438,23 @@ def main(argv: list[str] | None = None):
                     last_batch=last_batch_for_theory,
                     k_flat=k_flat,
                     c_flat=c_flat,
+                    want_stats=want_theory_stats,
                 )
                 for tk, tv in th_m.items():
                     if math.isfinite(tv):
                         theory_win_sum[tk] = theory_win_sum.get(tk, 0.0) + float(tv)
                         theory_win_cnt[tk] = theory_win_cnt.get(tk, 0) + 1
+                if want_gpu_ev:
+                    _ev_th1 = torch.cuda.Event(enable_timing=True)
+                    _ev_th1.record()
+                    gpu_th_evs.append((_ev_th0, _ev_th1))
                 t_theory_acc += time.monotonic() - _tth0
 
             # 6. Finish DDP gradient reduction, adaptive clipping, optimizer step, weight decay, EMA
             _ts0 = time.monotonic()
+            if want_gpu_ev:
+                _ev_s0 = torch.cuda.Event(enable_timing=True)
+                _ev_s0.record()
             k_flat()
             c_flat()
 
@@ -2298,6 +2598,10 @@ def main(argv: list[str] | None = None):
 
             last_step = step
 
+            if want_gpu_ev:
+                _ev_s1 = torch.cuda.Event(enable_timing=True)
+                _ev_s1.record()
+                gpu_sync_evs.append((_ev_s0, _ev_s1))
             t_sync_acc += time.monotonic() - _ts0
 
             # Budget check every 25 steps
@@ -2338,6 +2642,16 @@ def main(argv: list[str] | None = None):
                 theory_win_cnt.clear()
 
                 if rank == 0:
+                    gpu_ms_break = None
+                    if want_gpu_ev and gpu_sync_evs:
+                        gpu_sync_evs[-1][1].synchronize()
+                        gpu_ms_break = dict(
+                            k=round(sum(a.elapsed_time(b) for a, b in gpu_k_evs), 1),
+                            c=round(sum(a.elapsed_time(b) for a, b in gpu_c_evs), 1),
+                            sync=round(sum(a.elapsed_time(b) for a, b in gpu_sync_evs), 1),
+                        )
+                        if theory_mgr is not None and gpu_th_evs:
+                            gpu_ms_break["theory"] = round(sum(a.elapsed_time(b) for a, b in gpu_th_evs), 1)
                     k_mean = k_nll_sum / max(n_ok_k, 1)
                     c_mean = c_nll_sum / max(n_ok_c, 1)
                     ct_mean = c_tok_sum / max(n_ok_c, 1)
@@ -2384,6 +2698,11 @@ def main(argv: list[str] | None = None):
                     )
                     if win_theory_means:
                         rec["theory"] = {tk: round(tv, 5) for tk, tv in win_theory_means.items()}
+                    if gpu_ms_break is not None:
+                        rec["gpu_ms"] = gpu_ms_break
+                    if device.type == "cuda":
+                        rec["vram_gib"] = round(torch.cuda.max_memory_allocated(device) / (1024**3), 2)
+                        rec["vram_res_gib"] = round(torch.cuda.max_memory_reserved(device) / (1024**3), 2)
                     print(json.dumps(rec), flush=True)
                     if writer is not None:
                         writer.add_scalar("train/K", k_mean, step)
@@ -2456,6 +2775,7 @@ def main(argv: list[str] | None = None):
                     rank=rank,
                     world_size=world_size,
                     slot_cap=int(args.slot_cap),
+                    val_cache=val_cache,
                 )
                 backup = ema.swap_into(network)
                 val_ema = evaluate_validation(
@@ -2478,6 +2798,7 @@ def main(argv: list[str] | None = None):
                     rank=rank,
                     world_size=world_size,
                     slot_cap=int(args.slot_cap),
+                    val_cache=val_cache,
                 )
                 val_theory_ema: dict[str, float] = {}
                 if theory_diag_mgr is not None and rank == 0:
@@ -2504,6 +2825,13 @@ def main(argv: list[str] | None = None):
                                 "C_mode",
                                 "C_s",
                                 "C_rate",
+                                "K_lt8",
+                                "K_8_10",
+                                "K_ge10",
+                                "C_list_lt8",
+                                "C_list_8_10",
+                                "C_list_ge10",
+                                "ok_k_frac_ge10",
                             ):
                                 if sk in sm and math.isfinite(sm[sk]):
                                     writer.add_scalar(f"{arm}/{sk}", sm[sk], step)
@@ -2514,6 +2842,10 @@ def main(argv: list[str] | None = None):
                                     writer.add_scalar(f"{arm}/{ch_name}/C_rate", met["C_rate"], step)
                                 if "total_nll" in met and math.isfinite(met["total_nll"]):
                                     writer.add_scalar(f"{arm}/{ch_name}/total_nll", met["total_nll"], step)
+                                for sname in ("lt8", "8_10", "ge10"):
+                                    for key in (f"K_{sname}", f"C_list_{sname}", f"ok_k_frac_{sname}"):
+                                        if key in met and math.isfinite(float(met[key])):
+                                            writer.add_scalar(f"{arm}/{ch_name}/{key}", float(met[key]), step)
                             for g_name, met in vr["by_generator"].items():
                                 safe_g = g_name.replace("/", "_")
                                 if met["K"] is not None:

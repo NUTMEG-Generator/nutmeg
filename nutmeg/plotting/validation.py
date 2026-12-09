@@ -854,3 +854,154 @@ def overlay_page(
                        [(style, d) for style, d in zip(styles[1:], shown[1:]) if d is not None])
         panel.ratio.set_xlabel(xlabel)
         return save_page(fig, plot_path)
+
+
+def cross_section_page(
+    plot_path: str | Path,
+    curve_e_gev: np.ndarray,
+    curve_sigma_over_e: Sequence[np.ndarray],
+    labels: Sequence[str],
+    *,
+    truth_e_gev: np.ndarray | None = None,
+    truth_sigma_over_e: np.ndarray | None = None,
+    truth_sigma_over_e_err: np.ndarray | None = None,
+    truth_x_halfwidth: np.ndarray | None = None,
+    truth_label: str = "Truth H5 / spline",
+    title: str = r"Total cross section $\sigma_{\mathrm{tot}}(E) / E$",
+    subtitle: str | None = None,
+    vlines_gev: Sequence[tuple[float, str]] | None = None,
+    log_x: bool = True,
+) -> Path:
+    """Publication-grade total cross section sigma(E)/E page with model/truth ratio panel below."""
+    e_curve = np.asarray(curve_e_gev, dtype=np.float64)
+    has_truth = (
+        truth_e_gev is not None
+        and truth_sigma_over_e is not None
+        and np.asarray(truth_e_gev).size > 0
+        and np.isfinite(np.asarray(truth_sigma_over_e, dtype=np.float64)).any()
+    )
+    all_labels = [truth_label, *[str(lbl) for lbl in labels]] if has_truth else [str(lbl) for lbl in labels]
+    styles = series_styles(all_labels)
+    model_styles = styles[1:] if has_truth else styles
+    theme = theme_colors()
+
+    with validation_style():
+        sub_text = subtitle or (reference_subtitle(truth_label) if has_truth else None)
+        fig, rect = new_page(title, subtitle=sub_text, styles=styles)
+        ((panel,),) = panel_grid(fig, rect, 1, 1, ratio=has_truth)
+
+        if has_truth:
+            t_e = np.asarray(truth_e_gev, dtype=np.float64)
+            t_y = np.asarray(truth_sigma_over_e, dtype=np.float64)
+            t_err = None if truth_sigma_over_e_err is None else np.asarray(truth_sigma_over_e_err, dtype=np.float64)
+            t_xerr = None if truth_x_halfwidth is None else np.asarray(truth_x_halfwidth, dtype=np.float64)
+            ok_t = np.isfinite(t_e) & np.isfinite(t_y) & (t_e > 0.0) & (t_y > 0.0)
+            if ok_t.any():
+                if t_xerr is None and ok_t.sum() >= 15:
+                    if t_err is not None:
+                        s_err = np.nan_to_num(t_err[ok_t], nan=0.0)
+                        panel.main.fill_between(
+                            t_e[ok_t],
+                            t_y[ok_t] - s_err,
+                            t_y[ok_t] + s_err,
+                            color=styles[0].fill,
+                            linewidth=0,
+                            zorder=1,
+                        )
+                    panel.main.plot(
+                        t_e[ok_t],
+                        t_y[ok_t],
+                        color=styles[0].color,
+                        linewidth=styles[0].linewidth,
+                        zorder=2,
+                    )
+                else:
+                    panel.main.errorbar(
+                        t_e[ok_t],
+                        t_y[ok_t],
+                        xerr=None if t_xerr is None else np.nan_to_num(t_xerr[ok_t], nan=0.0),
+                        yerr=None if t_err is None else np.nan_to_num(t_err[ok_t], nan=0.0),
+                        fmt="o",
+                        markersize=3.6,
+                        color=styles[0].color,
+                        markerfacecolor=styles[0].fill,
+                        markeredgewidth=1.0,
+                        elinewidth=0.9,
+                        capsize=0,
+                        zorder=3,
+                    )
+
+        for style, vals in zip(model_styles, curve_sigma_over_e):
+            y_m = np.asarray(vals, dtype=np.float64)
+            ok_m = np.isfinite(e_curve) & np.isfinite(y_m) & (e_curve > 0.0)
+            if ok_m.any():
+                panel.main.plot(
+                    e_curve[ok_m],
+                    y_m[ok_m],
+                    color=style.color,
+                    linestyle=style.linestyle,
+                    linewidth=style.linewidth,
+                    zorder=4,
+                )
+
+        if vlines_gev:
+            for xv, vlab in vlines_gev:
+                if math.isfinite(float(xv)) and float(xv) > 0.0:
+                    panel.main.axvline(float(xv), color=theme["muted"], linestyle="--", linewidth=0.9, alpha=0.75)
+                    if panel.ratio is not None:
+                        panel.ratio.axvline(float(xv), color=theme["muted"], linestyle="--", linewidth=0.9, alpha=0.75)
+                    if vlab:
+                        panel.main.text(
+                            float(xv),
+                            0.97,
+                            f" {vlab}",
+                            transform=panel.main.get_xaxis_transform(),
+                            ha="left",
+                            va="top",
+                            fontsize=0.82 * mpl.rcParams["legend.fontsize"],
+                            color=theme["muted"],
+                        )
+
+        panel.main.set_ylabel(r"$\sigma_{\mathrm{tot}}(E) / E$ [$10^{-38}\,\mathrm{cm}^2\,/\,\mathrm{GeV}\,/\,\mathrm{target}$]")
+        panel.main.set_ylim(bottom=0.0)
+        if log_x:
+            panel.main.set_xscale("log")
+        panel.main.grid(True, axis="y")
+        panel.main.grid(False, axis="x")
+
+        if has_truth and panel.ratio is not None:
+            t_e = np.asarray(truth_e_gev, dtype=np.float64)
+            t_y = np.asarray(truth_sigma_over_e, dtype=np.float64)
+            t_err = None if truth_sigma_over_e_err is None else np.asarray(truth_sigma_over_e_err, dtype=np.float64)
+            ok_t = np.isfinite(t_e) & np.isfinite(t_y) & (t_e > 0.0) & (t_y > 0.0)
+            if ok_t.any() and e_curve.size >= 2:
+                ord_c = np.argsort(e_curve)
+                ec_s = e_curve[ord_c]
+                ratio_series = []
+                for style, vals in zip(model_styles, curve_sigma_over_e):
+                    ym_s = np.asarray(vals, dtype=np.float64)[ord_c]
+                    ok_c = np.isfinite(ec_s) & np.isfinite(ym_s) & (ec_s > 0.0)
+                    if ok_c.sum() >= 2:
+                        interp_y = np.interp(
+                            np.log(t_e[ok_t]),
+                            np.log(ec_s[ok_c]),
+                            ym_s[ok_c],
+                            left=np.nan,
+                            right=np.nan,
+                        )
+                        ratio_series.append((style, interp_y, None))
+                if ratio_series:
+                    draw_ratio_points(
+                        panel.ratio,
+                        t_e[ok_t],
+                        t_y[ok_t],
+                        None if t_err is None else t_err[ok_t],
+                        ratio_series,
+                    )
+            if log_x:
+                panel.ratio.set_xscale("log")
+            panel.ratio.set_xlabel(r"$E_{\mathrm{beam}}$ [GeV]")
+        else:
+            panel.main.set_xlabel(r"$E_{\mathrm{beam}}$ [GeV]")
+
+        return save_page(fig, plot_path)

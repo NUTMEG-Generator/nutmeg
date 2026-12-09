@@ -69,7 +69,7 @@ from .channels import (
     cc_lepton_pdg,
     resolve_energy_support,
 )
-from .composition import resolve_world_rate_spec
+from .composition import RateHeadM2, resolve_world_rate_spec
 
 MUON_MASS_GEV = 0.1056583755
 
@@ -248,6 +248,7 @@ class TheoryRegularizerConfig:
     t1_detach_z: bool = True
     t1_huber_delta: float = 0.25
     t1_include_ar40_nubar: bool = False
+    t1_vertex_mode: str = "all"  # "all" | "unsupervised_only"
 
     # T2: Periodic auxiliary-pool Full-Born + Exact Finite-m_l Positivity Cone + LFU/Charge-Symmetry
     t2_weight: float = 0.02
@@ -329,6 +330,8 @@ class TheoryRegularizerConfig:
                 f"T2 cell binning must be positive: n_min={self.t2_born_n_min}, "
                 f"dq_fine={self.t2_dq_fine}, dw_fine={self.t2_dw_fine}"
             )
+        if self.t1_vertex_mode not in ("all", "unsupervised_only"):
+            raise ValueError(f"Unsupported t1_vertex_mode={self.t1_vertex_mode!r}; expected 'all' or 'unsupervised_only'")
         if self.t2_grad_scope not in ("c_rate_only", "c_z_rate", "joint_zck"):
             raise ValueError(f"Unsupported t2_grad_scope={self.t2_grad_scope!r}")
         if self.t2_grad_routing not in ("within_cell_centered", "naive", "decoupled_rate_lepton"):
@@ -725,6 +728,264 @@ class RateHeadTheoryRegularizer:
             and (p[2] in ("C12", "O16") or bool(cfg.t1_include_ar40_nubar))
         ]
 
+        # Precompute per-(channel, vertex) calibrated upper energy ceiling E_cal_max for t1_vertex_mode="unsupervised_only"
+        # so T1 never fights exact supervised generator data at vertex worlds inside their calibrated support,
+        # while taking over seamlessly above E_cal_max and at ALL interior & extrapolated z' probes!
+        cal_emax_by_gen: dict[tuple[str, str, str, str], float] = {}
+        reg_worlds = list(registry.get("worlds", []))
+        for w in reg_worlds:
+            sp = resolve_world_rate_spec(w)
+            if not sp.get("has_abs_rate", False):
+                continue
+            ch_w = str(w.get("channel") or "").strip()
+            nm = str(w.get("name") or "").strip()
+            rl = str(w.get("release") or "").strip()
+            tn = str(w.get("tune") or "").strip()
+            if not (ch_w and nm and tn):
+                continue
+            e_max_w = 0.0
+            if sp.get("e_grid_gev") is not None and len(sp["e_grid_gev"]) > 0:
+                e_max_w = float(np.max(sp["e_grid_gev"]))
+            elif isinstance(sp.get("flux_rate_bins"), Mapping) and sp["flux_rate_bins"].get("edges"):
+                e_max_w = float(max(sp["flux_rate_bins"]["edges"]))
+            else:
+                st_w = w.get("s_term") or {}
+                sup_w = st_w.get("support") or (st_w.get("flux") or {}).get("support") or []
+                e_max_w = max([float(x) for x in sup_w], default=float(w.get("e_hi_w", 0.0) or 0.0))
+            gkey = (ch_w, nm, rl, tn)
+            cal_emax_by_gen[gkey] = max(cal_emax_by_gen.get(gkey, 0.0), e_max_w)
+
+        self._vertex_cal_e_max: dict[str, torch.Tensor] = {}
+        self._vertex_unsup_mask: dict[str, torch.Tensor] = {}
+        for ch in self.active_channels:
+            vals = []
+            for wi in self.vertex_worlds:
+                if 0 <= int(wi) < len(reg_worlds):
+                    w = reg_worlds[int(wi)]
+                    gkey = (
+                        ch,
+                        str(w.get("name") or "").strip(),
+                        str(w.get("release") or "").strip(),
+                        str(w.get("tune") or "").strip(),
+                    )
+                    vals.append(float(cal_emax_by_gen.get(gkey, 0.0)))
+                else:
+                    vals.append(0.0)
+            emax_t = torch.tensor(vals, dtype=torch.float64, device=self.dev)
+            self._vertex_cal_e_max[ch] = emax_t
+            self._vertex_unsup_mask[ch] = self.e_grid[None, :] > (emax_t[:, None] * 0.98)
+
+        # Precompute static energy-grid masks & Python flags once (eliminates per-step recomputation & GPU-CPU syncs)
+        n_e = int(self.e_grid.numel())
+        e_mid1 = 0.5 * (self.e_grid[:-1] + self.e_grid[1:])
+        self._log_e_grid = torch.log(self.e_grid.clamp_min(1e-12))
+        self._dis_slope_mask = e_mid1 >= 10.0
+        self._mid_slope_mask = (e_mid1 >= 1.50) & (e_mid1 < 10.0)
+        self._has_d3 = n_e >= 4
+        if self._has_d3:
+            e_mid3 = 0.5 * (self.e_grid[1:-2] + self.e_grid[2:-1])
+            self._d3_cap = torch.where(e_mid3 >= 10.0, torch.full_like(e_mid3, 0.65), torch.full_like(e_mid3, 2.00))
+            self._d3_mask = e_mid3 >= 1.50
+        else:
+            self._d3_cap = torch.empty(0, dtype=torch.float64, device=self.dev)
+            self._d3_mask = torch.empty(0, dtype=torch.bool, device=self.dev)
+        self._dis_mask = self.e_grid >= 10.0
+        self._has_lfu_thr = bool(self.lfu_thr_mask.any().item())
+        self._has_lfu_align = bool(self.lfu_align_mask.any().item())
+        self._n_high_e = int(self.high_e_mask.sum().item())
+        self._n_dis = int(self._dis_mask.sum().item())
+        self._n_lfu_e = int(self.lfu_e_mask.sum().item())
+
+        self._b_perp_cache: dict[tuple[Any, ...], torch.Tensor] = {}
+        self._dev_static_cache: dict[str, dict[str, torch.Tensor]] = {}
+        self._eval_plan_cache: dict[tuple[Any, ...], dict[str, Any]] = {}
+
+    def _get_dev_static(self, device: torch.device) -> dict[str, torch.Tensor]:
+        """Return device-resident static energy grids & masks with zero redundant H2D transfers."""
+        key = str(device)
+        hit = self._dev_static_cache.get(key)
+        if hit is not None:
+            return hit
+        e_g = self.e_grid.to(device=device)
+        lfu_e = self.lfu_e_mask.to(device=device)
+        lfu_sl = self.lfu_slack.to(device=device)
+        hit = dict(
+            e_grid=e_g,
+            log_e_grid=self._log_e_grid.to(device=device),
+            kappa_lo=self.kappa_lo.to(device=device),
+            kappa_hi=self.kappa_hi.to(device=device),
+            dis_slope_mask=self._dis_slope_mask.to(device=device),
+            mid_slope_mask=self._mid_slope_mask.to(device=device),
+            d3_cap=self._d3_cap.to(device=device),
+            d3_mask=self._d3_mask.to(device=device),
+            high_e_mask=self.high_e_mask.to(device=device),
+            lfu_e_mask=lfu_e,
+            lfu_thr_mask=self.lfu_thr_mask.to(device=device),
+            lfu_align_mask=self.lfu_align_mask.to(device=device),
+            dis_mask=self._dis_mask.to(device=device),
+            lfu_slack=lfu_sl,
+            lfu_slack_on_lfu=lfu_sl[lfu_e],
+        )
+        self._dev_static_cache[key] = hit
+        return hit
+
+    def _get_cached_b_perp(self, rate_head: RateHeadM2, device: torch.device) -> torch.Tensor:
+        """Cache static ``B_perp(log E_grid)`` ``[1, N_E, K-1]`` keyed by spline contract & device."""
+        key = (
+            int(rate_head.rate_knots),
+            round(float(rate_head.log_e_lo), 12),
+            round(float(rate_head.log_e_span), 12),
+            str(device),
+        )
+        hit = self._b_perp_cache.get(key)
+        if hit is None:
+            with torch.no_grad():
+                e_2d = self._get_dev_static(device)["e_grid"][None, :]
+                hit = rate_head.eval_b_perp(e_2d).detach()
+            self._b_perp_cache[key] = hit
+        return hit
+
+    def _get_eval_plan(self, c_model: nn.Module, eval_ch: list[str], device: torch.device) -> dict[str, Any]:
+        """Cache static channel indices, pair index tensors, and ``s_head`` geometry for ``eval_ch``."""
+        use_native = bool(getattr(c_model, "_m2_native_rate_ops", False))
+        rh = getattr(c_model, "rate_head", None)
+        is_direct = isinstance(rh, RateHeadM2) and getattr(rh, "rate_mode", "s_head_residual") == "direct_log_sigma_over_e"
+        need_s_geom = use_native and ((not is_direct) or any(not bool(self.ch_has_abs_rate.get(ch, False)) for ch in eval_ch))
+        n_cls = int(c_model.cls.num_embeddings) if (use_native and hasattr(c_model, "cls")) else 0
+        key = (
+            tuple(eval_ch),
+            use_native,
+            need_s_geom,
+            round(float(getattr(c_model, "e_lo", 0.0)), 9) if need_s_geom else 0.0,
+            round(float(getattr(c_model, "e_hi", 0.0)), 9) if need_s_geom else 0.0,
+            n_cls,
+            str(device),
+        )
+        hit = self._eval_plan_cache.get(key)
+        if hit is not None:
+            return hit
+
+        ch_to_idx = {ch: i for i, ch in enumerate(eval_ch)}
+        abs_idx = [i for i, ch in enumerate(eval_ch) if bool(self.ch_has_abs_rate.get(ch, False))]
+        norm_idx = [i for i, ch in enumerate(eval_ch) if not bool(self.ch_has_abs_rate.get(ch, False))]
+
+        lfu_abs_mu, lfu_abs_e = [], []
+        lfu_norm_mu, lfu_norm_e = [], []
+        for ch_mu, ch_e, _ in self.lfu_pairs:
+            if ch_mu in ch_to_idx and ch_e in ch_to_idx:
+                both_abs = bool(self.ch_has_abs_rate.get(ch_mu, False) and self.ch_has_abs_rate.get(ch_e, False))
+                if both_abs:
+                    lfu_abs_mu.append(ch_to_idx[ch_mu])
+                    lfu_abs_e.append(ch_to_idx[ch_e])
+                else:
+                    lfu_norm_mu.append(ch_to_idx[ch_mu])
+                    lfu_norm_e.append(ch_to_idx[ch_e])
+
+        nb_nu, nb_nb, nb_abs, nb_iso = [], [], [], []
+        for ch_nu, ch_nb, _, iso_asym in self.nubar_pairs:
+            if ch_nu in ch_to_idx and ch_nb in ch_to_idx:
+                nb_nu.append(ch_to_idx[ch_nu])
+                nb_nb.append(ch_to_idx[ch_nb])
+                nb_abs.append(bool(self.ch_has_abs_rate.get(ch_nu, False) and self.ch_has_abs_rate.get(ch_nb, False)))
+                nb_iso.append(float(iso_asym))
+
+        v_unsup_ch = None
+        if self.cfg.t1_vertex_mode == "unsupervised_only" and eval_ch and all(ch in self._vertex_unsup_mask for ch in eval_ch):
+            v_unsup_ch = torch.stack([self._vertex_unsup_mask[ch] for ch in eval_ch], dim=0).to(device=device)
+
+        cls_ch = None
+        y_s_ch = None
+        const_jac_ch = None
+        if use_native and eval_ch:
+            cls_ch = torch.stack([c_model.reactions[ch].initial_classes for ch in eval_ch], dim=0).to(
+                device=device, dtype=torch.long
+            )
+            if need_s_geom:
+                e_g = self._get_dev_static(device)["e_grid"]
+                ys_l, cj_l = [], []
+                for ch in eval_ch:
+                    ys_i, cj_i = c_model._precompute_s_head_geom(ch, e_g)
+                    ys_l.append(ys_i)
+                    cj_l.append(cj_i)
+                y_s_ch = torch.stack(ys_l, dim=0)
+                const_jac_ch = torch.stack(cj_l, dim=0)
+
+        plan = dict(
+            eval_ch=list(eval_ch),
+            ch_to_idx=ch_to_idx,
+            abs_idx=abs_idx,
+            norm_idx=norm_idx,
+            abs_idx_t=torch.tensor(abs_idx, dtype=torch.long, device=device) if abs_idx else None,
+            norm_idx_t=torch.tensor(norm_idx, dtype=torch.long, device=device) if norm_idx else None,
+            lfu_abs_mu=torch.tensor(lfu_abs_mu, dtype=torch.long, device=device) if lfu_abs_mu else None,
+            lfu_abs_e=torch.tensor(lfu_abs_e, dtype=torch.long, device=device) if lfu_abs_e else None,
+            lfu_norm_mu=torch.tensor(lfu_norm_mu, dtype=torch.long, device=device) if lfu_norm_mu else None,
+            lfu_norm_e=torch.tensor(lfu_norm_e, dtype=torch.long, device=device) if lfu_norm_e else None,
+            n_lfu_total=len(lfu_abs_mu) + len(lfu_norm_mu),
+            nb_nu=torch.tensor(nb_nu, dtype=torch.long, device=device) if nb_nu else None,
+            nb_nb=torch.tensor(nb_nb, dtype=torch.long, device=device) if nb_nb else None,
+            nb_abs_mask=torch.tensor(nb_abs, dtype=torch.bool, device=device) if nb_nu else None,
+            nb_any_abs=any(nb_abs),
+            nb_iso_t=torch.tensor(nb_iso, dtype=torch.float64, device=device) if nb_nu else None,
+            v_unsup_ch=v_unsup_ch,
+            cls_ch=cls_ch,
+            y_s_ch=y_s_ch,
+            const_jac_ch=const_jac_ch,
+        )
+        if len(self._eval_plan_cache) >= 16:
+            self._eval_plan_cache.clear()
+        self._eval_plan_cache[key] = plan
+        return plan
+
+    def _channel_unsupervised_mask(
+        self,
+        channel: str,
+        n_total: int,
+        v_slice: slice,
+        device: torch.device,
+    ) -> torch.Tensor | None:
+        """Return ``[N_z, N_E]`` bool mask of unsupervised entries (None when ``t1_vertex_mode == 'all'``)."""
+        if self.cfg.t1_vertex_mode != "unsupervised_only":
+            return None
+        n_e = int(self.e_grid.numel())
+        mask = torch.ones((n_total, n_e), dtype=torch.bool, device=device)
+        n_v = max(0, v_slice.stop - v_slice.start)
+        if n_v > 0 and channel in self._vertex_cal_e_max:
+            emax_all = self._vertex_cal_e_max[channel]
+            m = min(n_v, int(emax_all.numel()))
+            if m > 0:
+                emax_v = emax_all[:m].to(device=device)
+                # Active strictly above calibrated support E_cal_max (with tiny 2% overlap seam margin)
+                mask[v_slice.start : v_slice.start + m] = (
+                    self._get_dev_static(device)["e_grid"][None, :] > (emax_v[:, None] * 0.98)
+                )
+        return mask
+
+    def _build_batched_unsupervised_mask(
+        self,
+        plan: dict[str, Any],
+        n_total: int,
+        v_slice: slice,
+        device: torch.device,
+    ) -> torch.Tensor | None:
+        """Return ``[N_ch, N_z, N_E]`` bool mask for ``unsupervised_only`` (or None when ``t1_vertex_mode == 'all'``)."""
+        if self.cfg.t1_vertex_mode != "unsupervised_only":
+            return None
+        eval_ch = plan["eval_ch"]
+        n_ch = len(eval_ch)
+        n_e = int(self.e_grid.numel())
+        v_unsup = plan.get("v_unsup_ch")
+        n_v = max(0, v_slice.stop - v_slice.start)
+        if v_unsup is not None and v_slice.start == 0 and n_v == int(v_unsup.shape[1]):
+            if n_total == n_v:
+                return v_unsup
+            tail = torch.ones((n_ch, n_total - n_v, n_e), dtype=torch.bool, device=device)
+            return torch.cat((v_unsup, tail), dim=1)
+        return torch.stack(
+            [self._channel_unsupervised_mask(ch, n_total, v_slice, device) for ch in eval_ch],  # type: ignore[misc]
+            dim=0,
+        )
+
     def _eval_channel_log_sigma(
         self,
         c_model: nn.Module,
@@ -734,7 +995,7 @@ class RateHeadTheoryRegularizer:
         use_rate_head: bool,
     ) -> torch.Tensor:
         """Evaluate ``log sigma_tot(E_grid | channel, z_batch)`` ``[N_z, N_E]`` in float64."""
-        e_2d = self.e_grid.to(device=z_batch.device)[None, :]
+        e_2d = self._get_dev_static(z_batch.device)["e_grid"][None, :]
         if use_rate_head or getattr(c_model, "rate_head", None) is None:
             log_sig, _ = c_model.predict_log_sigma_tot(channel, e_2d, z_batch)
             return log_sig.double()
@@ -747,48 +1008,364 @@ class RateHeadTheoryRegularizer:
             c_model.rate_head = rh_saved
         return log_sig.double()
 
-    def _curvature_loss(self, log_sig: torch.Tensor) -> tuple[torch.Tensor, dict[str, float]]:
-        """Scale-invariant monotonicity + dead-zone curvature + 3rd-diff smoothness in log E."""
+    def _eval_channels_log_sigma_batched(
+        self,
+        c_model: nn.Module,
+        plan: dict[str, Any],
+        z_all: torch.Tensor,
+        device: torch.device,
+    ) -> torch.Tensor:
+        """Evaluate ``log sigma_tot(E_grid | ch, z_all)`` across ALL ``eval_ch`` -> ``[N_ch, N_z, N_E]`` in ONE batched pass."""
+        eval_ch: list[str] = plan["eval_ch"]
+        n_ch = len(eval_ch)
+        n_z = int(z_all.shape[0])
+        st = self._get_dev_static(device)
+        e_grid = st["e_grid"]
+        e_2d = e_grid[None, :]
+        n_e = int(e_grid.numel())
+        rh = getattr(c_model, "rate_head", None)
+        has_rh_m2 = isinstance(rh, RateHeadM2)
+        abs_idx: list[int] = plan["abs_idx"]
+        norm_idx: list[int] = plan["norm_idx"]
+
+        # Tier A: Real SharedC76Multi -> 1 zp_inj + 1 6-layer transformer + 1 rate_head MLP + cached B_perp!
+        if bool(getattr(c_model, "_m2_native_rate_ops", False)):
+            h1_3d = c_model.prefix_h1_channels_shared_z(plan["cls_ch"], z_all)  # [N_ch, N_z, d]
+            d_emb = int(h1_3d.shape[-1])
+            is_direct = has_rh_m2 and getattr(rh, "rate_mode", "s_head_residual") == "direct_log_sigma_over_e"
+
+            if is_direct:
+                assert isinstance(rh, RateHeadM2)
+                b_perp = self._get_cached_b_perp(rh, device)
+                if len(abs_idx) == n_ch:
+                    h1_flat = h1_3d.reshape(n_ch * n_z, d_emb)
+                    delta_all, theta_all = rh(h1_flat)
+                    d_lsig = rh.delta_log_sigma(
+                        h1_flat, e_2d, b_perp=b_perp, precomputed_head=(delta_all, theta_all)
+                    ).view(n_ch, n_z, n_e)
+                    return st["log_e_grid"][None, None, :] + d_lsig
+                if len(abs_idx) == 0:
+                    return c_model._s_head_log_2mt_ps_3d(h1_3d, plan["y_s_ch"], plan["const_jac_ch"])
+                # Mixed abs + normalized channels: keep normalized channels strictly disconnected from rate_head!
+                abs_idx_t = plan["abs_idx_t"]
+                norm_idx_t = plan["norm_idx_t"]
+                h1_abs = h1_3d[abs_idx_t].reshape(len(abs_idx) * n_z, d_emb)
+                delta_a, theta_a = rh(h1_abs)
+                lsig_abs = st["log_e_grid"][None, None, :] + rh.delta_log_sigma(
+                    h1_abs, e_2d, b_perp=b_perp, precomputed_head=(delta_a, theta_a)
+                ).view(len(abs_idx), n_z, n_e)
+                lsig_norm = c_model._s_head_log_2mt_ps_3d(
+                    h1_3d[norm_idx_t], plan["y_s_ch"][norm_idx_t], plan["const_jac_ch"][norm_idx_t]
+                )
+                abs_pos = {ci: k for k, ci in enumerate(abs_idx)}
+                norm_pos = {ci: k for k, ci in enumerate(norm_idx)}
+                return torch.stack(
+                    [lsig_abs[abs_pos[i]] if i in abs_pos else lsig_norm[norm_pos[i]] for i in range(n_ch)],
+                    dim=0,
+                )
+
+            # s_head_residual or no rate_head
+            log_2mt = c_model._s_head_log_2mt_ps_3d(h1_3d, plan["y_s_ch"], plan["const_jac_ch"])
+            if (not has_rh_m2) or (len(abs_idx) == 0):
+                return log_2mt
+            assert isinstance(rh, RateHeadM2)
+            b_perp = self._get_cached_b_perp(rh, device)
+            if len(abs_idx) == n_ch:
+                h1_flat = h1_3d.reshape(n_ch * n_z, d_emb)
+                delta_all, theta_all = rh(h1_flat)
+                d_lsig = rh.delta_log_sigma(
+                    h1_flat, e_2d, b_perp=b_perp, precomputed_head=(delta_all, theta_all)
+                ).view(n_ch, n_z, n_e)
+                return log_2mt + d_lsig
+            abs_idx_t = plan["abs_idx_t"]
+            h1_abs = h1_3d[abs_idx_t].reshape(len(abs_idx) * n_z, d_emb)
+            delta_a, theta_a = rh(h1_abs)
+            d_abs = rh.delta_log_sigma(
+                h1_abs, e_2d, b_perp=b_perp, precomputed_head=(delta_a, theta_a)
+            ).view(len(abs_idx), n_z, n_e)
+            abs_pos = {ci: k for k, ci in enumerate(abs_idx)}
+            return torch.stack(
+                [log_2mt[i] + d_abs[abs_pos[i]] if i in abs_pos else log_2mt[i] for i in range(n_ch)],
+                dim=0,
+            )
+
+        # Tier B: Structured mock/stub with RateHeadM2 + prefix_h1 + _log_sigma_from_h1 -> batch rate_head & cache B_perp!
+        if has_rh_m2 and hasattr(c_model, "prefix_h1") and hasattr(c_model, "_log_sigma_from_h1"):
+            assert isinstance(rh, RateHeadM2)
+            h1_list = [c_model.prefix_h1(ch, z_all) for ch in eval_ch]
+            b_perp = self._get_cached_b_perp(rh, device)
+            d_head_by_i: dict[int, tuple[torch.Tensor, torch.Tensor]] = {}
+            if abs_idx:
+                h1_abs_cat = torch.cat([h1_list[i] for i in abs_idx], dim=0)
+                delta_a, theta_a = rh(h1_abs_cat)
+                for k_pos, ci in enumerate(abs_idx):
+                    sl = slice(k_pos * n_z, (k_pos + 1) * n_z)
+                    d_head_by_i[ci] = (delta_a[sl], theta_a[sl])
+            out_parts: list[torch.Tensor] = []
+            for i, ch in enumerate(eval_ch):
+                if i in d_head_by_i:
+                    ls, _ = c_model._log_sigma_from_h1(
+                        ch, h1_list[i], e_2d, b_perp=b_perp, precomputed_head=d_head_by_i[i]
+                    )
+                    out_parts.append(ls.double())
+                else:
+                    rh_saved = c_model.rate_head
+                    try:
+                        c_model.rate_head = None
+                        ls, _ = c_model._log_sigma_from_h1(ch, h1_list[i], e_2d)
+                    finally:
+                        c_model.rate_head = rh_saved
+                    out_parts.append(ls.double())
+            return torch.stack(out_parts, dim=0)
+
+        # Tier C: Minimal stub implementing only predict_log_sigma_tot
+        return torch.stack(
+            [
+                self._eval_channel_log_sigma(
+                    c_model, ch, z_all, use_rate_head=bool(self.ch_has_abs_rate.get(ch, False))
+                )
+                for ch in eval_ch
+            ],
+            dim=0,
+        )
+
+    @staticmethod
+    def _masked_mean(val: torch.Tensor, mask: torch.Tensor | None) -> torch.Tensor:
+        """Sync-free masked mean returning exact ``0.0`` (with zero gradient) when mask sum is 0."""
+        if mask is None:
+            return val.mean()
+        mf = mask.to(dtype=val.dtype, device=val.device)
+        denom = mf.sum()
+        has_any = denom > 0.0
+        safe_denom = torch.where(has_any, denom, torch.ones_like(denom))
+        return torch.where(has_any, (val * mf).sum() / safe_denom, torch.zeros_like(denom))
+
+    @staticmethod
+    def _masked_mean_per_item(val: torch.Tensor, mask: torch.Tensor | None) -> torch.Tensor:
+        """Sync-free per-channel/per-pair masked mean over dims ``(-2, -1)`` -> ``[C]``."""
+        if mask is None:
+            return val.mean(dim=(-2, -1))
+        mf = mask.to(dtype=val.dtype, device=val.device)
+        denom = mf.sum(dim=(-2, -1))
+        has_any = denom > 0.0
+        safe_denom = torch.where(has_any, denom, torch.ones_like(denom))
+        return torch.where(has_any, (val * mf).sum(dim=(-2, -1)) / safe_denom, torch.zeros_like(denom))
+
+    def _curvature_loss_batched(
+        self,
+        log_sig: torch.Tensor,
+        *,
+        e_mask: torch.Tensor | None = None,
+        want_stats: bool = True,
+    ) -> tuple[torch.Tensor, torch.Tensor | None, torch.Tensor | None]:
+        """Vectorized curvature loss over ``[C, N_z, N_E]`` -> ``(mean_loss, max_neg_slope_t, max_abs_d2_t)``."""
+        st = self._get_dev_static(log_sig.device)
         du = self.du
-        d1 = (log_sig[:, 1:] - log_sig[:, :-1]) / du
-        d2 = (log_sig[:, 2:] - 2.0 * log_sig[:, 1:-1] + log_sig[:, :-2]) / (du * du)
-        d3 = (d2[:, 1:] - d2[:, :-1]) / du if d2.shape[1] >= 2 else torch.zeros_like(d2[:, :1])
+        d1 = (log_sig[..., 1:] - log_sig[..., :-1]) / du
+        d2 = (log_sig[..., 2:] - 2.0 * log_sig[..., 1:-1] + log_sig[..., :-2]) / (du * du)
 
         mono_viol = F.relu(-d1 - 0.05)
-        e_mid1 = 0.5 * (self.e_grid[:-1] + self.e_grid[1:]).to(log_sig.device)
-        dis_slope_mask = (e_mid1 >= 10.0)[None, :]
-        mid_slope_mask = ((e_mid1 >= 1.50) & (e_mid1 < 10.0))[None, :]
+        dis_slope_mask = st["dis_slope_mask"][None, None, :]
+        mid_slope_mask = st["mid_slope_mask"][None, None, :]
         hi_slope_viol = torch.where(
             dis_slope_mask,
-            F.relu(0.80 - d1) + F.relu(d1 - 1.20),
+            F.relu(0.80 - d1) + F.relu(d1 - 1.12),
             torch.where(
                 mid_slope_mask,
                 F.relu(0.20 - d1) + F.relu(d1 - 2.50),
                 torch.zeros_like(d1),
             ),
         )
+        curv_viol = F.relu(st["kappa_lo"][None, None, :] - d2) + F.relu(d2 - st["kappa_hi"][None, None, :])
 
-        k_lo = self.kappa_lo.to(log_sig.device)[None, :]
-        k_hi = self.kappa_hi.to(log_sig.device)[None, :]
-        curv_viol = F.relu(k_lo - d2) + F.relu(d2 - k_hi)
-        # 3. High-E 3rd-derivative roughness strictly for E >= 1.50 GeV (tightened to 0.65 for DIS E >= 10 GeV)
-        if d2.shape[1] >= 2:
-            e_mid3 = 0.5 * (self.e_grid[1:-2] + self.e_grid[2:-1]).to(log_sig.device)
-            d3_cap = torch.where(e_mid3 >= 10.0, torch.full_like(e_mid3, 0.65), torch.full_like(e_mid3, 2.00))[None, :]
-            d3_mask = (e_mid3 >= 1.50)[None, :]
-            d3_viol = torch.where(d3_mask, F.relu(d3.abs() - d3_cap), torch.zeros_like(d3))
+        if self._has_d3:
+            d3 = (d2[..., 1:] - d2[..., :-1]) / du
+            d3_viol = torch.where(st["d3_mask"][None, None, :], F.relu(d3.abs() - st["d3_cap"][None, None, :]), torch.zeros_like(d3))
+        else:
+            d3_viol = torch.zeros_like(d2[..., :1])
+
+        m_d1 = (e_mask[..., :-1] | e_mask[..., 1:]) if e_mask is not None else None
+        m_d2 = e_mask[..., 1:-1] if e_mask is not None else None
+        m_d3 = (e_mask[..., 1:-2] | e_mask[..., 2:-1]) if (e_mask is not None and self._has_d3) else None
+
+        delta = float(self.cfg.t1_huber_delta)
+        loss_mono = self._masked_mean_per_item(_huber_sq(mono_viol, delta), m_d1) + 0.5 * self._masked_mean_per_item(
+            _huber_sq(hi_slope_viol, delta), m_d1
+        )
+        loss_curv = self._masked_mean_per_item(_huber_sq(curv_viol, delta), m_d2) + 0.15 * self._masked_mean_per_item(
+            _huber_sq(d3_viol, delta), m_d3
+        )
+        total = (loss_mono + loss_curv).mean()
+        if not want_stats:
+            return total, None, None
+        return total, (-d1).amax().detach().clamp_min(0.0), d2.abs().amax().detach()
+
+    def _lfu_loss_batched(
+        self,
+        log_sig_all: torch.Tensor,
+        plan: dict[str, Any],
+        *,
+        e_mask_all: torch.Tensor | None = None,
+        want_stats: bool = True,
+    ) -> tuple[torch.Tensor, torch.Tensor | None]:
+        """Vectorized LFU loss across all active pairs -> ``(mean_loss, lfu_max_exc_t)``."""
+        dev = log_sig_all.device
+        if int(plan["n_lfu_total"]) == 0:
+            zero = torch.zeros((), dtype=torch.float64, device=dev)
+            return zero, (zero if want_stats else None)
+        st = self._get_dev_static(dev)
+        m_lfu = st["lfu_e_mask"]
+        slack_lfu = st["lfu_slack_on_lfu"][None, None, :]
+        delta = float(self.cfg.t1_huber_delta)
+
+        per_pair_losses: list[torch.Tensor] = []
+        max_exc_parts: list[torch.Tensor] = []
+
+        if plan["lfu_abs_mu"] is not None:
+            ia, ib = plan["lfu_abs_mu"], plan["lfu_abs_e"]
+            diff = log_sig_all[ia] - log_sig_all[ib]
+            m_pair = (e_mask_all[ia] | e_mask_all[ib]) if e_mask_all is not None else None
+            viol_hi = F.relu(diff[..., m_lfu].abs() - slack_lfu)
+            m_hi_em = m_pair[..., m_lfu] if m_pair is not None else None
+            loss_hi = self._masked_mean_per_item(_huber_sq(viol_hi, delta), m_hi_em)
+            if self._has_lfu_thr:
+                m_thr = st["lfu_thr_mask"]
+                viol_thr = F.relu(diff[..., m_thr] - 0.03)
+                m_thr_em = m_pair[..., m_thr] if m_pair is not None else None
+                loss_thr = self._masked_mean_per_item(_huber_sq(viol_thr, delta), m_thr_em)
+                per_pair_losses.append(loss_hi + 0.5 * loss_thr)
+            else:
+                per_pair_losses.append(loss_hi)
+            if want_stats and self._n_lfu_e > 0:
+                max_exc_parts.append(viol_hi.amax().detach())
+
+        if plan["lfu_norm_mu"] is not None:
+            ia, ib = plan["lfu_norm_mu"], plan["lfu_norm_e"]
+            diff = log_sig_all[ia] - log_sig_all[ib]
+            m_pair = (e_mask_all[ia] | e_mask_all[ib]) if e_mask_all is not None else None
+            m_off = st["lfu_align_mask"] if self._has_lfu_align else m_lfu
+            offset = diff[..., m_off].mean(dim=-1, keepdim=True)
+            diff_aligned = diff - offset
+            viol_hi = F.relu(diff_aligned[..., m_lfu].abs() - slack_lfu)
+            m_hi_em = m_pair[..., m_lfu] if m_pair is not None else None
+            per_pair_losses.append(self._masked_mean_per_item(_huber_sq(viol_hi, delta), m_hi_em))
+            if want_stats and self._n_lfu_e > 0:
+                max_exc_parts.append(viol_hi.amax().detach())
+
+        loss_lfu = torch.cat(per_pair_losses, dim=0).mean()
+        if not want_stats:
+            return loss_lfu, None
+        lfu_max_exc_t = (
+            torch.stack(max_exc_parts).amax() if max_exc_parts else torch.zeros((), dtype=torch.float64, device=dev)
+        )
+        return loss_lfu, lfu_max_exc_t
+
+    def _nubar_loss_batched(
+        self,
+        log_sig_all: torch.Tensor,
+        plan: dict[str, Any],
+        *,
+        e_mask_all: torch.Tensor | None = None,
+        want_stats: bool = True,
+    ) -> tuple[torch.Tensor, torch.Tensor | None]:
+        """Vectorized nu <-> nubar helicity & smoothness loss across all active pairs."""
+        dev = log_sig_all.device
+        if plan["nb_nu"] is None:
+            zero = torch.zeros((), dtype=torch.float64, device=dev)
+            return zero, (zero if want_stats else None)
+        st = self._get_dev_static(dev)
+        ia, ib = plan["nb_nu"], plan["nb_nb"]
+        ratio_log = log_sig_all[ib] - log_sig_all[ia]  # [P_nb, N_z, N_E]
+        m_pair = (e_mask_all[ia] | e_mask_all[ib]) if e_mask_all is not None else None
+        m_hi = st["high_e_mask"]
+        delta = float(self.cfg.t1_huber_delta)
+        n_pairs = int(ia.numel())
+        zeros_p = torch.zeros(n_pairs, dtype=torch.float64, device=dev)
+
+        loss_bound = zeros_p
+        max_exc_t = torch.zeros((), dtype=torch.float64, device=dev)
+        if self._n_high_e > 0 and bool(plan["nb_any_abs"]):
+            both_abs_m = plan["nb_abs_mask"]
+            slack_iso = 0.05 + 1.5 * plan["nb_iso_t"][:, None, None]
+            lo_b = math.log(1.0 / 3.0) - slack_iso
+            hi_b = math.log(3.0) + slack_iso
+            r_hi = ratio_log[..., m_hi]
+            viol = F.relu(lo_b - r_hi) + F.relu(r_hi - hi_b)
+            m_hi_em = m_pair[..., m_hi] if m_pair is not None else None
+            lb_all = self._masked_mean_per_item(_huber_sq(viol, delta), m_hi_em)
+            loss_bound = torch.where(both_abs_m, lb_all, zeros_p)
+            if want_stats:
+                max_exc_t = torch.where(both_abs_m[:, None, None], viol.detach(), torch.zeros_like(viol)).amax()
+
+        loss_smooth = zeros_p
+        if self._n_high_e >= 3:
+            r_hi = ratio_log[..., m_hi]
+            d2_r = (r_hi[..., 2:] - 2.0 * r_hi[..., 1:-1] + r_hi[..., :-2]) / (self.du * self.du)
+            viol_s = F.relu(d2_r.abs() - 0.35)
+            m_s_em = m_pair[..., m_hi][..., 1:-1] if m_pair is not None else None
+            loss_smooth = self._masked_mean_per_item(_huber_sq(viol_s, delta), m_s_em)
+
+        if self._n_dis >= 2:
+            m_dis = st["dis_mask"]
+            r_dis = ratio_log[..., m_dis]
+            d1_r = (r_dis[..., 1:] - r_dis[..., :-1]) / self.du
+            viol_d1r = F.relu(d1_r.abs() - 0.20)
+            m_d1r_em = (m_pair[..., m_dis][..., :-1] | m_pair[..., m_dis][..., 1:]) if m_pair is not None else None
+            loss_smooth = loss_smooth + 0.5 * self._masked_mean_per_item(_huber_sq(viol_d1r, delta), m_d1r_em)
+
+        loss_nubar = (loss_bound + 0.5 * loss_smooth).mean()
+        return loss_nubar, (max_exc_t if want_stats else None)
+
+    def _curvature_loss(
+        self,
+        log_sig: torch.Tensor,
+        *,
+        e_mask: torch.Tensor | None = None,
+        want_stats: bool = True,
+    ) -> tuple[torch.Tensor, dict[str, float]]:
+        """Scale-invariant monotonicity + dead-zone curvature + 3rd-diff smoothness in log E."""
+        st = self._get_dev_static(log_sig.device)
+        du = self.du
+        d1 = (log_sig[:, 1:] - log_sig[:, :-1]) / du
+        d2 = (log_sig[:, 2:] - 2.0 * log_sig[:, 1:-1] + log_sig[:, :-2]) / (du * du)
+
+        mono_viol = F.relu(-d1 - 0.05)
+        hi_slope_viol = torch.where(
+            st["dis_slope_mask"][None, :],
+            F.relu(0.80 - d1) + F.relu(d1 - 1.12),
+            torch.where(
+                st["mid_slope_mask"][None, :],
+                F.relu(0.20 - d1) + F.relu(d1 - 2.50),
+                torch.zeros_like(d1),
+            ),
+        )
+        curv_viol = F.relu(st["kappa_lo"][None, :] - d2) + F.relu(d2 - st["kappa_hi"][None, :])
+        if self._has_d3:
+            d3 = (d2[:, 1:] - d2[:, :-1]) / du
+            d3_viol = torch.where(st["d3_mask"][None, :], F.relu(d3.abs() - st["d3_cap"][None, :]), torch.zeros_like(d3))
         else:
             d3_viol = torch.zeros_like(d2[:, :1])
 
+        m_d1 = (e_mask[:, :-1] | e_mask[:, 1:]) if e_mask is not None else None
+        m_d2 = e_mask[:, 1:-1] if e_mask is not None else None
+        m_d3 = (e_mask[:, 1:-2] | e_mask[:, 2:-1]) if (e_mask is not None and self._has_d3) else None
+
         delta = float(self.cfg.t1_huber_delta)
-        loss_mono = _huber_sq(mono_viol, delta).mean() + 0.5 * _huber_sq(hi_slope_viol, delta).mean()
-        loss_curv = _huber_sq(curv_viol, delta).mean() + 0.15 * _huber_sq(d3_viol, delta).mean()
+        loss_mono = self._masked_mean(_huber_sq(mono_viol, delta), m_d1) + 0.5 * self._masked_mean(
+            _huber_sq(hi_slope_viol, delta), m_d1
+        )
+        loss_curv = self._masked_mean(_huber_sq(curv_viol, delta), m_d2) + 0.15 * self._masked_mean(
+            _huber_sq(d3_viol, delta), m_d3
+        )
         total = loss_mono + loss_curv
+        if not want_stats:
+            return total, {}
+        vals = torch.stack((loss_mono.detach(), loss_curv.detach(), (-d1).amax().detach(), d2.abs().amax().detach())).tolist()
         stats = dict(
-            mono=float(loss_mono.detach().item()),
-            curv=float(loss_curv.detach().item()),
-            max_neg_slope=float((-d1).amax().detach().item()),
-            max_abs_d2=float(d2.abs().amax().detach().item()),
+            mono=float(vals[0]),
+            curv=float(vals[1]),
+            max_neg_slope=float(vals[2]),
+            max_abs_d2=float(vals[3]),
         )
         return total, stats
 
@@ -798,38 +1375,42 @@ class RateHeadTheoryRegularizer:
         log_sig_e: torch.Tensor,
         *,
         has_abs: bool,
+        e_mask: torch.Tensor | None = None,
+        want_stats: bool = True,
     ) -> tuple[torch.Tensor, dict[str, float]]:
         """nu_mu <-> nu_e LFU consistency above E_min(m_mu) with exact m_mu^2/(E-E_thr)^2 slack."""
         dev = log_sig_mu.device
+        st = self._get_dev_static(dev)
         diff = log_sig_mu - log_sig_e
-        slack = self.lfu_slack.to(dev)[None, :]
-        m_lfu = self.lfu_e_mask.to(dev)
+        slack_lfu = st["lfu_slack_on_lfu"][None, :]
+        m_lfu = st["lfu_e_mask"]
         delta = float(self.cfg.t1_huber_delta)
 
         if has_abs:
-            viol_hi = F.relu(diff[:, m_lfu].abs() - slack[:, m_lfu])
-            loss_hi = _huber_sq(viol_hi, delta).mean()
-            m_thr = self.lfu_thr_mask.to(dev)
-            if bool(m_thr.any()):
+            viol_hi = F.relu(diff[:, m_lfu].abs() - slack_lfu)
+            m_hi_em = e_mask[:, m_lfu] if e_mask is not None else None
+            loss_hi = self._masked_mean(_huber_sq(viol_hi, delta), m_hi_em)
+            if self._has_lfu_thr:
+                m_thr = st["lfu_thr_mask"]
                 viol_thr = F.relu(diff[:, m_thr] - 0.03)
-                loss_thr = _huber_sq(viol_thr, delta).mean()
+                m_thr_em = e_mask[:, m_thr] if e_mask is not None else None
+                loss_thr = self._masked_mean(_huber_sq(viol_thr, delta), m_thr_em)
             else:
                 loss_thr = torch.zeros((), dtype=torch.float64, device=dev)
             loss = loss_hi + 0.5 * loss_thr
-            max_exc = float(viol_hi.amax().detach().item()) if viol_hi.numel() else 0.0
         else:
-            m_al = self.lfu_align_mask.to(dev)
-            offset = (
-                diff[:, m_al].mean(dim=1, keepdim=True)
-                if bool(m_al.any())
-                else diff[:, m_lfu].mean(dim=1, keepdim=True)
-            )
+            m_off = st["lfu_align_mask"] if self._has_lfu_align else m_lfu
+            offset = diff[:, m_off].mean(dim=1, keepdim=True)
             diff_aligned = diff - offset
-            viol_hi = F.relu(diff_aligned[:, m_lfu].abs() - slack[:, m_lfu])
-            loss = _huber_sq(viol_hi, delta).mean()
-            max_exc = float(viol_hi.amax().detach().item()) if viol_hi.numel() else 0.0
+            viol_hi = F.relu(diff_aligned[:, m_lfu].abs() - slack_lfu)
+            m_hi_em = e_mask[:, m_lfu] if e_mask is not None else None
+            loss = self._masked_mean(_huber_sq(viol_hi, delta), m_hi_em)
 
-        return loss, dict(lfu_loss=float(loss.detach().item()), lfu_max_exc=max_exc)
+        if not want_stats:
+            return loss, {}
+        max_exc_t = viol_hi.amax().detach() if self._n_lfu_e > 0 else torch.zeros((), dtype=torch.float64, device=dev)
+        vals = torch.stack((loss.detach(), max_exc_t)).tolist()
+        return loss, dict(lfu_loss=float(vals[0]), lfu_max_exc=float(vals[1]))
 
     def _nubar_loss(
         self,
@@ -838,43 +1419,53 @@ class RateHeadTheoryRegularizer:
         *,
         isospin_asym: float,
         has_abs: bool,
+        e_mask: torch.Tensor | None = None,
+        want_stats: bool = True,
     ) -> tuple[torch.Tensor, dict[str, float]]:
         """nu <-> nubar helicity rate bounds (1/3 <= sigma_nubar/sigma_nu <= 3) + high-E ratio smoothness."""
         dev = log_sig_nu.device
+        st = self._get_dev_static(dev)
         ratio_log = log_sig_nubar - log_sig_nu
-        m_hi = self.high_e_mask.to(dev)
+        m_hi = st["high_e_mask"]
         delta = float(self.cfg.t1_huber_delta)
         loss_bound = torch.zeros((), dtype=torch.float64, device=dev)
-        max_bound_exc = 0.0
+        max_exc_t = torch.zeros((), dtype=torch.float64, device=dev)
 
-        if has_abs and bool(m_hi.any()):
+        if has_abs and self._n_high_e > 0:
             slack_iso = 0.05 + 1.5 * float(isospin_asym)
             lo_b = math.log(1.0 / 3.0) - slack_iso
             hi_b = math.log(3.0) + slack_iso
             r_hi = ratio_log[:, m_hi]
             viol = F.relu(lo_b - r_hi) + F.relu(r_hi - hi_b)
-            loss_bound = _huber_sq(viol, delta).mean()
-            max_bound_exc = float(viol.amax().detach().item())
+            m_hi_em = e_mask[:, m_hi] if e_mask is not None else None
+            loss_bound = self._masked_mean(_huber_sq(viol, delta), m_hi_em)
+            if want_stats:
+                max_exc_t = viol.amax().detach()
 
         loss_smooth = torch.zeros((), dtype=torch.float64, device=dev)
-        if int(m_hi.sum().item()) >= 3:
+        if self._n_high_e >= 3:
             r_hi = ratio_log[:, m_hi]
             d2_r = (r_hi[:, 2:] - 2.0 * r_hi[:, 1:-1] + r_hi[:, :-2]) / (self.du * self.du)
             viol_s = F.relu(d2_r.abs() - 0.35)
-            loss_smooth = _huber_sq(viol_s, delta).mean()
+            m_s_em = e_mask[:, m_hi][:, 1:-1] if e_mask is not None else None
+            loss_smooth = self._masked_mean(_huber_sq(viol_s, delta), m_s_em)
         # High-E DIS ratio drift bound strictly for E >= 10.0 GeV (true QCD sea-quark drift |d1_r| ~ 0.03-0.08 << 0.20)
-        m_dis = (self.e_grid >= 10.0).to(dev)
-        if int(m_dis.sum().item()) >= 2:
+        if self._n_dis >= 2:
+            m_dis = st["dis_mask"]
             r_dis = ratio_log[:, m_dis]
             d1_r = (r_dis[:, 1:] - r_dis[:, :-1]) / self.du
             viol_d1r = F.relu(d1_r.abs() - 0.20)
-            loss_smooth = loss_smooth + 0.5 * _huber_sq(viol_d1r, delta).mean()
+            m_d1r_em = (e_mask[:, m_dis][:, :-1] | e_mask[:, m_dis][:, 1:]) if e_mask is not None else None
+            loss_smooth = loss_smooth + 0.5 * self._masked_mean(_huber_sq(viol_d1r, delta), m_d1r_em)
 
         total = loss_bound + 0.5 * loss_smooth
+        if not want_stats:
+            return total, {}
+        vals = torch.stack((loss_bound.detach(), loss_smooth.detach(), max_exc_t)).tolist()
         return total, dict(
-            nubar_bound=float(loss_bound.detach().item()),
-            nubar_smooth=float(loss_smooth.detach().item()),
-            nubar_max_exc=max_bound_exc,
+            nubar_bound=float(vals[0]),
+            nubar_smooth=float(vals[1]),
+            nubar_max_exc=float(vals[2]),
         )
 
     def compute_loss(
@@ -885,8 +1476,13 @@ class RateHeadTheoryRegularizer:
         step: int,
         channels_subset: Sequence[str] | None = None,
         return_by_region: bool = False,
+        want_stats: bool = True,
     ) -> tuple[torch.Tensor, dict[str, float]]:
-        """Evaluate differentiable T1 structural loss across vertices, interior, and extrapolated z'."""
+        """Evaluate differentiable T1 structural loss across vertices, interior, and extrapolated z'.
+
+        Vectorizes all active channels into ONE batched ``prefix_h1`` + ``rate_head`` forward pass with
+        cached ``B_perp`` and emits ZERO ``.item()`` GPU-CPU syncs when ``want_stats=False``.
+        """
         dev = next(c_model.parameters()).device
         probes = sample_theory_z_probes(
             zmap,
@@ -902,7 +1498,7 @@ class RateHeadTheoryRegularizer:
         z_all = probes["z_all"]
         if int(z_all.shape[0]) == 0:
             zero = torch.zeros((), dtype=torch.float64, device=dev)
-            return zero, dict(t1_total=0.0, t1_curv=0.0, t1_lfu=0.0, t1_nubar=0.0)
+            return zero, (dict(t1_total=0.0, t1_curv=0.0, t1_lfu=0.0, t1_nubar=0.0) if want_stats else {})
 
         use_ch = list(self.active_channels if channels_subset is None else channels_subset)
         needed = set(use_ch)
@@ -915,107 +1511,100 @@ class RateHeadTheoryRegularizer:
                 needed.add(ch_a)
                 needed.add(ch_b)
         eval_ch = [ch for ch in self.active_channels if ch in needed]
+        if not eval_ch:
+            zero = torch.zeros((), dtype=torch.float64, device=dev)
+            return zero, (dict(t1_total=0.0, t1_curv=0.0, t1_lfu=0.0, t1_nubar=0.0) if want_stats else {})
 
-        log_sig_by_ch: dict[str, torch.Tensor] = {}
-        for ch in eval_ch:
-            log_sig_by_ch[ch] = self._eval_channel_log_sigma(
-                c_model,
-                ch,
-                z_all,
-                use_rate_head=bool(self.ch_has_abs_rate.get(ch, False)),
+        plan = self._get_eval_plan(c_model, eval_ch, dev)
+        log_sig_all = self._eval_channels_log_sigma_batched(c_model, plan, z_all, dev)  # [N_ch, N_z, N_E]
+
+        n_z_tot = int(z_all.shape[0])
+        v_slice = probes["slices"].get("vertex", slice(0, 0))
+        unsup_all = self._build_batched_unsupervised_mask(plan, n_z_tot, v_slice, dev)
+
+        want_s = bool(want_stats) or bool(return_by_region)
+        zero_t = torch.zeros((), dtype=torch.float64, device=dev)
+
+        # 1. Curvature / monotonicity ONLY on has_abs_rate=True channels
+        abs_idx_t = plan["abs_idx_t"]
+        if abs_idx_t is not None:
+            ls_abs = log_sig_all if len(plan["abs_idx"]) == len(eval_ch) else log_sig_all[abs_idx_t]
+            em_abs = (
+                None
+                if unsup_all is None
+                else (unsup_all if len(plan["abs_idx"]) == len(eval_ch) else unsup_all[abs_idx_t])
             )
+            loss_curv, max_neg_slope_t, max_abs_d2_t = self._curvature_loss_batched(
+                ls_abs, e_mask=em_abs, want_stats=want_s
+            )
+        else:
+            loss_curv = zero_t
+            max_neg_slope_t = zero_t if want_s else None
+            max_abs_d2_t = zero_t if want_s else None
 
-        curv_terms: list[torch.Tensor] = []
-        max_neg_slope = 0.0
-        max_abs_d2 = 0.0
-        for ch in eval_ch:
-            # Monotonicity/curvature of log sigma_tot applies ONLY when C.rate_head predicts true sigma_tot(E)
-            # (has_abs_rate=True); on normalized-only banks C.s_head predicts flux-weighted Phi_bank(E)*sigma(E).
-            if not bool(self.ch_has_abs_rate.get(ch, False)):
-                continue
-            lc, st = self._curvature_loss(log_sig_by_ch[ch])
-            curv_terms.append(lc)
-            max_neg_slope = max(max_neg_slope, st["max_neg_slope"])
-            max_abs_d2 = max(max_abs_d2, st["max_abs_d2"])
-        loss_curv = torch.stack(curv_terms).mean() if curv_terms else torch.zeros((), dtype=torch.float64, device=dev)
+        # 2. Vectorized LFU across all active pairs
+        loss_lfu, lfu_max_exc_t = self._lfu_loss_batched(
+            log_sig_all, plan, e_mask_all=unsup_all, want_stats=want_s
+        )
 
-        lfu_terms: list[torch.Tensor] = []
-        lfu_max_exc = 0.0
-        for ch_mu, ch_e, _ in self.lfu_pairs:
-            if ch_mu in log_sig_by_ch and ch_e in log_sig_by_ch:
-                both_abs = bool(self.ch_has_abs_rate.get(ch_mu, False) and self.ch_has_abs_rate.get(ch_e, False))
-                ll, st = self._lfu_loss(log_sig_by_ch[ch_mu], log_sig_by_ch[ch_e], has_abs=both_abs)
-                lfu_terms.append(ll)
-                lfu_max_exc = max(lfu_max_exc, st["lfu_max_exc"])
-        loss_lfu = torch.stack(lfu_terms).mean() if lfu_terms else torch.zeros((), dtype=torch.float64, device=dev)
-
-        nubar_terms: list[torch.Tensor] = []
-        nubar_max_exc = 0.0
-        for ch_nu, ch_nb, _, iso_asym in self.nubar_pairs:
-            if ch_nu in log_sig_by_ch and ch_nb in log_sig_by_ch:
-                both_abs = bool(self.ch_has_abs_rate.get(ch_nu, False) and self.ch_has_abs_rate.get(ch_nb, False))
-                ln, st = self._nubar_loss(
-                    log_sig_by_ch[ch_nu],
-                    log_sig_by_ch[ch_nb],
-                    isospin_asym=iso_asym,
-                    has_abs=both_abs,
-                )
-                nubar_terms.append(ln)
-                nubar_max_exc = max(nubar_max_exc, st["nubar_max_exc"])
-        loss_nubar = torch.stack(nubar_terms).mean() if nubar_terms else torch.zeros((), dtype=torch.float64, device=dev)
+        # 3. Vectorized nu <-> nubar helicity & smoothness across all active pairs
+        loss_nubar, nubar_max_exc_t = self._nubar_loss_batched(
+            log_sig_all, plan, e_mask_all=unsup_all, want_stats=want_s
+        )
 
         total = (
             float(self.cfg.t1_curv_weight) * loss_curv
             + float(self.cfg.t1_lfu_weight) * loss_lfu
             + float(self.cfg.t1_nubar_weight) * loss_nubar
         )
+        if not want_s:
+            return total, {}
+
+        assert max_neg_slope_t is not None and max_abs_d2_t is not None
+        assert lfu_max_exc_t is not None and nubar_max_exc_t is not None
+        vals = torch.stack(
+            (
+                total.detach(),
+                loss_curv.detach(),
+                loss_lfu.detach(),
+                loss_nubar.detach(),
+                max_neg_slope_t,
+                max_abs_d2_t,
+                lfu_max_exc_t,
+                nubar_max_exc_t,
+            )
+        ).tolist()
         metrics: dict[str, float] = dict(
-            t1_total=float(total.detach().item()),
-            t1_curv=float(loss_curv.detach().item()),
-            t1_lfu=float(loss_lfu.detach().item()),
-            t1_nubar=float(loss_nubar.detach().item()),
-            t1_max_neg_slope=max_neg_slope,
-            t1_max_abs_d2=max_abs_d2,
-            t1_lfu_max_exc=lfu_max_exc,
-            t1_nubar_max_exc=nubar_max_exc,
+            t1_total=float(vals[0]),
+            t1_curv=float(vals[1]),
+            t1_lfu=float(vals[2]),
+            t1_nubar=float(vals[3]),
+            t1_max_neg_slope=float(vals[4]),
+            t1_max_abs_d2=float(vals[5]),
+            t1_lfu_max_exc=float(vals[6]),
+            t1_nubar_max_exc=float(vals[7]),
         )
 
         if return_by_region:
             with torch.no_grad():
+                reg_keys: list[str] = []
+                reg_vals: list[torch.Tensor] = []
                 for rname, rsl in probes["slices"].items():
                     if rsl.stop <= rsl.start:
                         continue
-                    r_curv = [
-                        self._curvature_loss(log_sig_by_ch[ch][rsl])[0].item()
-                        for ch in eval_ch
-                        if bool(self.ch_has_abs_rate.get(ch, False))
-                    ]
-                    r_lfu = [
-                        self._lfu_loss(
-                            log_sig_by_ch[ch_mu][rsl],
-                            log_sig_by_ch[ch_e][rsl],
-                            has_abs=bool(
-                                self.ch_has_abs_rate.get(ch_mu, False) and self.ch_has_abs_rate.get(ch_e, False)
-                            ),
-                        )[0].item()
-                        for ch_mu, ch_e, _ in self.lfu_pairs
-                        if ch_mu in log_sig_by_ch and ch_e in log_sig_by_ch
-                    ]
-                    r_nb = [
-                        self._nubar_loss(
-                            log_sig_by_ch[ch_nu][rsl],
-                            log_sig_by_ch[ch_nb][rsl],
-                            isospin_asym=iso_asym,
-                            has_abs=bool(
-                                self.ch_has_abs_rate.get(ch_nu, False) and self.ch_has_abs_rate.get(ch_nb, False)
-                            ),
-                        )[0].item()
-                        for ch_nu, ch_nb, _, iso_asym in self.nubar_pairs
-                        if ch_nu in log_sig_by_ch and ch_nb in log_sig_by_ch
-                    ]
-                    metrics[f"t1_curv_{rname}"] = float(np.mean(r_curv)) if r_curv else 0.0
-                    metrics[f"t1_lfu_{rname}"] = float(np.mean(r_lfu)) if r_lfu else 0.0
-                    metrics[f"t1_nubar_{rname}"] = float(np.mean(r_nb)) if r_nb else 0.0
+                    ls_reg = log_sig_all[:, rsl, :]
+                    if abs_idx_t is not None:
+                        ls_reg_abs = ls_reg if len(plan["abs_idx"]) == len(eval_ch) else ls_reg[abs_idx_t]
+                        rc, _, _ = self._curvature_loss_batched(ls_reg_abs, e_mask=None, want_stats=False)
+                    else:
+                        rc = zero_t
+                    rl, _ = self._lfu_loss_batched(ls_reg, plan, e_mask_all=None, want_stats=False)
+                    rn, _ = self._nubar_loss_batched(ls_reg, plan, e_mask_all=None, want_stats=False)
+                    reg_keys.extend((f"t1_curv_{rname}", f"t1_lfu_{rname}", f"t1_nubar_{rname}"))
+                    reg_vals.extend((rc, rl, rn))
+                if reg_vals:
+                    for rk, rv in zip(reg_keys, torch.stack(reg_vals).tolist()):
+                        metrics[rk] = float(rv)
 
         return total, metrics
 
@@ -3721,6 +4310,37 @@ class M2TheoryRegularizerManager:
             )
         return float(total_loss.detach().item()), metrics
 
+    @staticmethod
+    def _apply_grad_ratio_cap_and_audit(
+        buf_slice: torch.Tensor,
+        pre_slice: torch.Tensor,
+        *,
+        cap_grad: bool,
+        max_ratio: float,
+        want_audit: bool,
+    ) -> torch.Tensor | None:
+        """GPU-resident sync-free gradient-ratio cap + NaN/Inf revert; returns scalar tensor iff ``want_audit``."""
+        delta = buf_slice - pre_slice
+        g_nll_t = torch.linalg.vector_norm(pre_slice)
+        g_th_t = torch.linalg.vector_norm(delta)
+        if cap_grad:
+            limit = float(max_ratio) * g_nll_t
+            nonfin_th = ~torch.isfinite(g_th_t)
+            need_cap = (g_nll_t > 1e-8) & (g_th_t > limit) & (~nonfin_th)
+            scale_t = torch.where(need_cap, limit / g_th_t.clamp_min(1e-12), torch.ones_like(g_th_t))
+            capped = pre_slice + scale_t * delta
+            buf_slice.copy_(torch.where(nonfin_th, pre_slice, torch.where(need_cap, capped, buf_slice)))
+            eff_g_th_t = torch.where(
+                nonfin_th,
+                torch.zeros_like(g_th_t),
+                torch.where(need_cap, g_th_t * scale_t, g_th_t),
+            )
+        else:
+            eff_g_th_t = g_th_t
+        if want_audit:
+            return eff_g_th_t / g_nll_t.clamp_min(1e-12)
+        return None
+
     def step_backward(
         self,
         step: int,
@@ -3735,12 +4355,28 @@ class M2TheoryRegularizerManager:
         last_batch: tuple[str, dict[str, torch.Tensor], dict[str, torch.Tensor]] | None = None,
         k_flat=None,
         c_flat=None,
+        want_stats: bool = True,
     ) -> dict[str, float]:
-        """Execute active theory penalty backwards on ``step`` and return scalar telemetry dict."""
+        """Execute active theory penalty backwards on ``step`` and return scalar telemetry dict.
+
+        When ``want_stats=False`` on a T1-only step, executes with ZERO ``.item()`` GPU-CPU syncs
+        (keeping protective gradient-norm capping and NaN/Inf revert fully active on-device).
+        """
         if not self.enabled:
             return {}
         w_scale = self.cfg.warmup_scale(step)
         if w_scale <= 0.0:
+            return {}
+
+        do_t1 = self.is_t1_step(step)
+        do_periodic = self.is_periodic_step(step)
+        audit_grad = (
+            (step % 100 == 0)
+            or (step in (1, 10, 50))
+            or (do_t1 and self.cfg.t1_every > 1 and (step == self.cfg.t1_every or (step % 100) < self.cfg.t1_every))
+        )
+        want_audit = bool(want_stats) and audit_grad
+        if (not do_t1) and (not do_periodic) and (not want_audit):
             return {}
 
         c_model = network["composition"]
@@ -3751,9 +4387,7 @@ class M2TheoryRegularizerManager:
         metrics: dict[str, float] = {}
         total_loss_val = 0.0
 
-        audit_grad = (step % 100 == 0) or (step in (1, 10, 50))
         cap_grad = float(self.cfg.t2_max_grad_ratio) > 0.0
-        want_snap = audit_grad or cap_grad
 
         # Guard every flat gradient buffer slice against in-flight async NCCL all_reduce!
         # FastFlatGrad places K+context in k_flat.flat[:k_only_end] (reduced by start_async_k_only)
@@ -3771,23 +4405,52 @@ class M2TheoryRegularizerManager:
         )
         c_safe = (c_flat is not None) and (c_async_work is None) and (int(c_flat.flat.numel()) > 0)
 
-        pre_k_only = k_flat.flat[:k_only_end].detach().clone() if (want_snap and k_only_safe) else None
-        pre_z_only = k_flat.flat[k_only_end:].detach().clone() if (want_snap and z_only_safe) else None
-        pre_c = c_flat.flat.detach().clone() if (want_snap and c_safe) else None
+        active_k = self.needs_k_grad_on_step(step)
+        active_c = self.needs_c_grad_on_step(step)
+        active_z = (do_t1 and (not bool(self.cfg.t1_detach_z))) or (
+            do_periodic
+            and (
+                (self.cfg.has_mode("interior_born_cone") and self.cfg.t2_grad_scope != "c_rate_only")
+                or (self.cfg.has_mode("az_n3") and self.cfg.t4_grad_scope == "joint_zck")
+                or (self.cfg.has_mode("twin_stencil") and self.cfg.t3_grad_scope != "k_only")
+            )
+        )
+
+        # Only clone slices that are either audited on this step OR can actually receive theory gradients!
+        snap_k = k_only_safe and (want_audit or (cap_grad and active_k))
+        snap_z = z_only_safe and (want_audit or (cap_grad and active_z))
+        snap_c = c_safe and (want_audit or (cap_grad and active_c))
+
+        pre_k_only = k_flat.flat[:k_only_end].detach().clone() if snap_k else None
+        pre_z_only = k_flat.flat[k_only_end:].detach().clone() if snap_z else None
+        pre_c = c_flat.flat.detach().clone() if snap_c else None
 
         # 1. T1: Zero-sampling differentiable rate-head structural prior (rank-diverse probes under DDP!)
-        if self.is_t1_step(step):
+        want_t1_stats = bool(want_stats)
+        if do_t1:
             assert self.t1 is not None
             ht_t1 = float(self.cfg.t1_every)
-            loss_t1, m_t1 = self.t1.compute_loss(c_model, zmap, step=step + int(rank) * 7919)
-            if torch.isfinite(loss_t1) and loss_t1.requires_grad:
-                scaled_t1 = (w_scale * float(self.cfg.t1_weight) * ht_t1 / float(max(world_size, 1))) * loss_t1
-                scaled_t1.backward()
-            total_loss_val += float(self.cfg.t1_weight) * float(m_t1.get("t1_total", 0.0))
-            metrics.update(m_t1)
+            loss_t1, m_t1 = self.t1.compute_loss(
+                c_model, zmap, step=step + int(rank) * 7919, want_stats=want_t1_stats
+            )
+            if loss_t1.requires_grad:
+                c_guarded = (pre_c is not None) and cap_grad
+                z_guarded = (not active_z) or ((pre_z_only is not None) and cap_grad)
+                if want_t1_stats:
+                    t1_fin = math.isfinite(float(m_t1.get("t1_total", float("nan"))))
+                elif c_guarded and z_guarded:
+                    t1_fin = True
+                else:
+                    t1_fin = bool(torch.isfinite(loss_t1).item())
+                if t1_fin:
+                    scaled_t1 = (w_scale * float(self.cfg.t1_weight) * ht_t1 / float(max(world_size, 1))) * loss_t1
+                    scaled_t1.backward()
+            if want_t1_stats:
+                total_loss_val += float(self.cfg.t1_weight) * float(m_t1.get("t1_total", 0.0))
+                metrics.update(m_t1)
 
         # 2. Periodic T2 / T4 (chunked auxiliary EMA continuous-z' pool) & T3 (4-point twin stencil)
-        if self.is_periodic_step(step):
+        if do_periodic:
             ht_per = float(self.cfg.every)
             if self.pool_cache is not None:
                 val_t24, m_t24 = self._run_t2_t4(
@@ -3825,44 +4488,43 @@ class M2TheoryRegularizerManager:
                 metrics.update(m_t3)
 
         # Optional protective gradient-norm cap (keeps ||grad_theory|| <= max_ratio * ||grad_nll||!)
-        # Strictly touches ONLY slices not owned by an in-flight async NCCL all_reduce!
+        # Strictly touches ONLY slices not owned by an in-flight async NCCL all_reduce, with ZERO host syncs
+        # when want_audit=False!
         with torch.no_grad():
+            audit_keys: list[str] = []
+            audit_vals: list[torch.Tensor] = []
+            max_r = float(self.cfg.t2_max_grad_ratio)
             if pre_k_only is not None and k_flat is not None:
-                k_sl = k_flat.flat[:k_only_end]
-                g_nll_k = float(torch.linalg.vector_norm(pre_k_only).item())
-                delta_k = k_sl - pre_k_only
-                g_th_k = float(torch.linalg.vector_norm(delta_k).item())
-                if cap_grad and g_nll_k > 1e-8 and g_th_k > float(self.cfg.t2_max_grad_ratio) * g_nll_k:
-                    scale_k = (float(self.cfg.t2_max_grad_ratio) * g_nll_k) / max(g_th_k, 1e-12)
-                    k_sl.copy_(pre_k_only + scale_k * delta_k)
-                    g_th_k *= scale_k
-                if audit_grad:
-                    metrics["grad_ratio_k"] = g_th_k / max(g_nll_k, 1e-12)
+                rk_t = self._apply_grad_ratio_cap_and_audit(
+                    k_flat.flat[:k_only_end], pre_k_only, cap_grad=cap_grad, max_ratio=max_r, want_audit=want_audit
+                )
+                if rk_t is not None:
+                    audit_keys.append("grad_ratio_k")
+                    audit_vals.append(rk_t)
 
             if pre_z_only is not None and k_flat is not None:
-                z_sl = k_flat.flat[k_only_end:]
-                g_nll_z = float(torch.linalg.vector_norm(pre_z_only).item())
-                delta_z = z_sl - pre_z_only
-                g_th_z = float(torch.linalg.vector_norm(delta_z).item())
-                if cap_grad and g_nll_z > 1e-8 and g_th_z > float(self.cfg.t2_max_grad_ratio) * g_nll_z:
-                    scale_z = (float(self.cfg.t2_max_grad_ratio) * g_nll_z) / max(g_th_z, 1e-12)
-                    z_sl.copy_(pre_z_only + scale_z * delta_z)
-                    g_th_z *= scale_z
-                if audit_grad:
-                    metrics["grad_ratio_z"] = g_th_z / max(g_nll_z, 1e-12)
+                rz_t = self._apply_grad_ratio_cap_and_audit(
+                    k_flat.flat[k_only_end:], pre_z_only, cap_grad=cap_grad, max_ratio=max_r, want_audit=want_audit
+                )
+                if rz_t is not None:
+                    audit_keys.append("grad_ratio_z")
+                    audit_vals.append(rz_t)
 
             if pre_c is not None and c_flat is not None:
-                g_nll_c = float(torch.linalg.vector_norm(pre_c).item())
-                delta_c = c_flat.flat - pre_c
-                g_th_c = float(torch.linalg.vector_norm(delta_c).item())
-                if cap_grad and g_nll_c > 1e-8 and g_th_c > float(self.cfg.t2_max_grad_ratio) * g_nll_c:
-                    scale_c = (float(self.cfg.t2_max_grad_ratio) * g_nll_c) / max(g_th_c, 1e-12)
-                    c_flat.flat.copy_(pre_c + scale_c * delta_c)
-                    g_th_c *= scale_c
-                if audit_grad:
-                    metrics["grad_ratio_c"] = g_th_c / max(g_nll_c, 1e-12)
+                rc_t = self._apply_grad_ratio_cap_and_audit(
+                    c_flat.flat, pre_c, cap_grad=cap_grad, max_ratio=max_r, want_audit=want_audit
+                )
+                if rc_t is not None:
+                    audit_keys.append("grad_ratio_c")
+                    audit_vals.append(rc_t)
 
-        metrics["total"] = total_loss_val
+            if audit_vals:
+                for ak, av in zip(audit_keys, torch.stack(audit_vals).tolist()):
+                    metrics[ak] = float(av)
+
+        # Emit 'total' only when active theory penalties reported complete stats (avoids 0.0 dilution when t1_every > 1)
+        if (do_t1 or do_periodic) and (not do_t1 or want_t1_stats):
+            metrics["total"] = total_loss_val
         return metrics
 
     @torch.no_grad()

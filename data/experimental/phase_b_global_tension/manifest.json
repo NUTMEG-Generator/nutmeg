@@ -1,0 +1,285 @@
+{
+  "bundle": "phase_b_global_tension",
+  "created_utc": "2026-12-07T00:15:17Z",
+  "reference_benchmarks": {
+    "nustec_tensions2019": "M. Buizza Avanzini et al. (NuSTEC), Phys. Rev. D 105, 092004 (2022), arXiv:2112.09194",
+    "microboone_gki": "P. Abratenko et al. (MicroBooNE), Phys. Rev. D 109, 092007 (2024), arXiv:2310.06082"
+  },
+  "datasets": {
+    "microboone_gki_2310": {
+      "citation": "P. Abratenko et al. (MicroBooNE Collaboration), Phys. Rev. D 109, 092007 (2024), arXiv:2310.06082",
+      "beamline": "bnb_fhc",
+      "target": "40Ar",
+      "normalization": "per_Ar40_nucleus (1e-38 cm^2 / Ar / unit)",
+      "signal_definition": "CC1p0pi: 1 mu- (0.1 < p_mu < 1.2 GeV/c), 1 proton in 0.3 < p_p < 1.0 GeV/c (extra p outside [0.3, 1.0] allowed), 0 pi0 at any momentum, 0 pi+- with p >= 70 MeV/c, any neutrons",
+      "smearing": "Wiener-SVD Additional Smearing Matrix Ac_* included per observable; apply Ac @ (sigma_true_bin_int) before dividing by bin width (1D) or bin area (2D)",
+      "units": {
+        "1D_DataRelease_TotalUnc": "1e-38 cm^2 / Ar / bin_width",
+        "1D_DataRelease_Cov": "1e-76 cm^4 / Ar^2 / bin_width^2 (already bin-width divided; verified sqrt(diag(Cov)) == TotalUnc.errors())",
+        "2D_Serial_DataRelease_TotalUnc": "1e-38 cm^2 / Ar (bin-integrated; divide by bin_area for XSec_DataRelease.tex differential units)",
+        "2D_Serial_DataRelease_Cov": "1e-76 cm^4 / Ar^2 (bin-integrated; divide by bin_area_i * bin_area_j for differential units)"
+      },
+      "published_chi2_ndof_prd109_092007": {
+        "DeltaPn": {
+          "ndof": 10,
+          "G21": 5.8,
+          "G18T": 13.1,
+          "G18": 22.4,
+          "NuWro": 27.5,
+          "GiBUU": 29.1,
+          "NEUT": 42.1,
+          "Gv2": 119.2
+        },
+        "DeltaAlpha3Dq": {
+          "ndof": 8,
+          "GiBUU": 4.7,
+          "NEUT": 10.3,
+          "G18": 26.0,
+          "G18T": 31.3,
+          "G21": 42.3,
+          "NuWro": 49.0,
+          "Gv2": 228.4
+        },
+        "DeltaPhi3D": {
+          "ndof": 10,
+          "G21": 4.4,
+          "G18T": 5.5,
+          "G18": 12.0,
+          "NuWro": 14.2,
+          "NEUT": 16.4,
+          "GiBUU": 20.2,
+          "Gv2": 65.0
+        },
+        "DeltaPnPar": {
+          "ndof": 10,
+          "GiBUU": 15.1,
+          "NEUT": 24.3,
+          "G18T": 31.3,
+          "G18": 34.7,
+          "G21": 46.9,
+          "NuWro": 49.4,
+          "Gv2": 73.3
+        }
+      },
+      "download_timestamp_utc": "2026-12-07T00:15:17Z",
+      "files": {
+        "BinScheme.txt": {
+          "size_bytes": 2036,
+          "sha256": "d3ce7f0500edb0efbeed19d2cce0ca7a858142ff544e72141e00231f7af5c6a1",
+          "source_url": "https://arxiv.org/src/2310.06082"
+        },
+        "DataRelease.root": {
+          "size_bytes": 40873,
+          "sha256": "5e9bb28b67dcfb28f8317d215e529319fefdb779458b59e64ffb486eed677a24",
+          "source_url": "https://arxiv.org/src/2310.06082"
+        },
+        "README.txt": {
+          "size_bytes": 2039,
+          "sha256": "0b0062ba4f62407e25c65ef2c8f3f2620f031a6e47f291da24ed66baa6a0a5d3",
+          "source_url": "https://arxiv.org/src/2310.06082"
+        },
+        "XSec_DataRelease.tex": {
+          "size_bytes": 9448,
+          "sha256": "10131325e9117e9583101436479fca5123984069b801c83b030e24933846c8aa",
+          "source_url": "https://arxiv.org/src/2310.06082"
+        },
+        "bnb_numu_flux.txt": {
+          "size_bytes": 5510,
+          "sha256": "ef9a2d6b65748c5739d742d9dfa15314e43c89b2074c9ee54f4f28c8dc1e2f0d",
+          "source_url": "https://arxiv.org/src/2402.19216 (numu_flux.txt, identical BNB flux)"
+        }
+      }
+    },
+    "t2k_nd280_cc1pi_1909": {
+      "citation": "K. Abe et al. (T2K Collaboration), Phys. Rev. D 101, 012007 (2020), arXiv:1909.03936",
+      "beamline": "t2k_nd280_fhc",
+      "target": "CH (C12 + H1, 13 nucleons per unit)",
+      "normalization": "per_nucleon_CH: (sigma_C12 + sigma_p) / 13.0",
+      "signal_definition": "CC1pi+: 1 mu-, 1 pi+, 0 other leptons/mesons, any number of nucleons; for cos(theta_Adler)/phi_Adler/Q2/theta_pimu: p_mu > 0.2 GeV/c, cos(theta_mu) > 0.2, p_pi > 0.2 GeV/c, cos(theta_pi) > 0.2",
+      "units": {
+        "theta_adler": "1e-38 cm^2 / nucleon (dimensionless cos(theta_Adler) in [-1, 1], 20 bins)",
+        "phi_adler": "1e-38 cm^2 / rad / nucleon (phi_Adler in [-pi, pi], 16 bins)",
+        "MomentumPion": "1e-38 cm^2 / (GeV/c) / nucleon (17 bins)",
+        "Thetapion": "1e-38 cm^2 / rad / nucleon (13 bins)",
+        "Thetapimu": "1e-38 cm^2 / rad / nucleon (16 bins)",
+        "Q2": "1e-38 cm^2 / (GeV/c)^2 / nucleon (16 bins)"
+      },
+      "published_chi2_prd105_092004_tab_vii": {
+        "cos_theta_Adler": {
+          "ndof": 20,
+          "GENIE_G18_02a": 56.78,
+          "GENIE_G18_10a": 67.2,
+          "GENIE_G18_10b": 76.65,
+          "NuWro_19_02": 61.08,
+          "NEUT_5_4_0_1": 57.28
+        },
+        "phi_Adler": {
+          "ndof": 16,
+          "GENIE_G18_02a": 25.25,
+          "GENIE_G18_10a": 28.97,
+          "GENIE_G18_10b": 33.06,
+          "NuWro_19_02": 29.55,
+          "NEUT_5_4_0_1": 33.35
+        }
+      },
+      "download_timestamp_utc": "2026-12-07T00:15:17Z",
+      "files": {
+        "MomentumPion.root": {
+          "size_bytes": 7955,
+          "sha256": "a70014cd691eec76bd2fbdf337e50d6f01761421840ca4e89e36f55e2c8f6ce7",
+          "source_url": "https://t2k-experiment.org/wp-content/uploads/DataRelease_CC1pi_FGD.zip"
+        },
+        "MomentumPion.txt": {
+          "size_bytes": 4583,
+          "sha256": "bbc662714f9125568ee5a3c888feb1b3b4274372b890466705f86030869f7786",
+          "source_url": "https://t2k-experiment.org/wp-content/uploads/DataRelease_CC1pi_FGD.zip"
+        },
+        "PmuThetamu.root": {
+          "size_bytes": 10191,
+          "sha256": "bd124d631239f7598a4f720b5277fb86ce02c9bdbd96ab93e2c0207be7d35a5f",
+          "source_url": "https://t2k-experiment.org/wp-content/uploads/DataRelease_CC1pi_FGD.zip"
+        },
+        "PmuThetamu.txt": {
+          "size_bytes": 6778,
+          "sha256": "1772ca1faf25b1d337ca725b1454cc1f9ce64744d724d88a25f127387974cf0f",
+          "source_url": "https://t2k-experiment.org/wp-content/uploads/DataRelease_CC1pi_FGD.zip"
+        },
+        "Q2.root": {
+          "size_bytes": 7608,
+          "sha256": "d67689bc8786c9bead062b53668823a46f457c2619f17109c3171aace4f620a6",
+          "source_url": "https://t2k-experiment.org/wp-content/uploads/DataRelease_CC1pi_FGD.zip"
+        },
+        "Q2.txt": {
+          "size_bytes": 4138,
+          "sha256": "ca07a6b7bdae49c74437ff879797e76a5f4419d97fc71457d1b16676ad4606b6",
+          "source_url": "https://t2k-experiment.org/wp-content/uploads/DataRelease_CC1pi_FGD.zip"
+        },
+        "README_CC1pi.pdf": {
+          "size_bytes": 132679,
+          "sha256": "02d3997304a0ea4683aa522c9b18c04b212b3f712a25281426b8c4a8e175df07",
+          "source_url": "https://t2k-experiment.org/wp-content/uploads/DataRelease_CC1pi_FGD.zip"
+        },
+        "Thetapimu.root": {
+          "size_bytes": 7818,
+          "sha256": "de30b0f99b9fe85e4f754e5d41b2e84b0a3f2ea7a712d1f2af4aa0b37ba219d9",
+          "source_url": "https://t2k-experiment.org/wp-content/uploads/DataRelease_CC1pi_FGD.zip"
+        },
+        "Thetapimu.txt": {
+          "size_bytes": 4172,
+          "sha256": "da651d9d6e7fca48c2621d758c033565fd4859f486a0a009d612a41980de3db6",
+          "source_url": "https://t2k-experiment.org/wp-content/uploads/DataRelease_CC1pi_FGD.zip"
+        },
+        "Thetapion.root": {
+          "size_bytes": 7209,
+          "sha256": "c0bea70edc22d0c70effd36e237a1ff54b4834aae7a4b2e9d25ed4acac3ee63a",
+          "source_url": "https://t2k-experiment.org/wp-content/uploads/DataRelease_CC1pi_FGD.zip"
+        },
+        "Thetapion.txt": {
+          "size_bytes": 2995,
+          "sha256": "8037b1451fe5648a0cba9175f6a575c20fd91bace2876085b88f485e18028c72",
+          "source_url": "https://t2k-experiment.org/wp-content/uploads/DataRelease_CC1pi_FGD.zip"
+        },
+        "flux.root": {
+          "size_bytes": 7858,
+          "sha256": "de2c2985e7cd078869eba15a0ff1a307ecac554401fbb6c0c3d2d8ec397b5ddb",
+          "source_url": "https://t2k-experiment.org/wp-content/uploads/DataRelease_CC1pi_FGD.zip"
+        },
+        "flux.txt": {
+          "size_bytes": 8378,
+          "sha256": "df37b5203b4555d325a188a83398a289b3698c2100cdd8c8de805b9845bd51d1",
+          "source_url": "https://t2k-experiment.org/wp-content/uploads/DataRelease_CC1pi_FGD.zip"
+        },
+        "phi_adler.root": {
+          "size_bytes": 7702,
+          "sha256": "ed7412cb3cc65b987ed4c345715735bae9e48da4f41f234970dd806e5e381cb0",
+          "source_url": "https://t2k-experiment.org/wp-content/uploads/DataRelease_CC1pi_FGD.zip"
+        },
+        "phi_adler.txt": {
+          "size_bytes": 4159,
+          "sha256": "f4e2bff127e5c6e8f569beee359ab326333ee87d7e8627818298e45cc3ba9b78",
+          "source_url": "https://t2k-experiment.org/wp-content/uploads/DataRelease_CC1pi_FGD.zip"
+        },
+        "theta_adler.root": {
+          "size_bytes": 8544,
+          "sha256": "546b461a223f967e71e7184a53435b674e0d9eeb84086068388ee6658284f80d",
+          "source_url": "https://t2k-experiment.org/wp-content/uploads/DataRelease_CC1pi_FGD.zip"
+        },
+        "theta_adler.txt": {
+          "size_bytes": 6032,
+          "sha256": "4e133ddf2591f60b09e5e0d9af1a82868f8d827615e8ba17127917ff8b3254b3",
+          "source_url": "https://t2k-experiment.org/wp-content/uploads/DataRelease_CC1pi_FGD.zip"
+        }
+      }
+    },
+    "minerva_cc1pi_2017update": {
+      "citation": "MINERvA Collaboration, Updated Charged Pion Production Results (2017-03-11, http://minerva.fnal.gov/pion-data-release-page/), updating B. Eberly et al., Phys. Rev. D 92, 092008 (2015) [arXiv:1406.6415] with L. Aliaga et al. PRD 94, 092005 flux and W_exp < 1.4 GeV signal definition from C. McGivern et al. PRD 94, 052005 (2016)",
+      "beamline": "numi_le_fhc",
+      "target": "CH (C12 + H1, 13 nucleons per unit)",
+      "normalization": "per_nucleon_CH: (sigma_C12 + sigma_p) / 13.0",
+      "signal_definition": "CC1pi+/-: 1.5 < E_nu < 10.0 GeV, 1 mu-, 0 other leptons, exactly 1 charged pion (pi+ or pi-; any additional baryons or neutral mesons allowed), W_exp < 1.4 GeV (using true E_nu and true muon kinematics)",
+      "units": {
+        "theta_pi_published": "1e-40 cm^2 / deg / nucleon (14 bins in [0, 180] deg)",
+        "theta_pi_scaled": "1e-38 cm^2 / deg / nucleon (factor 0.01)"
+      },
+      "published_chi2_prd105_092004_tab_viii": {
+        "theta_pi": {
+          "ndof": 14,
+          "GENIE_G18_02a": 57.18,
+          "GENIE_G18_10a": 63.1,
+          "GENIE_G18_10b": 75.59,
+          "NuWro_19_02": 82.17,
+          "NEUT_5_4_0_1": 56.27
+        }
+      },
+      "download_timestamp_utc": "2026-12-07T00:15:17Z",
+      "files": {
+        "Updated_1pi_data.pdf": {
+          "size_bytes": 147263,
+          "sha256": "07ca1ff58af7457bbc6ffbee270fbb3957f214ea8e31391f963f0aa9f808a878",
+          "source_url": "https://minerva.fnal.gov/wp-content/uploads/2017/03/Updated_1pi_data.pdf"
+        },
+        "numuFHC_PRD94_092005.txt": {
+          "size_bytes": 489980,
+          "sha256": "18ecf025a92b69d1c0a5b21ce22df01c655f0d9f3b7e0cd19ebe42c90c21307a",
+          "source_url": "https://arxiv.org/src/1607.00704v2/anc/numuFHC.txt"
+        },
+        "theta_pi_2017.json": {
+          "size_bytes": 13421,
+          "sha256": "35a0c19cd36785de0ca779244f640a44e7aae79ef7c14f62e9c429904234b22f",
+          "source_url": "parsed_from://Updated_1pi_data.pdf"
+        }
+      }
+    },
+    "minerva_ccinc_q3_eavail_1511": {
+      "citation": "P. A. Rodrigues et al. (MINERvA Collaboration), Phys. Rev. Lett. 116, 071802 (2016) & Addendum Phys. Rev. Lett. 121, 209902 (2018), arXiv:1511.05944v4",
+      "beamline": "numi_le_fhc",
+      "target": "CH (C12 + H1, 13 nucleons per unit)",
+      "normalization": "per_nucleon_CH: (sigma_C12 + sigma_p) / 13.0",
+      "signal_definition": "CCinc low-recoil: 2.0 < E_nu < 6.0 GeV, >=1 mu- with E_mu >= 1.5 GeV and theta_mu <= 20 deg; double-differential in (q3, E_avail) over 67 active bins with q3 < 0.8 GeV",
+      "units": {
+        "cross_section": "1e-38 cm^2 / GeV^2 / nucleon (erratum-corrected v4; supplemental.root & supplemental.txt match)",
+        "covariance": "1e-76 cm^4 / GeV^4 / nucleon^2"
+      },
+      "published_chi2_prd105_092004_sec_ccinc": {
+        "ndof": 67,
+        "NuWro_19_02_chi2": 1196.0,
+        "NuWro_19_02_chi2_per_ndof": 17.85,
+        "GENIE_G18_10a_chi2": 1308.0,
+        "GENIE_G18_10a_chi2_per_ndof": 19.52
+      },
+      "download_timestamp_utc": "2026-12-07T00:15:17Z",
+      "files": {
+        "supplemental.root": {
+          "size_bytes": 38794,
+          "sha256": "1f6716e4c6ac29c01661a10cf45e8203185c81f8c50d995d09201f7d874db291",
+          "source_url": "https://arxiv.org/src/1511.05944v4/anc/supplemental.root"
+        },
+        "supplemental.txt": {
+          "size_bytes": 26211,
+          "sha256": "b8a58c020eb2d120692ca5cef0d60a2bf53a005540d9f7938a5bb3890e0bbe6d",
+          "source_url": "https://arxiv.org/src/1511.05944v4/anc/supplemental.txt"
+        }
+      }
+    }
+  }
+}

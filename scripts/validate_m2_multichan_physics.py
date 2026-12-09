@@ -2,7 +2,7 @@
 """High-stat end-to-end physics validation for multi-channel M2 (m2_multichan).
 
 Samples fresh events using the exact native C.sample + MultiKinematicsContext + K91.sample
-pipeline (EMA weights, temperature=1.0, TF32 off for evaluation, fixed incoming E_nu matched
+pipeline (EMA weights, temperature=1.0, m2-multichan-inference-v1 fast inference on CUDA, fixed incoming E_nu matched
 1:1 to held-out validation shards), audits all exact physical conservation laws and closure
 invariants, and generates:
   - master_plots.pdf (executive scorecard, 6-channel physics overlays, topology/multiplicity
@@ -84,12 +84,15 @@ def sample_multichan_chunk(
     rows_cpu: dict[str, torch.Tensor],
     device: torch.device,
     seed: int,
+    *,
+    k_max_slots: int = 450_000,
 ) -> dict[str, Any]:
     """Run exact C.sample (fixed E_nu) + MultiKinematicsContext + K.sample + invariant audit on one chunk."""
     import topo76
     from eval24 import to_lab
     from night_draws.support import signed_mass_margin
 
+    from nutmeg.m2.fast_inference import pad_slot_dim, partition_sorted_k_buckets
     from nutmeg.m2.kinematics import pack_k_encoded, set_lepton_chart
     from nutmeg.m2.trainer import _to_device
 
@@ -144,102 +147,169 @@ def sample_multichan_chunk(
     if len(live) == 0:
         return out_empty
 
-    M = int(n_slots.max().item())
-    # Slice all slot-indexed fields to M
+    B_live = int(len(n_slots))
+    M_global = int(n_slots.max().item())
     slot_keys = ("classes", "slot_mask", "modes", "variable", "fixed_mass", "fixed_mass64", "mass_lower", "reference", "p", "p_true")
-    phys_m = dict(phys_d)
-    for sk in slot_keys:
-        if sk in phys_m and phys_m[sk].ndim >= 2 and phys_m[sk].shape[1] >= M:
-            phys_m[sk] = phys_m[sk][:, :M].contiguous()
 
     # 2. Sample kinematics K91 (exact channel lepton chart + proxy classes for K91 internals)
     set_lepton_chart(ucat, channel, device)
     proxy_tbl = ucat["proxy_class"].to(device).long()
     pdg_tbl = ucat["pdg"].to(device).long()
     q_tbl = ucat["q"].to(device).long()
-
-    physical_cls = phys_m["classes"].long()
-    mask = phys_m["slot_mask"].bool()
-    bt_proxy = dict(phys_m, classes=proxy_tbl[physical_cls].to(phys_m["classes"].dtype))
-    enc = pack_k_encoded(context(channel, tbl, phys_m), phys_m, zmap)
-
-    g = [torch.Generator(device=device).manual_seed(int(seed) + 100 + i) for i in range(3)]
-    chart = k_trainer.C.chart(bt_proxy, M)
-    p_cm, st = k.sample(enc, chart, g[0], g[1], gen_c63=g[2])
-
-    b = int(len(p_cm))
-    n = mask.sum(1)
-    a = torch.arange(b, device=device)
-    perm = st["c63_perm"].long()
-    safe = perm.clamp(0, M - 1)
-    placed = torch.arange(M, device=device)[None].expand(b, M)
-    roster = (perm.sort(1).values == placed).all(1) & (perm[a, n - 1] == n - 1)
-    roster &= ((proxy_tbl[physical_cls.gather(1, safe)] == st["c63_cls"].long()) | ~mask).all(1)
-
-    cls = physical_cls.gather(1, safe)
-    pdg = pdg_tbl[cls].masked_fill(~mask, 0)
-    fixed = phys_m["fixed_mass64"].gather(1, safe).double()
-    var_all = phys_m["variable"].gather(1, safe).bool()
-    floor_all = phys_m["mass_lower"].gather(1, safe).double()
-
-    remm = p_cm[a, n - 1].double()
-    var_last = var_all[a, n - 1]
-    floor_last = floor_all[a, n - 1]
-    support = (~var_last | (signed_mass_margin(remm, floor_last) > 0)) & (remm[:, 0] > 0)
-
-    finite = (torch.isfinite(p_cm).all(2) | ~mask).all(1)
-    positive = ((p_cm[..., 0] > 0) | ~mask).all(1)
-    shell_err = (p_cm[..., 0].double().square() - p_cm[..., 1:].double().square().sum(2) - fixed.square()).abs()
-    shell_err = shell_err.masked_fill(~mask | var_all, 0.0)
-    shell_max = shell_err.amax(1)
-    on_shell = shell_max <= 2e-6
-
-    ledger = (q_tbl[cls] * mask[..., None]).sum(1)
     expected_ledger = tbl.init_tensor.to(device)[None]
-    ledger_ok = (ledger == expected_ledger).all(1)
 
-    cm_total = p_cm.double().masked_fill(~mask[..., None], 0.0).sum(1)
-    cm_res = cm_total.clone()
-    cm_res[:, 0] -= phys_m["W"].double()
-    cm_close = cm_res.abs().amax(1)
-
-    p_lab = to_lab(p_cm.double(), phys_m["P"].double(), phys_m["basis"].double()).masked_fill(~mask[..., None], 0.0)
-    incoming = phys_m["initial_p4"].double().sum(1)
-    lab_close = (p_lab.sum(1) - incoming).abs().amax(1)
-    lab_pos = ((p_lab[..., 0] > 0) | ~mask).all(1)
-
-    flags = dict(
-        native=st["fail"].bool(),
-        nonfinite=~finite,
-        roster=~roster,
-        remnant_support=~support,
-        positive_energy=~positive,
-        on_shell=~on_shell,
-        ledger=~ledger_ok,
-        cm_closure=~(cm_close <= 1e-6),
-        lab_closure=~(lab_close <= 1e-6),
-        lab_positive_energy=~lab_pos,
-        vm_exhausted=st["vm_exhausted"] > 0,
+    buckets = partition_sorted_k_buckets(n_slots, int(k_max_slots))
+    flag_names = (
+        "native", "nonfinite", "roster", "remnant_support", "positive_energy",
+        "on_shell", "ledger", "cm_closure", "lab_closure", "lab_positive_energy", "vm_exhausted",
     )
-    fail = torch.stack(tuple(flags.values())).any(0)
-    valid = (~fail).nonzero().flatten()
+    flag_counts: dict[str, int] = {fn: 0 for fn in flag_names}
+    n_k_fail_tot = 0
+    n_valid_tot = 0
+    valid_src_parts: list[torch.Tensor] = []
+    p4_lab_parts: list[torch.Tensor] = []
+    pdg_parts: list[torch.Tensor] = []
+    mask_parts: list[torch.Tensor] = []
+    var_parts: list[torch.Tensor] = []
+    init_p4_parts: list[torch.Tensor] = []
+    lc_parts: list[torch.Tensor] = []
+    cc_parts: list[torch.Tensor] = []
+    os_parts: list[torch.Tensor] = []
+    ledger_ok_parts: list[torch.Tensor] = []
+
+    for bi, b_idx in enumerate(buckets):
+        if len(buckets) == 1:
+            phys_b = phys_d
+            M = M_global
+        else:
+            phys_b = {
+                kk: (vv[b_idx] if torch.is_tensor(vv) and vv.ndim >= 1 and len(vv) == B_live else vv)
+                for kk, vv in phys_d.items()
+            }
+            M = int(n_slots[b_idx].max().item())
+
+        phys_m = dict(phys_b)
+        for sk in slot_keys:
+            if sk in phys_m and phys_m[sk].ndim >= 2 and phys_m[sk].shape[1] >= M:
+                phys_m[sk] = phys_m[sk][:, :M].contiguous()
+
+        physical_cls = phys_m["classes"].long()
+        mask = phys_m["slot_mask"].bool()
+        bt_proxy = dict(phys_m, classes=proxy_tbl[physical_cls].to(phys_m["classes"].dtype))
+        enc = pack_k_encoded(context(channel, tbl, phys_m), phys_m, zmap)
+
+        g = [torch.Generator(device=device).manual_seed(int(seed) + 100 + bi * 17 + i) for i in range(3)]
+        chart = k_trainer.C.chart(bt_proxy, M)
+        p_cm, st = k.sample(enc, chart, g[0], g[1], gen_c63=g[2])
+
+        b = int(len(p_cm))
+        n = mask.sum(1)
+        a = torch.arange(b, device=device)
+        perm = st["c63_perm"].long()
+        safe = perm.clamp(0, M - 1)
+        placed = torch.arange(M, device=device)[None].expand(b, M)
+        roster = (perm.sort(1).values == placed).all(1) & (perm[a, n - 1] == n - 1)
+        roster &= ((proxy_tbl[physical_cls.gather(1, safe)] == st["c63_cls"].long()) | ~mask).all(1)
+
+        cls = physical_cls.gather(1, safe)
+        pdg = pdg_tbl[cls].masked_fill(~mask, 0)
+        fixed = phys_m["fixed_mass64"].gather(1, safe).double()
+        var_all = phys_m["variable"].gather(1, safe).bool()
+        floor_all = phys_m["mass_lower"].gather(1, safe).double()
+
+        remm = p_cm[a, n - 1].double()
+        var_last = var_all[a, n - 1]
+        floor_last = floor_all[a, n - 1]
+        support = (~var_last | (signed_mass_margin(remm, floor_last) > 0)) & (remm[:, 0] > 0)
+
+        finite = (torch.isfinite(p_cm).all(2) | ~mask).all(1)
+        positive = ((p_cm[..., 0] > 0) | ~mask).all(1)
+        shell_err = (p_cm[..., 0].double().square() - p_cm[..., 1:].double().square().sum(2) - fixed.square()).abs()
+        shell_err = shell_err.masked_fill(~mask | var_all, 0.0)
+        shell_max = shell_err.amax(1)
+        on_shell = shell_max <= 2e-6
+
+        ledger = (q_tbl[cls] * mask[..., None]).sum(1)
+        ledger_ok = (ledger == expected_ledger).all(1)
+
+        cm_total = p_cm.double().masked_fill(~mask[..., None], 0.0).sum(1)
+        cm_res = cm_total.clone()
+        cm_res[:, 0] -= phys_m["W"].double()
+        cm_close = cm_res.abs().amax(1)
+
+        p_lab = to_lab(p_cm.double(), phys_m["P"].double(), phys_m["basis"].double()).masked_fill(~mask[..., None], 0.0)
+        incoming = phys_m["initial_p4"].double().sum(1)
+        lab_close = (p_lab.sum(1) - incoming).abs().amax(1)
+        lab_pos = ((p_lab[..., 0] > 0) | ~mask).all(1)
+
+        flags_b = dict(
+            native=st["fail"].bool(),
+            nonfinite=~finite,
+            roster=~roster,
+            remnant_support=~support,
+            positive_energy=~positive,
+            on_shell=~on_shell,
+            ledger=~ledger_ok,
+            cm_closure=~(cm_close <= 1e-6),
+            lab_closure=~(lab_close <= 1e-6),
+            lab_positive_energy=~lab_pos,
+            vm_exhausted=st["vm_exhausted"] > 0,
+        )
+        fail_b = torch.stack(tuple(flags_b.values())).any(0)
+        valid_b = (~fail_b).nonzero().flatten()
+
+        for fk, fv in flags_b.items():
+            flag_counts[fk] += int(fv.sum().item())
+        n_k_fail_tot += int(fail_b.sum().item())
+        nv_b = int(len(valid_b))
+        n_valid_tot += nv_b
+        if nv_b > 0:
+            valid_src_parts.append(live[b_idx[valid_b]].cpu())
+            p4_lab_parts.append(pad_slot_dim(p_lab[valid_b], M_global).cpu())
+            pdg_parts.append(pad_slot_dim(pdg[valid_b], M_global).cpu())
+            mask_parts.append(pad_slot_dim(mask[valid_b], M_global).cpu())
+            var_parts.append(pad_slot_dim(var_all[valid_b], M_global).cpu())
+            init_p4_parts.append(phys_m["initial_p4"][valid_b].double().cpu())
+            lc_parts.append(lab_close[valid_b].cpu())
+            cc_parts.append(cm_close[valid_b].cpu())
+            os_parts.append(shell_max[valid_b].cpu())
+            ledger_ok_parts.append(ledger_ok[valid_b].cpu())
+
+    if n_valid_tot == 0:
+        return dict(
+            n_total=B,
+            n_c_dead=int(c_dead.sum().item()),
+            n_k_fail=n_k_fail_tot,
+            n_valid=0,
+            flags=flag_counts,
+            valid_src=torch.empty(0, dtype=torch.long),
+            p4_lab=torch.empty(0, M_global, 4, dtype=torch.float64),
+            pdg=torch.empty(0, M_global, dtype=torch.int64),
+            slot_mask=torch.empty(0, M_global, dtype=torch.bool),
+            variable=torch.empty(0, M_global, dtype=torch.bool),
+            initial_p4=torch.empty(0, 2, 4, dtype=torch.float64),
+            lab_closure=torch.empty(0, dtype=torch.float64),
+            cm_closure=torch.empty(0, dtype=torch.float64),
+            on_shell_max=torch.empty(0, dtype=torch.float64),
+            ledger_ok=torch.empty(0, dtype=torch.bool),
+        )
 
     return dict(
         n_total=B,
         n_c_dead=int(c_dead.sum().item()),
-        n_k_fail=int(fail.sum().item()),
-        n_valid=int(len(valid)),
-        flags={fk: int(fv.sum().item()) for fk, fv in flags.items()},
-        valid_src=live[valid].cpu(),
-        p4_lab=p_lab[valid].cpu(),
-        pdg=pdg[valid].cpu(),
-        slot_mask=mask[valid].cpu(),
-        variable=var_all[valid].cpu(),
-        initial_p4=phys_m["initial_p4"][valid].double().cpu(),
-        lab_closure=lab_close[valid].cpu(),
-        cm_closure=cm_close[valid].cpu(),
-        on_shell_max=shell_max[valid].cpu(),
-        ledger_ok=ledger_ok[valid].cpu(),
+        n_k_fail=n_k_fail_tot,
+        n_valid=n_valid_tot,
+        flags=flag_counts,
+        valid_src=torch.cat(valid_src_parts, dim=0),
+        p4_lab=torch.cat(p4_lab_parts, dim=0),
+        pdg=torch.cat(pdg_parts, dim=0),
+        slot_mask=torch.cat(mask_parts, dim=0),
+        variable=torch.cat(var_parts, dim=0),
+        initial_p4=torch.cat(init_p4_parts, dim=0),
+        lab_closure=torch.cat(lc_parts, dim=0),
+        cm_closure=torch.cat(cc_parts, dim=0),
+        on_shell_max=torch.cat(os_parts, dim=0),
+        ledger_ok=torch.cat(ledger_ok_parts, dim=0),
     )
 
 
@@ -316,22 +386,22 @@ def extract_observables(
     topo[has_cc & (n_pip == 1) & (n_pim == 0) & (n_pi0 == 0)] = 3
     topo[has_cc & (n_pi0 == 1) & (n_pip == 0) & (n_pim == 0)] = 4
 
-    # Leading proton
+    # Leading proton (guard directional observables against |p|=0 rest-frame de-excitation protons)
     is_p = mask & (pdg == 2212)
     p_p_arr = np.where(is_p, pmag, -1.0)
     idx_p = np.argmax(p_p_arr, axis=1)
     has_p = n_p > 0
     p_p1 = np.where(has_p, pmag[ar, idx_p], np.nan)
-    cos_p1 = np.where(has_p, cos_th[ar, idx_p], np.nan)
+    cos_p1 = np.where(has_p & (pmag[ar, idx_p] > 1e-4), cos_th[ar, idx_p], np.nan)
     p4_p1 = p4_lab[ar, idx_p]
 
-    # Leading charged pion
+    # Leading charged pion (guard directional angle against |p|=0)
     is_pic = mask & ((pdg == 211) | (pdg == -211))
     p_pi_arr = np.where(is_pic, pmag, -1.0)
     idx_pi = np.argmax(p_pi_arr, axis=1)
     has_pic = (n_pip + n_pim) > 0
     p_pi1 = np.where(has_pic, pmag[ar, idx_pi], np.nan)
-    cos_pi1 = np.where(has_pic, cos_th[ar, idx_pi], np.nan)
+    cos_pi1 = np.where(has_pic & (pmag[ar, idx_pi] > 1e-4), cos_th[ar, idx_pi], np.nan)
 
     # Available energy (DUNE/MINERvA-style E_avail: proton KE + charged pion KE + pi0/gamma/e total E)
     ke_p = np.where(is_p, np.clip(E - 0.938272, 0.0, None), 0.0).sum(axis=1)
@@ -347,14 +417,16 @@ def extract_observables(
     p_p_T = p_p_vec - (p_p_vec * p_nu_hat).sum(axis=-1, keepdims=True) * p_nu_hat
     dp_T_vec = p_l_T + p_p_T
     dp_T = np.linalg.norm(dp_T_vec, axis=-1)
-    plT_mag = np.clip(np.linalg.norm(p_l_T, axis=-1), 1e-12, None)
-    ppT_mag = np.clip(np.linalg.norm(p_p_T, axis=-1), 1e-12, None)
+    plT_raw = np.linalg.norm(p_l_T, axis=-1)
+    ppT_raw = np.linalg.norm(p_p_T, axis=-1)
+    plT_mag = np.clip(plT_raw, 1e-12, None)
+    ppT_mag = np.clip(ppT_raw, 1e-12, None)
     dpT_mag = np.clip(dp_T, 1e-12, None)
     cos_dalpha = np.clip((-p_l_T * dp_T_vec).sum(axis=-1) / (plT_mag * dpT_mag), -1.0, 1.0)
     cos_dphi = np.clip((-p_l_T * p_p_T).sum(axis=-1) / (plT_mag * ppT_mag), -1.0, 1.0)
     delta_pT = np.where(tki_mask, dp_T, np.nan)
-    delta_alpha_T = np.where(tki_mask, np.degrees(np.arccos(cos_dalpha)), np.nan)
-    delta_phi_T = np.where(tki_mask, np.degrees(np.arccos(cos_dphi)), np.nan)
+    delta_alpha_T = np.where(tki_mask & (plT_raw > 1e-4) & (dp_T > 1e-4), np.degrees(np.arccos(cos_dalpha)), np.nan)
+    delta_phi_T = np.where(tki_mask & (plT_raw > 1e-4) & (ppT_raw > 1e-4), np.degrees(np.arccos(cos_dphi)), np.nan)
 
     # Remnant mass excess (for nuclear targets)
     has_nuc = is_nuc.any(axis=1)
@@ -735,9 +807,11 @@ def resolve_validation_contract(saved_ckpt: dict[str, Any], registry: dict[str, 
     """Resolve energy support (e.g. e_lo=0.11 for Stream A / e_hi=50.0 high-E), k_backbone, slot_cap, and rate_head."""
     try:
         from nutmeg.m2.channels import MAX_ALLOWED_E_HI, resolve_energy_support
+        from nutmeg.m2.qmax import resolve_qmax
         from nutmeg.m2.slot_cap import resolve_slot_cap
     except ImportError:
         from nutmeg.m2.channels import MAX_ALLOWED_E_HI, resolve_energy_support
+        from nutmeg.m2.qmax import resolve_qmax
         from nutmeg.m2.slot_cap import resolve_slot_cap
 
     ckpt_contract = saved_ckpt.get("contract") or {}
@@ -758,19 +832,28 @@ def resolve_validation_contract(saved_ckpt: dict[str, Any], registry: dict[str, 
     )
     k_backbone = str(ckpt_contract.get("k_backbone", "base"))
     slot_cap = resolve_slot_cap(ckpt_contract, default=resolve_slot_cap(registry))
+    qmax = resolve_qmax(ckpt_contract, default=resolve_qmax(registry))
     model_sd = saved_ckpt.get("model") or {}
     has_rate_head = bool(ckpt_contract.get("rate_head", False)) or any(
         str(k_).startswith("composition.rate_head.") for k_ in model_sd
     )
     rate_knots = int(ckpt_contract.get("rate_knots", 5)) if has_rate_head else 5
+    rate_mode = str(
+        ckpt_contract.get(
+            "rate_mode",
+            "direct_log_sigma_over_e" if "composition.rate_head.out_proj.weight" in model_sd else "s_head_residual",
+        )
+    )
     return dict(
         e_lo=e_lo_eff,
         e_hi=e_hi_eff,
         allow_high_e_beyond_9_gev=allow_high_e_beyond_9_gev,
         k_backbone=k_backbone,
         slot_cap=slot_cap,
+        qmax=qmax,
         rate_head=has_rate_head,
         rate_knots=rate_knots,
+        rate_mode=rate_mode,
         campaign_profile=str(ckpt_contract.get("campaign_profile", registry.get("campaign_profile", "v1"))),
     )
 
@@ -785,7 +868,8 @@ def main(argv: list[str] | None = None):
     ap.add_argument("--channels", type=str, default="nu14_Ar40,nu-14_Ar40,nu12_Ar40,nu14_C12,nu-12_O16,nu14_p")
     ap.add_argument("--n-per-channel", type=int, default=10000)
     ap.add_argument("--n-ar40-per-gen", type=int, default=4000, help="Target events per generator on nu14_Ar40")
-    ap.add_argument("--chunk", type=int, default=2048)
+    ap.add_argument("--chunk", type=int, default=16384)
+    ap.add_argument("--k-max-slots", type=int, default=450000)
     ap.add_argument("--seed", type=int, default=20261130)
     ap.add_argument("--use-raw", action="store_true", help="Use raw weights instead of EMA weights")
     args = ap.parse_args(argv)
@@ -794,9 +878,6 @@ def main(argv: list[str] | None = None):
     os.environ["SC_PARSE65"] = str(args.data_dir / "parse" / "s0p")
 
     device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
-    # Evaluation convention: TF32 OFF, FP32 network, FP64 kinematics, eager mode!
-    torch.backends.cuda.matmul.allow_tf32 = False
-    torch.backends.cudnn.allow_tf32 = False
 
     from nutmeg.m2.channels import (
         CHANNELS,
@@ -809,6 +890,7 @@ def main(argv: list[str] | None = None):
         make_multichan_composition,
     )
     from nutmeg.m2.fast.config import M2FastConfig
+    from nutmeg.m2.fast_inference import enable_m2_multichan_fast_inference
     from nutmeg.m2.kinematics import build_multichan_context, build_multichan_k
     from nutmeg.m2.trainer import ParameterEMA, build_zmap_from_registry
 
@@ -831,6 +913,7 @@ def main(argv: list[str] | None = None):
         compile_fast=False,
         rate_head=val_contract["rate_head"],
         rate_knots=val_contract["rate_knots"],
+        rate_mode=val_contract["rate_mode"],
         e_lo=val_contract["e_lo"],
         e_hi=val_contract["e_hi"],
         slot_cap=val_contract["slot_cap"],
@@ -844,6 +927,7 @@ def main(argv: list[str] | None = None):
         compile_k=False,
         k_backbone=val_contract["k_backbone"],
         slot_cap=val_contract["slot_cap"],
+        qmax=val_contract["qmax"],
     )
     context = build_multichan_context(ucat, k_backbone=val_contract["k_backbone"]).to(device)
     network = torch.nn.ModuleDict({"composition": c, "kinematics": k, "context": context, "zmap": zmap})
@@ -859,6 +943,7 @@ def main(argv: list[str] | None = None):
     network.eval()
     k._val59 = True
     k.cmp_eps = 0.0
+    enable_m2_multichan_fast_inference(c, ucat, device=device)
 
     import bld65
     import fastsc as FS
@@ -929,7 +1014,19 @@ def main(argv: list[str] | None = None):
         for ci, s0 in enumerate(range(0, N, args.chunk)):
             s1 = min(s0 + args.chunk, N)
             sub = {kk: vv[s0:s1] for kk, vv in rows.items() if torch.is_tensor(vv) and vv.ndim and len(vv) == N}
-            res = sample_multichan_chunk(c, k, context, zmap, k_trainer, ucat, ch, sub, device, seed=seed_base + ci * 997)
+            res = sample_multichan_chunk(
+                c,
+                k,
+                context,
+                zmap,
+                k_trainer,
+                ucat,
+                ch,
+                sub,
+                device,
+                seed=seed_base + ci * 997,
+                k_max_slots=int(args.k_max_slots),
+            )
             n_c_dead += res["n_c_dead"]
             n_k_fail += res["n_k_fail"]
             for fk, fv in res["flags"].items():

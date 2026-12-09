@@ -17,6 +17,7 @@ from typing import Any
 
 import numpy as np
 import torch
+import torch.distributed as dist
 import torch.nn as nn
 import torch.nn.functional as F
 
@@ -1105,41 +1106,50 @@ def _eval_clamped_bspline_torch(
     knots_list: tuple[float, ...],
     n_basis: int,
     degree: int,
+    *,
+    knots_t: torch.Tensor | None = None,
 ) -> torch.Tensor:
-    """Differentiable PyTorch Cox-de Boor clamped B-spline evaluation on ``u in [0, 1]``."""
+    """Vectorized differentiable PyTorch Cox-de Boor clamped B-spline evaluation on ``u in [0, 1]``."""
     orig_shape = u.shape
     x = u.double().clamp(0.0, 1.0).reshape(-1)
     n_pts = int(x.numel())
     k_tot = int(n_basis)
     p = int(degree)
     dev = x.device
+    if n_pts == 0:
+        return torch.empty((*orig_shape, k_tot), dtype=torch.float64, device=dev)
 
-    cols0: list[torch.Tensor] = []
+    kt = (
+        knots_t.to(device=dev, dtype=torch.float64)
+        if knots_t is not None
+        else torch.tensor(knots_list, dtype=torch.float64, device=dev)
+    )
+    x_col = x[:, None]
+    b_mat = ((x_col >= kt[:-1][None, :]) & (x_col < kt[1:][None, :])).to(torch.float64)
     last_valid = 0
     for i in range(k_tot + p):
-        lo, hi = knots_list[i], knots_list[i + 1]
-        if hi > lo:
+        if knots_list[i + 1] > knots_list[i]:
             last_valid = i
-            cols0.append(((x >= lo) & (x < hi)).to(torch.float64))
-        else:
-            cols0.append(torch.zeros(n_pts, dtype=torch.float64, device=dev))
-    b_mat = torch.stack(cols0, dim=-1)
     right_mask = x >= (1.0 - 1e-15)
-    if n_pts > 0:
-        one_hot_last = torch.zeros((1, k_tot + p), dtype=torch.float64, device=dev)
-        one_hot_last[0, last_valid] = 1.0
-        b_mat = torch.where(right_mask[:, None], one_hot_last, b_mat)
+    one_hot_last = torch.zeros((1, k_tot + p), dtype=torch.float64, device=dev)
+    one_hot_last[0, last_valid] = 1.0
+    b_mat = torch.where(right_mask[:, None], one_hot_last, b_mat)
 
     for d in range(1, p + 1):
         n_cur = k_tot + p - d
-        cols_d: list[torch.Tensor] = []
-        for i in range(n_cur):
-            d1 = knots_list[i + d] - knots_list[i]
-            d2 = knots_list[i + d + 1] - knots_list[i + 1]
-            t1 = ((x - knots_list[i]) / d1) * b_mat[:, i] if d1 > 0.0 else 0.0
-            t2 = ((knots_list[i + d + 1] - x) / d2) * b_mat[:, i + 1] if d2 > 0.0 else 0.0
-            cols_d.append(t1 + t2 if isinstance(t1 + t2, torch.Tensor) else torch.zeros_like(x))
-        b_mat = torch.stack(cols_d, dim=-1)
+        k_i = kt[:n_cur][None, :]
+        k_id = kt[d : d + n_cur][None, :]
+        k_i1 = kt[1 : 1 + n_cur][None, :]
+        k_id1 = kt[d + 1 : d + 1 + n_cur][None, :]
+        d1 = k_id - k_i
+        d2 = k_id1 - k_i1
+        pos1 = d1 > 0.0
+        pos2 = d2 > 0.0
+        safe_d1 = torch.where(pos1, d1, torch.ones_like(d1))
+        safe_d2 = torch.where(pos2, d2, torch.ones_like(d2))
+        w1 = torch.where(pos1, (x_col - k_i) / safe_d1, torch.zeros_like(x_col))
+        w2 = torch.where(pos2, (k_id1 - x_col) / safe_d2, torch.zeros_like(x_col))
+        b_mat = w1 * b_mat[:, :-1] + w2 * b_mat[:, 1:]
     return b_mat.reshape(*orig_shape, k_tot)
 
 
@@ -1217,12 +1227,19 @@ def _build_orthonormal_log_e_bspline_transform(
     return tuple(float(x) for x in knots.tolist()), m_perp, r_norm, deg
 
 
-class RateHeadM2(nn.Module):
-    """Absolute cross-section rate & log-E B-spline residual shape head reading C's position-1 state ``h[:, 1]``.
+VALID_RATE_MODES = ("s_head_residual", "direct_log_sigma_over_e")
 
-    Parameterizes total cross section on ``[E_lo, E_hi)`` (in ``10^-38 cm^2 / target``) as:
-      ``log sigma_tot(E | c, z') = log(2 * M_T * p_C(s(E) | c, z')) + log_i_ref + delta_log_i(h1) + B_perp(log E) @ theta_shape(h1)``
-    with zero-initialized final linear layer and ``log_i_ref = 0.0`` so a fresh head outputs exact zero offset.
+
+class RateHeadM2(nn.Module):
+    """Absolute cross-section rate & log-E B-spline shape head reading C's position-1 state ``h[:, 1]``.
+
+    Supports two parameterizations on ``[E_lo, E_hi)`` (in ``10^-38 cm^2 / target``):
+      - ``rate_mode="s_head_residual"`` (legacy):
+          ``log sigma_tot(E | c, z') = log(2 * M_T * p_C(s(E) | c, z')) + log_i_ref + delta_log_i(h1) + B_perp(log E) @ theta_shape(h1)``
+      - ``rate_mode="direct_log_sigma_over_e"`` (decoupled, flux-independent, future-proof default for high-E):
+          ``log sigma_tot(E | c, z') = log(E) + log_i_ref + delta_log_i(h1) + B_perp(log E) @ theta_shape(h1)``
+    with zero-initialized final linear layer and ``log_i_ref = 0.0`` so a fresh head outputs exact zero offset
+    (exact flat Bjorken scaling ``sigma(E)/E = 1`` in ``direct_log_sigma_over_e`` mode).
     """
 
     def __init__(
@@ -1233,12 +1250,16 @@ class RateHeadM2(nn.Module):
         e_lo: float = DEFAULT_E_LO,
         e_hi: float = DEFAULT_E_HI,
         log_i_ref: float = 0.0,
+        rate_mode: str = "s_head_residual",
         device: str | torch.device = "cpu",
     ):
         super().__init__()
+        if str(rate_mode) not in VALID_RATE_MODES:
+            raise ValueError(f"Unsupported rate_mode={rate_mode!r}; expected one of {VALID_RATE_MODES}")
         self.d = int(d)
         self.rate_knots = int(rate_knots)
         self.n_shape = max(0, self.rate_knots - 1)
+        self.rate_mode = str(rate_mode)
         self.e_lo = float(e_lo)
         self.e_hi = float(e_hi)
         self.log_e_lo = math.log(self.e_lo)
@@ -1250,12 +1271,24 @@ class RateHeadM2(nn.Module):
         self._degree = int(deg)
 
         dev = torch.device(device)
-        self.net = nn.Sequential(
-            nn.Linear(self.d, max(1, self.d // 2)),
-            nn.GELU(),
-            nn.Linear(max(1, self.d // 2), self.rate_knots),
-        ).to(dev)
+        if self.rate_mode == "direct_log_sigma_over_e":
+            self.in_norm = nn.LayerNorm(self.d).to(dev)
+            self.fc1 = nn.Linear(self.d, self.d).to(dev)
+            self.fc2 = nn.Linear(self.d, self.d).to(dev)
+            self.out_proj = nn.Linear(self.d, self.rate_knots).to(dev)
+            self.net = None
+        else:
+            self.net = nn.Sequential(
+                nn.Linear(self.d, max(1, self.d // 2)),
+                nn.GELU(),
+                nn.Linear(max(1, self.d // 2), self.rate_knots),
+            ).to(dev)
+            self.in_norm = None
+            self.fc1 = None
+            self.fc2 = None
+            self.out_proj = None
         self.register_buffer("log_i_ref", torch.tensor(float(log_i_ref), dtype=torch.float64, device=dev))
+        self.register_buffer("_knots_t", torch.as_tensor(knots_tuple, dtype=torch.float64, device=dev), persistent=False)
         self.register_buffer("_m_perp", torch.as_tensor(m_perp, dtype=torch.float64, device=dev), persistent=False)
         self.register_buffer("_r_norm", torch.as_tensor(r_norm, dtype=torch.float64, device=dev), persistent=False)
         self.reset_zero_offset_init()
@@ -1282,8 +1315,14 @@ class RateHeadM2(nn.Module):
     @torch.no_grad()
     def reset_zero_offset_init(self) -> None:
         """Reset final linear layer and ``log_i_ref`` so the head outputs exact ``0.0`` everywhere."""
-        nn.init.zeros_(self.net[2].weight)
-        nn.init.zeros_(self.net[2].bias)
+        if self.rate_mode == "direct_log_sigma_over_e":
+            assert self.out_proj is not None
+            nn.init.zeros_(self.out_proj.weight)
+            nn.init.zeros_(self.out_proj.bias)
+        else:
+            assert self.net is not None
+            nn.init.zeros_(self.net[2].weight)
+            nn.init.zeros_(self.net[2].bias)
         self.log_i_ref.fill_(self._default_log_i_ref)
 
     def eval_b_perp(self, e_gev: torch.Tensor) -> torch.Tensor:
@@ -1292,11 +1331,24 @@ class RateHeadM2(nn.Module):
         if self.n_shape == 0:
             return torch.zeros((*e_d.shape, 0), dtype=torch.float64, device=e_d.device)
         u = ((torch.log(e_d) - self.log_e_lo) / self.log_e_span).clamp(0.0, 1.0)
-        s_u = _eval_clamped_bspline_torch(u, self._knots_tuple, self.rate_knots, self._degree)
+        s_u = _eval_clamped_bspline_torch(
+            u, self._knots_tuple, self.rate_knots, self._degree, knots_t=self._knots_t
+        )
         return s_u @ self._m_perp.to(device=e_d.device, dtype=torch.float64)
+
+    def precompute_head(self, h1: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """Alias for ``self(h1)`` returning ``(delta_log_i, theta_shape)`` in float64."""
+        return self(h1)
 
     def forward(self, h1: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """Map position-1 prefix hidden state ``h1 [..., d]`` -> ``(delta_log_i [...], theta_shape [..., K-1])``."""
+        if self.rate_mode == "direct_log_sigma_over_e":
+            assert self.in_norm is not None and self.fc1 is not None and self.fc2 is not None and self.out_proj is not None
+            x = F.gelu(self.fc1(self.in_norm(h1.to(dtype=self.fc1.weight.dtype))))
+            x = x + F.gelu(self.fc2(x))
+            raw = self.out_proj(x).double()
+            return raw[..., 0], raw[..., 1:]
+        assert self.net is not None
         raw = self.net(h1.to(dtype=self.net[0].weight.dtype)).double()
         return raw[..., 0], raw[..., 1:]
 
@@ -1320,10 +1372,13 @@ class RateHeadM2(nn.Module):
                 out_shape = torch.broadcast_shapes(base[:, None].shape, e_gev.shape)
                 return base[:, None].expand(out_shape)
             return base
-        bp = self.eval_b_perp(e_gev) if b_perp is None else b_perp
+        bp = self.eval_b_perp(e_gev) if b_perp is None else b_perp.to(device=theta_sh.device, dtype=torch.float64)
         if bp.ndim == theta_sh.ndim + 1:
             # h1: [N, d], bp: [N, M, K-1] or [1, M, K-1] -> [N, M]
-            shape_term = (bp * theta_sh[:, None, :]).sum(dim=-1)
+            if bp.ndim == 3 and int(bp.shape[0]) == 1 and theta_sh.ndim == 2:
+                shape_term = theta_sh @ bp[0].transpose(-1, -2)
+            else:
+                shape_term = (bp * theta_sh[:, None, :]).sum(dim=-1)
             return base[:, None] + shape_term
         shape_term = (bp * theta_sh).sum(dim=-1)
         return base + shape_term
@@ -1404,6 +1459,7 @@ def load_multichan_c_state_dict(
     state_dict: Mapping[str, torch.Tensor],
     *,
     allow_rate_knots_projection: bool = False,
+    allow_rate_head_upgrade: bool = False,
     src_rate_e_lo: float | None = None,
     src_rate_e_hi: float | None = None,
     allow_slot_cap_upcast: bool = True,
@@ -1414,6 +1470,9 @@ def load_multichan_c_state_dict(
     to its exact zero-offset initialization and loads all other parameters/buffers with ``strict=True``.
     When ``allow_rate_knots_projection=True``, projects a mismatched ``rate_head`` knot count (e.g.
     ``rate_knots=5 -> 7``) onto ``c_model.rate_head`` via ``project_rate_head_knots_state_dict``.
+    When ``allow_rate_head_upgrade=True``, cleanly drops incompatible legacy ``rate_head.*`` weights
+    (e.g. upgrading ``s_head_residual`` -> ``direct_log_sigma_over_e``) and initializes the new head
+    at zero-offset while keeping ``strict=True`` on every non-rate parameter.
     When ``allow_slot_cap_upcast=True`` (default), zero-pads lower-capacity ``pos.weight`` rows into
     higher-capacity models (e.g. ``slot_cap=33 -> 64/120``) while failing closed on downcasts.
     Raises ``RuntimeError`` on any other missing key, any unexpected key, or partially missing ``rate_head.*`` keys.
@@ -1424,6 +1483,14 @@ def load_multichan_c_state_dict(
         sd = upcast_slot_cap_state_dict(sd, cur_sd)
     expected = set(cur_sd.keys())
     rh_keys = {k for k in expected if k.startswith("rate_head.")}
+    if allow_rate_head_upgrade and rh_keys:
+        sd_rh_keys = {k for k in sd.keys() if k.startswith("rate_head.")}
+        mismatch = (sd_rh_keys != rh_keys) or any(
+            tuple(sd[k].shape) != tuple(cur_sd[k].shape) for k in rh_keys if k in sd
+        )
+        if mismatch:
+            for k in list(sd_rh_keys):
+                sd.pop(k, None)
     provided = set(sd.keys())
 
     unexpected = sorted(provided - expected)
@@ -1456,7 +1523,7 @@ def load_multichan_c_state_dict(
 
     if allow_rate_knots_projection:
         rate_mod = getattr(c_model, "rate_head", None)
-        if isinstance(rate_mod, RateHeadM2):
+        if isinstance(rate_mod, RateHeadM2) and rate_mod.rate_mode == "s_head_residual":
             sd = project_rate_head_knots_state_dict(
                 sd, rate_mod, prefix="rate_head.", src_e_lo=src_rate_e_lo, src_e_hi=src_rate_e_hi
             )
@@ -1469,16 +1536,30 @@ def load_multichan_network_state_dict(
     state_dict: Mapping[str, torch.Tensor],
     *,
     allow_slot_cap_upcast: bool = True,
+    allow_rate_head_upgrade: bool = False,
+    ckpt_contract: Mapping[str, Any] | None = None,
 ):
     """Load top-level ``ModuleDict({composition, kinematics, context, zmap})`` strictly,
     allowing ONLY ``composition.rate_head.*`` keys to be absent on pre-rate-head checkpoints
-    (and optional zero-padded ``slot_cap`` upcasting when ``allow_slot_cap_upcast=True``)."""
+    (or cleanly upgraded when ``allow_rate_head_upgrade=True``)."""
+    if ckpt_contract is not None and "kinematics" in network:
+        from .qmax import resolve_qmax, verify_k_model_qmax
+
+        verify_k_model_qmax(network["kinematics"], resolve_qmax(ckpt_contract))
     sd = dict(state_dict)
     cur_sd = network.state_dict()
     if allow_slot_cap_upcast:
         sd = upcast_slot_cap_state_dict(sd, cur_sd)
     expected = set(cur_sd.keys())
     rh_keys = {k for k in expected if k.startswith("composition.rate_head.")}
+    if allow_rate_head_upgrade and rh_keys:
+        sd_rh_keys = {k for k in sd.keys() if k.startswith("composition.rate_head.")}
+        mismatch = (sd_rh_keys != rh_keys) or any(
+            tuple(sd[k].shape) != tuple(cur_sd[k].shape) for k in rh_keys if k in sd
+        )
+        if mismatch:
+            for k in list(sd_rh_keys):
+                sd.pop(k, None)
     provided = set(sd.keys())
 
     unexpected = sorted(provided - expected)
@@ -1537,20 +1618,81 @@ def _eval_flux_spec_np(e_arr: np.ndarray, flux_spec: Mapping[str, Any]) -> np.nd
     raise ValueError(f"Unsupported calibrated flux_spec kind: {kind!r}")
 
 
+def _validate_flux_rate_bins(frb: Any) -> tuple[bool, float | None, dict[str, Any] | None]:
+    """Validate a ``flux_rate_bins`` dict and return ``(ok, rate_total_1e38, copy)``."""
+    if not isinstance(frb, Mapping):
+        return False, None, None
+    edges = np.asarray(frb.get("edges", []), dtype=np.float64)
+    l_int = np.asarray(frb.get("log_int_target_1e38", []), dtype=np.float64)
+    if (
+        edges.ndim != 1
+        or l_int.ndim != 1
+        or edges.size < 2
+        or l_int.size != edges.size - 1
+        or np.any(~np.isfinite(edges))
+        or np.any(np.diff(edges) <= 0.0)
+        or np.any(~np.isfinite(l_int))
+    ):
+        return False, None, None
+    # Fail closed unless flux_spec is evaluable and strictly positive over bin midpoints
+    try:
+        mids = np.sqrt(edges[:-1] * edges[1:])
+        phi_mid = _eval_flux_spec_np(mids, frb)
+    except Exception:
+        return False, None, None
+    if not (np.all(np.isfinite(phi_mid)) and np.all(phi_mid > 0.0)):
+        return False, None, None
+    rt_f = float(frb.get("rate_total_1e38", float(np.sum(np.exp(l_int)))))
+    if not (math.isfinite(rt_f) and rt_f > 0.0):
+        return False, None, None
+    return True, rt_f, dict(frb)
+
+
+def _validate_cal_sigma_bins(csb: Any) -> tuple[bool, np.ndarray | None, np.ndarray | None, np.ndarray | None, bool]:
+    """Validate a ``cal_sigma_bins`` dict (from calibrated histogram-flux experiment H5 banks).
+
+    Returns ``(ok, e_gev, log_sigma_1e38, weights, is_cc_only)``.
+    """
+    if not isinstance(csb, Mapping):
+        return False, None, None, None, False
+    e_arr = np.asarray(csb.get("e_gev", []), dtype=np.float64)
+    lsig = np.asarray(csb.get("log_sigma_1e38", []), dtype=np.float64)
+    if (
+        e_arr.ndim != 1
+        or lsig.ndim != 1
+        or e_arr.size < 2
+        or lsig.shape != e_arr.shape
+        or np.any(~np.isfinite(e_arr))
+        or np.any(e_arr <= 0.0)
+        or np.any(~np.isfinite(lsig))
+    ):
+        return False, None, None, None, False
+    w_raw = csb.get("weights", None)
+    if w_raw is not None:
+        w_arr = np.asarray(w_raw, dtype=np.float64)
+        if w_arr.shape != e_arr.shape or np.any(~np.isfinite(w_arr)) or np.any(w_arr <= 0.0):
+            w_arr = np.ones_like(e_arr)
+    else:
+        w_arr = np.ones_like(e_arr)
+    w_arr = w_arr / max(float(np.sum(w_arr)), 1e-300)
+    pc = str(csb.get("process_coverage", "inclusive")).strip().lower()
+    is_cc = pc in ("cc_only", "cc")
+    return True, e_arr, lsig, w_arr, is_cc
+
+
 def resolve_world_rate_spec(world: Mapping[str, Any]) -> dict[str, Any]:
     """Resolve normalized-vs-absolute cross-section supervision contract for one ``worlds.json`` entry.
 
     Hard normalized-data safety rules:
-      - ``has_abs_rate = False`` on ``off`` (``zp_smode=0``), ``dial_world=True``,
-        ``normalized_only=True``, ``held_out=True``, explicit ``has_abs_rate=False``,
-        uncalibrated/normalized ``flux_tilt`` (``zp_smode=3`` lacking validated ``flux_rate_bins``),
-        and any legacy ``worlds.json`` entry lacking ``has_abs_rate`` / ``rate_total_1e38`` /
-        ``log_sigma_grid_1e38`` / ``flux_rate_bins``.
+      - ``has_abs_rate = False`` on ``dial_world=True``, ``normalized_only=True``, ``held_out=True``,
+        explicit ``has_abs_rate=False``, uncalibrated ``off``/``flux_tilt`` worlds lacking validated
+        ``flux_rate_bins`` or ``cal_sigma_bins``, and legacy worlds lacking absolute targets.
       - ``has_abs_rate = True`` ONLY on:
         1. ``grid`` (``zp_smode=4``) / ``grid_cc`` (``zp_smode=5``) with valid positive cross-section targets,
-        2. ``stock`` / ``weighted`` (``zp_smode in (1, 2)``) with valid positive ``rate_total_1e38``, or
-        3. **calibrated known-flux** ``flux_tilt`` (``zp_smode=3``) carrying validated ``flux_rate_bins``
-           from H5 ``/rate/normalization/absolute_calibrated == True`` with verified flux exposure.
+        2. calibrated continuous banks carrying validated ``flux_rate_bins`` (``kind="flux_calibrated_bins"``),
+        3. calibrated histogram-flux experiment banks carrying validated ``cal_sigma_bins``
+           (``kind="cal_sigma_bins"`` for inclusive CC+NC, or ``kind="cal_sigma_cc_bins"`` for CC-only GiBUU), or
+        4. legacy scalar-only ``stock`` / ``weighted`` carrying ``rate_total_1e38`` (``kind="integral"``).
     """
     st = world.get("s_term") or {}
     mode = str(st.get("mode", world.get("s_mode", "off")))
@@ -1563,13 +1705,15 @@ def resolve_world_rate_spec(world: Mapping[str, Any]) -> dict[str, Any]:
         delta_grid_gev=None,
         log_sigma_grid_1e38=None,
         flux_rate_bins=None,
+        cal_sigma_bins=None,
     )
+    is_cc_off = (mode == "off") and (str(world.get("selection", "incl")).lower() == "cc")
     if (
         bool(world.get("held_out", False))
         or bool(world.get("dial_world", False))
         or bool(world.get("normalized_only", False))
         or bool(st.get("normalized_only", False))
-        or mode not in ("stock", "weighted", "grid", "grid_cc", "flux_tilt")
+        or (mode not in ("stock", "weighted", "grid", "grid_cc", "flux_tilt") and not is_cc_off)
     ):
         return out
 
@@ -1577,39 +1721,30 @@ def resolve_world_rate_spec(world: Mapping[str, Any]) -> dict[str, Any]:
     if explicit_flag is False:
         return out
 
-    if mode == "flux_tilt":
-        frb = st.get("flux_rate_bins") or world.get("flux_rate_bins")
-        if not isinstance(frb, Mapping):
+    if mode == "flux_tilt" or is_cc_off:
+        if mode == "flux_tilt":
+            ok_frb, rt_f, frb_d = _validate_flux_rate_bins(st.get("flux_rate_bins") or world.get("flux_rate_bins"))
+            if ok_frb and rt_f is not None and frb_d is not None:
+                out.update(
+                    has_abs_rate=True,
+                    kind="flux_calibrated_bins",
+                    log_rate_total_1e38=math.log(rt_f),
+                    flux_rate_bins=frb_d,
+                )
+                return out
+        csb_raw = st.get("cal_sigma_bins") or world.get("cal_sigma_bins")
+        ok_csb, e_csb, lsig_csb, w_csb, is_cc_csb = _validate_cal_sigma_bins(csb_raw)
+        if ok_csb and e_csb is not None and lsig_csb is not None and w_csb is not None:
+            is_cc_eff = bool(is_cc_csb or is_cc_off)
+            out.update(
+                has_abs_rate=True,
+                kind="cal_sigma_cc_bins" if is_cc_eff else "cal_sigma_bins",
+                e_grid_gev=e_csb,
+                delta_grid_gev=w_csb,
+                log_sigma_grid_1e38=lsig_csb,
+                cal_sigma_bins=dict(csb_raw),
+            )
             return out
-        edges = np.asarray(frb.get("edges", []), dtype=np.float64)
-        l_int = np.asarray(frb.get("log_int_target_1e38", []), dtype=np.float64)
-        if (
-            edges.ndim != 1
-            or l_int.ndim != 1
-            or edges.size < 2
-            or l_int.size != edges.size - 1
-            or np.any(~np.isfinite(edges))
-            or np.any(np.diff(edges) <= 0.0)
-            or np.any(~np.isfinite(l_int))
-        ):
-            return out
-        # Fail closed unless flux_spec is evaluable and strictly positive over bin midpoints
-        try:
-            mids = np.sqrt(edges[:-1] * edges[1:])
-            phi_mid = _eval_flux_spec_np(mids, frb)
-        except Exception:
-            return out
-        if not (np.all(np.isfinite(phi_mid)) and np.all(phi_mid > 0.0)):
-            return out
-        rt_f = float(frb.get("rate_total_1e38", float(np.sum(np.exp(l_int)))))
-        if not (math.isfinite(rt_f) and rt_f > 0.0):
-            return out
-        out.update(
-            has_abs_rate=True,
-            kind="flux_calibrated_bins",
-            log_rate_total_1e38=math.log(rt_f),
-            flux_rate_bins=dict(frb),
-        )
         return out
 
     if mode in ("grid", "grid_cc"):
@@ -1653,7 +1788,19 @@ def resolve_world_rate_spec(world: Mapping[str, Any]) -> dict[str, Any]:
         )
         return out
 
-    # stock / weighted continuous-energy worlds
+    # stock / weighted continuous-energy worlds: prefer unified multi-bin flux_rate_bins
+    # (identical to calibrated flux_tilt banks across all energy slices); fall back to legacy
+    # scalar integral only when worlds.json carries scalar rate_total_1e38 without flux_rate_bins.
+    ok_frb, rt_f_bin, frb_d = _validate_flux_rate_bins(st.get("flux_rate_bins") or world.get("flux_rate_bins"))
+    if ok_frb and rt_f_bin is not None and frb_d is not None:
+        out.update(
+            has_abs_rate=True,
+            kind="flux_calibrated_bins",
+            log_rate_total_1e38=math.log(rt_f_bin),
+            flux_rate_bins=frb_d,
+        )
+        return out
+
     rt_raw = world.get("rate_total_1e38", st.get("rate_total_1e38", None))
     lrt_raw = world.get("log_rate_total_1e38", st.get("log_rate_total_1e38", None))
     if rt_raw is None and lrt_raw is None:
@@ -1708,14 +1855,18 @@ class ChannelRateManager:
         huber_delta: float = 1.0,
         smooth_weight: float = 1e-3,
         integral_shape_l2: float = 1.0,
+        world_balance: str = "row",
         n_quad: int = 64,
         e_lo: float | None = None,
         e_hi: float | None = None,
     ):
+        if str(world_balance) not in ("row", "equal"):
+            raise ValueError(f"Unsupported world_balance={world_balance!r}; expected 'row' or 'equal'")
         self.dev = torch.device(device)
         self.huber_delta = float(huber_delta)
         self.smooth_weight = float(smooth_weight)
         self.integral_shape_l2 = float(integral_shape_l2)
+        self.world_balance = str(world_balance)
         reg_e_lo, reg_e_hi = resolve_energy_support(registry)
         allow_hi = reg_e_hi > MAX_ALLOWED_E_HI + 1e-12
         self.e_lo, self.e_hi = resolve_energy_support(
@@ -1734,13 +1885,17 @@ class ChannelRateManager:
             (round(self.e_lo, 9), round(self.e_hi, 9)): (self.e_quad, self.log_w_quad)
         }
         self._b_perp_cache: dict[tuple[Any, ...], torch.Tensor] = {}
+        self._all_worlds_plan_cache: OrderedDict[tuple[Any, ...], dict[str, Any]] = OrderedDict()
 
         worlds = list(registry.get("worlds", []))
         self.n_worlds = len(worlds)
         self.specs: dict[int, dict[str, Any]] = {}
+        self.worlds_by_channel: dict[str, list[int]] = {}
+        self.cc_worlds_by_channel: dict[str, list[int]] = {}
         has_abs = []
         is_grid_cc = []
         is_cal_flux = []
+        is_cal_sigma_cc = []
         gx_bin, gw_bin = np.polynomial.legendre.leggauss(4)
         self._flux_bin_cache: dict[tuple[Any, ...], tuple[torch.Tensor, torch.Tensor, int]] = {}
 
@@ -1756,16 +1911,19 @@ class ChannelRateManager:
             if gkey is None:
                 continue
             gen_rate_counts[gkey] = gen_rate_counts.get(gkey, 0) + 1
-            if sp["kind"] in ("grid", "grid_cc", "flux_calibrated_bins"):
+            if sp["kind"] in ("grid", "grid_cc", "flux_calibrated_bins", "cal_sigma_bins", "cal_sigma_cc_bins"):
                 gen_has_shape_rate.add(gkey)
 
         for wi, (w, sp) in enumerate(zip(worlds, resolved_specs)):
             has_abs.append(bool(sp["has_abs_rate"]))
-            is_grid_cc.append(sp["kind"] == "grid_cc")
-            is_cal_flux.append(sp["kind"] == "flux_calibrated_bins")
+            is_cc_k = sp["kind"] in ("grid_cc", "cal_sigma_cc_bins")
+            is_grid_cc.append(is_cc_k)
+            is_cal_flux.append(sp["kind"] in ("flux_calibrated_bins", "cal_sigma_bins"))
+            is_cal_sigma_cc.append(sp["kind"] == "cal_sigma_cc_bins")
             if sp["has_abs_rate"]:
-                entry: dict[str, Any] = dict(kind=sp["kind"], mode=sp["mode"])
-                if sp["kind"] in ("grid", "grid_cc"):
+                ch_w = str(w.get("channel", ""))
+                entry: dict[str, Any] = dict(kind=sp["kind"], mode=sp["mode"], channel=ch_w, is_cc=is_cc_k)
+                if sp["kind"] in ("grid", "grid_cc", "cal_sigma_bins", "cal_sigma_cc_bins"):
                     e_g = torch.as_tensor(sp["e_grid_gev"], dtype=torch.float64, device=self.dev)
                     del_g = torch.as_tensor(sp["delta_grid_gev"], dtype=torch.float64, device=self.dev)
                     lsig_g = torch.as_tensor(sp["log_sigma_grid_1e38"], dtype=torch.float64, device=self.dev)
@@ -1833,10 +1991,15 @@ class ChannelRateManager:
                         float(sp["log_rate_total_1e38"]), dtype=torch.float64, device=self.dev
                     )
                 self.specs[wi] = entry
+                if ch_w:
+                    self.worlds_by_channel.setdefault(ch_w, []).append(wi)
+                    if is_cc_k:
+                        self.cc_worlds_by_channel.setdefault(ch_w, []).append(wi)
 
         self.has_abs_rate_tbl = torch.tensor(has_abs, dtype=torch.bool, device=self.dev)
         self.is_grid_cc_tbl = torch.tensor(is_grid_cc, dtype=torch.bool, device=self.dev)
         self.is_calibrated_flux_tbl = torch.tensor(is_cal_flux, dtype=torch.bool, device=self.dev)
+        self.is_cal_sigma_cc_tbl = torch.tensor(is_cal_sigma_cc, dtype=torch.bool, device=self.dev)
         self._has_any_grid_cc = any(is_grid_cc)
 
     def _get_cached_b_perp(self, rate_head: RateHeadM2, grid_key: Any, e_1d: torch.Tensor) -> torch.Tensor:
@@ -1893,18 +2056,20 @@ class ChannelRateManager:
             elig = elig & ok_c.to(device=dev, dtype=torch.bool)
         if "zp_smode" in rows and rows["zp_smode"] is not None:
             smode = rows["zp_smode"].to(device=dev, dtype=torch.long)
-            elig = elig & (smode != 0) & ((smode != 3) | self.is_calibrated_flux_tbl[zw_safe])
+            elig = elig & ((smode != 0) | self.is_cal_sigma_cc_tbl[zw_safe]) & (
+                (smode != 3) | self.is_calibrated_flux_tbl[zw_safe]
+            )
         if "zp_dial" in rows and rows["zp_dial"] is not None:
             dial0 = ~(rows["zp_dial"].to(device=dev).reshape(b_size, -1) != 0).any(dim=1)
             elig = elig & dial0
 
-        # Gate grid_cc worlds on step > pcc_warmup and certified lpc_map[wi] (zero host sync!)
+        # Gate CC-only worlds (grid_cc / cal_sigma_cc_bins) on step > pcc_warmup and certified lpc_map[wi]
         if self._has_any_grid_cc:
             if int(step) <= int(pcc_warmup) or lpc_map is None:
                 elig = elig & ~self.is_grid_cc_tbl[zw_safe]
             else:
                 for wi, sp in self.specs.items():
-                    if sp["kind"] == "grid_cc" and lpc_map.get(wi) is None:
+                    if sp.get("is_cc", False) and lpc_map.get(wi) is None:
                         elig = elig & (zw != wi)
 
         w_row = (
@@ -1923,28 +2088,75 @@ class ChannelRateManager:
         if not u_list:
             return torch.zeros((), dtype=torch.float64, device=dev), dict(loss_sum=0.0, n_rows=0, mean_loss=float("nan"))
 
+        loss_total, raw_loss_sum, n_elig_total = self._eval_world_subset(
+            c_model,
+            channel,
+            u_list,
+            lpc_map=lpc_map,
+            counts_list=counts_list,
+            w_sums_t=w_sums_t,
+            denom=float(global_batch) if (global_batch is not None and float(global_batch) > 0.0) else float(b_size),
+            equal_world_weights=(self.world_balance == "equal"),
+            want_stats=want_stats,
+        )
+        if not want_stats:
+            return loss_total, dict(loss_sum=0.0, n_rows=n_elig_total, mean_loss=float("nan"))
+        mean_loss = raw_loss_sum / max(n_elig_total, 1)
+        return loss_total, dict(loss_sum=raw_loss_sum, n_rows=n_elig_total, mean_loss=mean_loss)
+
+    def _eval_world_subset(
+        self,
+        c_model: nn.Module,
+        channel: str,
+        u_list: list[int],
+        *,
+        lpc_map: Mapping[int, torch.Tensor | None] | None = None,
+        counts_list: list[int] | None = None,
+        w_sums_t: torch.Tensor | None = None,
+        denom: float = 1.0,
+        equal_world_weights: bool = False,
+        want_stats: bool = True,
+    ) -> tuple[torch.Tensor, float, int]:
+        """Batched loss evaluation for a list of calibrated world indices on ``channel``."""
+        rate_head: RateHeadM2 = c_model.rate_head
+        dev = self.dev
         u_tensor = torch.tensor(u_list, dtype=torch.long, device=dev)
-        h1_all = c_model.prefix_h1(channel, u_tensor)  # [M_u, d] — ONLY eligible rate-informative worlds!
+        h1_all = c_model.prefix_h1(channel, u_tensor)
         delta_all, theta_all = rate_head(h1_all)
         smooth_all = self.smooth_weight * rate_head.smoothness_penalty(theta_all)
 
-        # Group active worlds by identical static energy grid / quadrature support for single batched evaluation.
         grid_groups: dict[Any, list[tuple[int, int]]] = {}
         flux_bin_groups: dict[Any, list[tuple[int, int]]] = {}
         int_groups: dict[tuple[float, float], list[tuple[int, int]]] = {}
         for idx_u, wi in enumerate(u_list):
             sp = self.specs[wi]
-            if sp["kind"] in ("grid", "grid_cc"):
+            if sp["kind"] in ("grid", "grid_cc", "cal_sigma_bins", "cal_sigma_cc_bins"):
                 grid_groups.setdefault(sp["grid_key"], []).append((idx_u, wi))
             elif sp["kind"] == "flux_calibrated_bins":
                 flux_bin_groups.setdefault(sp["f_key"], []).append((idx_u, wi))
             else:
                 int_groups.setdefault(sp["q_key"], []).append((idx_u, wi))
 
-        denom = float(global_batch) if (global_batch is not None and float(global_batch) > 0.0) else float(b_size)
+        n_u = float(max(len(u_list), 1))
         loss_terms: list[torch.Tensor] = []
         raw_stat_terms: list[torch.Tensor] = []
         n_elig_total = 0
+
+        def _acc(wi_l: list[int], ell_grp: torch.Tensor) -> None:
+            nonlocal n_elig_total
+            if equal_world_weights or w_sums_t is None:
+                loss_terms.append(ell_grp.sum() / n_u)
+            else:
+                wi_t = torch.tensor(wi_l, dtype=torch.long, device=dev)
+                loss_terms.append((w_sums_t[wi_t] * ell_grp).sum() / denom)
+            if counts_list is not None:
+                n_grp = [int(counts_list[wi]) for wi in wi_l]
+            else:
+                n_grp = [1 for _ in wi_l]
+            n_elig_total += sum(n_grp)
+            if want_stats:
+                n_grp_t = torch.tensor(n_grp, dtype=torch.float64, device=dev)
+                raw_stat_terms.append((ell_grp.detach() * n_grp_t).sum())
 
         for g_key, members in grid_groups.items():
             idx_l = [m[0] for m in members]
@@ -1953,7 +2165,6 @@ class ChannelRateManager:
             e_g = sp0["e_grid"]
             b_perp_g = self._get_cached_b_perp(rate_head, g_key, e_g)
             idx_t = torch.tensor(idx_l, dtype=torch.long, device=dev)
-            wi_t = torch.tensor(wi_l, dtype=torch.long, device=dev)
             log_sig_pred, _ = c_model._log_sigma_from_h1(
                 channel,
                 h1_all[idx_t],
@@ -1962,10 +2173,10 @@ class ChannelRateManager:
                 b_perp=b_perp_g,
                 precomputed_head=(delta_all[idx_t], theta_all[idx_t]),
             )
-            if any(self.specs[wi]["kind"] == "grid_cc" for wi in wi_l):
+            if any(self.specs[wi].get("is_cc", False) for wi in wi_l):
                 lpc_rows = [
                     lpc_map[wi].to(device=dev, dtype=torch.float64)  # type: ignore[index]
-                    if self.specs[wi]["kind"] == "grid_cc"
+                    if self.specs[wi].get("is_cc", False)
                     else torch.zeros_like(e_g)
                     for wi in wi_l
                 ]
@@ -1974,12 +2185,7 @@ class ChannelRateManager:
             w_grid = torch.stack([self.specs[wi]["weights"] for wi in wi_l], dim=0)
             res = log_sig_pred - log_sig_tgt
             ell_grp = (w_grid * _huber_mse(res, self.huber_delta)).sum(dim=-1) + smooth_all[idx_t]
-            loss_terms.append((w_sums_t[wi_t] * ell_grp).sum() / denom)
-            n_grp = [int(counts_list[wi]) for wi in wi_l]
-            n_elig_total += sum(n_grp)
-            if want_stats:
-                n_grp_t = torch.tensor(n_grp, dtype=torch.float64, device=dev)
-                raw_stat_terms.append((ell_grp.detach() * n_grp_t).sum())
+            _acc(wi_l, ell_grp)
 
         for f_key, members in flux_bin_groups.items():
             idx_l = [m[0] for m in members]
@@ -1987,30 +2193,23 @@ class ChannelRateManager:
             e_flat, lw_phi_bq, n_bins = self._flux_bin_cache[f_key]
             b_perp_f = self._get_cached_b_perp(rate_head, f_key, e_flat)
             idx_t = torch.tensor(idx_l, dtype=torch.long, device=dev)
-            wi_t = torch.tensor(wi_l, dtype=torch.long, device=dev)
             log_sig_f, _ = c_model._log_sigma_from_h1(
                 channel,
                 h1_all[idx_t],
                 e_flat[None, :],
-                detach_s_head=False,
+                detach_s_head=True,
                 b_perp=b_perp_f,
                 precomputed_head=(delta_all[idx_t], theta_all[idx_t]),
             )
-            # Reshape [M, B*4] -> [M, B, 4] and integrate exact flux-weighted bin rate per bin!
             log_sig_bq = log_sig_f.view(len(wi_l), n_bins, 4)
-            log_int_pred_b = torch.logsumexp(log_sig_bq + lw_phi_bq[None, :, :], dim=-1)  # [M, B]
+            log_int_pred_b = torch.logsumexp(log_sig_bq + lw_phi_bq[None, :, :], dim=-1)
             log_int_tgt_b = torch.stack([self.specs[wi]["log_int_bins"] for wi in wi_l], dim=0)
             log_tot_pred = torch.logsumexp(log_int_pred_b, dim=-1)
             log_tot_tgt = torch.stack([self.specs[wi]["log_rate_total"] for wi in wi_l], dim=0)
             ell_bins = _huber_mse(log_int_pred_b - log_int_tgt_b, self.huber_delta).mean(dim=-1)
             ell_tot = 0.5 * _huber_mse(log_tot_pred - log_tot_tgt, self.huber_delta)
             ell_grp = ell_bins + ell_tot + smooth_all[idx_t]
-            loss_terms.append((w_sums_t[wi_t] * ell_grp).sum() / denom)
-            n_grp = [int(counts_list[wi]) for wi in wi_l]
-            n_elig_total += sum(n_grp)
-            if want_stats:
-                n_grp_t = torch.tensor(n_grp, dtype=torch.float64, device=dev)
-                raw_stat_terms.append((ell_grp.detach() * n_grp_t).sum())
+            _acc(wi_l, ell_grp)
 
         for q_key, members in int_groups.items():
             idx_l = [m[0] for m in members]
@@ -2018,7 +2217,6 @@ class ChannelRateManager:
             e_q_w, lw_q_w = self._quad_cache[q_key]
             b_perp_q = self._get_cached_b_perp(rate_head, ("quad", q_key), e_q_w)
             idx_t = torch.tensor(idx_l, dtype=torch.long, device=dev)
-            wi_t = torch.tensor(wi_l, dtype=torch.long, device=dev)
             theta_grp = theta_all[idx_t]
             log_sig_q, _ = c_model._log_sigma_from_h1(
                 channel,
@@ -2041,20 +2239,549 @@ class ChannelRateManager:
             else:
                 shape_l2 = 0.0
             ell_grp = _huber_mse(res, self.huber_delta) + smooth_all[idx_t] + shape_l2
-            loss_terms.append((w_sums_t[wi_t] * ell_grp).sum() / denom)
-            n_grp = [int(counts_list[wi]) for wi in wi_l]
-            n_elig_total += sum(n_grp)
-            if want_stats:
-                n_grp_t = torch.tensor(n_grp, dtype=torch.float64, device=dev)
-                raw_stat_terms.append((ell_grp.detach() * n_grp_t).sum())
+            _acc(wi_l, ell_grp)
 
         loss_total = torch.stack(loss_terms).sum()
-        if not want_stats:
-            return loss_total, dict(loss_sum=0.0, n_rows=n_elig_total, mean_loss=float("nan"))
+        raw_loss_sum = float(torch.stack(raw_stat_terms).sum().item()) if want_stats and raw_stat_terms else 0.0
+        return loss_total, raw_loss_sum, n_elig_total
 
-        raw_loss_sum = float(torch.stack(raw_stat_terms).sum().item())
-        mean_loss = raw_loss_sum / max(n_elig_total, 1)
-        return loss_total, dict(loss_sum=raw_loss_sum, n_rows=n_elig_total, mean_loss=mean_loss)
+    def _get_or_build_all_worlds_plan(
+        self,
+        c_model: nn.Module,
+        rate_head: RateHeadM2,
+        local_pairs: list[tuple[str, int]],
+        *,
+        use_native_fast: bool,
+    ) -> dict[str, Any]:
+        """Cache pre-packed device tensors for a rank's deterministic ``all_worlds_loss`` shard."""
+        dev = self.dev
+        rate_mode = str(getattr(rate_head, "rate_mode", "s_head_residual"))
+        use_s_head = rate_mode != "direct_log_sigma_over_e"
+        n_cls = int(c_model.cls.num_embeddings) if (use_native_fast and hasattr(c_model, "cls")) else 0
+        plan_key = (
+            tuple(local_pairs),
+            bool(use_native_fast),
+            rate_mode,
+            int(rate_head.rate_knots),
+            round(float(rate_head.log_e_lo), 12),
+            round(float(rate_head.log_e_span), 12),
+            round(float(getattr(c_model, "e_lo", 0.0)), 9) if (use_native_fast and use_s_head) else 0.0,
+            round(float(getattr(c_model, "e_hi", 0.0)), 9) if (use_native_fast and use_s_head) else 0.0,
+            n_cls,
+            str(dev),
+        )
+        hit = self._all_worlds_plan_cache.get(plan_key)
+        if hit is not None:
+            self._all_worlds_plan_cache.move_to_end(plan_key)
+            return hit
+
+        n_local = len(local_pairs)
+        u_tensor = torch.tensor([wi for _, wi in local_pairs], dtype=torch.long, device=dev)
+        plan: dict[str, Any] = dict(
+            use_native_fast=bool(use_native_fast),
+            use_s_head=bool(use_s_head),
+            n_local=n_local,
+            u_tensor=u_tensor,
+        )
+
+        if use_native_fast:
+            plan["cls_i"] = (
+                torch.stack([c_model.reactions[ch].initial_classes for ch, _ in local_pairs], dim=0)
+                .to(device=dev, dtype=torch.long)
+                .contiguous()
+            )
+            grid_items: list[tuple[int, str, int]] = []
+            flux_items: list[tuple[int, str, int]] = []
+            int_items_by_q: dict[int, list[tuple[int, str, int]]] = {}
+            for pos, (ch, wi) in enumerate(local_pairs):
+                sp = self.specs[wi]
+                kind = sp["kind"]
+                if kind in ("grid", "grid_cc", "cal_sigma_bins", "cal_sigma_cc_bins"):
+                    grid_items.append((pos, ch, wi))
+                elif kind == "flux_calibrated_bins":
+                    flux_items.append((pos, ch, wi))
+                else:
+                    q_len = int(sp["e_quad"].numel())
+                    int_items_by_q.setdefault(q_len, []).append((pos, ch, wi))
+
+            if grid_items:
+                g_idx, g_log_e, g_bp, g_tgt, g_w, g_p2w = [], [], [], [], [], []
+                g_ys, g_cj = [], []
+                g_cc_entries: list[tuple[int, bool, torch.Tensor | None]] = []
+                g_has_cc = False
+                for g_pos, (pos, ch, wi) in enumerate(grid_items):
+                    sp = self.specs[wi]
+                    e_g = sp["e_grid"].to(device=dev, dtype=torch.float64)
+                    q_len = int(e_g.numel())
+                    g_idx.append(pos)
+                    g_log_e.append(torch.log(e_g.clamp_min(1e-12)))
+                    g_bp.append(self._get_cached_b_perp(rate_head, sp["grid_key"], e_g)[0])
+                    g_tgt.append(sp["log_sigma_grid"].to(device=dev, dtype=torch.float64))
+                    g_w.append(sp["weights"].to(device=dev, dtype=torch.float64))
+                    g_p2w.append(torch.full((q_len,), g_pos, dtype=torch.long, device=dev))
+                    is_cc = bool(sp.get("is_cc", False))
+                    if is_cc:
+                        g_has_cc = True
+                    g_cc_entries.append((wi, is_cc, None if is_cc else torch.zeros(q_len, dtype=torch.float64, device=dev)))
+                    if use_s_head:
+                        ys_j, cj_j = c_model._precompute_s_head_geom(ch, e_g)
+                        g_ys.append(ys_j)
+                        g_cj.append(cj_j)
+                plan["grid"] = dict(
+                    idx_t=torch.tensor(g_idx, dtype=torch.long, device=dev),
+                    pt_to_w=torch.cat(g_p2w, dim=0),
+                    log_e=torch.cat(g_log_e, dim=0),
+                    b_perp=torch.cat(g_bp, dim=0).contiguous(),
+                    tgt=torch.cat(g_tgt, dim=0),
+                    w=torch.cat(g_w, dim=0),
+                    has_cc=g_has_cc,
+                    cc_entries=g_cc_entries,
+                    y_s=torch.cat(g_ys, dim=0) if use_s_head else None,
+                    const_jac=torch.cat(g_cj, dim=0) if use_s_head else None,
+                )
+            else:
+                plan["grid"] = None
+
+            if flux_items:
+                f_idx, f_log_e, f_bp, f_lw, f_int_tgt, f_tot_tgt = [], [], [], [], [], []
+                f_b2w, f_bin_inv = [], []
+                f_ys, f_cj = [], []
+                for f_pos, (pos, ch, wi) in enumerate(flux_items):
+                    sp = self.specs[wi]
+                    e_flat, lw_phi_bq, n_bins = self._flux_bin_cache[sp["f_key"]]
+                    e_flat_d = e_flat.to(device=dev, dtype=torch.float64)
+                    f_idx.append(pos)
+                    f_log_e.append(torch.log(e_flat_d.clamp_min(1e-12)).view(n_bins, 4))
+                    bp_f = self._get_cached_b_perp(rate_head, sp["f_key"], e_flat_d)[0]
+                    f_bp.append(bp_f.view(n_bins, 4, int(rate_head.n_shape)))
+                    f_lw.append(lw_phi_bq.to(device=dev, dtype=torch.float64))
+                    f_int_tgt.append(sp["log_int_bins"].to(device=dev, dtype=torch.float64))
+                    f_tot_tgt.append(sp["log_rate_total"].to(device=dev, dtype=torch.float64))
+                    f_b2w.append(torch.full((n_bins,), f_pos, dtype=torch.long, device=dev))
+                    f_bin_inv.append(torch.full((n_bins,), 1.0 / float(n_bins), dtype=torch.float64, device=dev))
+                    if use_s_head:
+                        ys_j, cj_j = c_model._precompute_s_head_geom(ch, e_flat_d)
+                        f_ys.append(ys_j)
+                        f_cj.append(cj_j)
+                bin_to_w = torch.cat(f_b2w, dim=0)
+                plan["flux"] = dict(
+                    m_f=len(flux_items),
+                    n_bins_tot=int(bin_to_w.numel()),
+                    idx_t=torch.tensor(f_idx, dtype=torch.long, device=dev),
+                    bin_to_w=bin_to_w,
+                    bin_inv_n=torch.cat(f_bin_inv, dim=0),
+                    log_e_bq=torch.cat(f_log_e, dim=0).contiguous(),
+                    b_perp_bq=torch.cat(f_bp, dim=0).contiguous(),
+                    lw_phi_bq=torch.cat(f_lw, dim=0).contiguous(),
+                    int_tgt=torch.cat(f_int_tgt, dim=0),
+                    tot_tgt=torch.stack(f_tot_tgt, dim=0),
+                    y_s=torch.cat(f_ys, dim=0) if use_s_head else None,
+                    const_jac=torch.cat(f_cj, dim=0) if use_s_head else None,
+                    pt_to_w=bin_to_w.repeat_interleave(4) if use_s_head else None,
+                )
+            else:
+                plan["flux"] = None
+
+            int_plans: list[dict[str, Any]] = []
+            for q_len, items in int_items_by_q.items():
+                i_idx, i_log_e, i_bp, i_lw, i_tgt, i_l2 = [], [], [], [], [], []
+                i_ys, i_cj = [], []
+                for pos, ch, wi in items:
+                    sp = self.specs[wi]
+                    e_qw, lw_qw = self._quad_cache[sp["q_key"]]
+                    e_qw_d = e_qw.to(device=dev, dtype=torch.float64)
+                    i_idx.append(pos)
+                    i_log_e.append(torch.log(e_qw_d.clamp_min(1e-12)))
+                    i_bp.append(self._get_cached_b_perp(rate_head, ("quad", sp["q_key"]), e_qw_d)[0])
+                    i_lw.append(lw_qw.to(device=dev, dtype=torch.float64))
+                    i_tgt.append(sp["log_rate_total"].to(device=dev, dtype=torch.float64))
+                    i_l2.append(1.0 if sp.get("use_shape_l2", True) else 0.0)
+                    if use_s_head:
+                        ys_j, cj_j = c_model._precompute_s_head_geom(ch, e_qw_d)
+                        i_ys.append(ys_j)
+                        i_cj.append(cj_j)
+                int_plans.append(
+                    dict(
+                        idx_t=torch.tensor(i_idx, dtype=torch.long, device=dev),
+                        log_e_q=torch.stack(i_log_e, dim=0).contiguous(),
+                        b_perp_q=torch.stack(i_bp, dim=0).contiguous(),
+                        lw_q=torch.stack(i_lw, dim=0).contiguous(),
+                        tot_tgt=torch.stack(i_tgt, dim=0),
+                        l2_mask=torch.tensor(i_l2, dtype=torch.float64, device=dev),
+                        y_s_q=torch.stack(i_ys, dim=0).contiguous() if use_s_head else None,
+                        const_jac_q=torch.stack(i_cj, dim=0).contiguous() if use_s_head else None,
+                    )
+                )
+            plan["integral"] = int_plans
+        else:
+            # Fallback plan for custom/mock c_model stubs: group prefix_h1 by channel and batch rate_head once!
+            ch_order: list[str] = []
+            ch_to_wis: dict[str, list[int]] = {}
+            for ch, wi in local_pairs:
+                if ch not in ch_to_wis:
+                    ch_order.append(ch)
+                    ch_to_wis[ch] = []
+                ch_to_wis[ch].append(wi)
+
+            ch_entries: list[tuple[str, torch.Tensor]] = []
+            flat_pairs: list[tuple[str, int]] = []
+            for ch in ch_order:
+                wis = ch_to_wis[ch]
+                ch_entries.append((ch, torch.tensor(wis, dtype=torch.long, device=dev)))
+                for wi in wis:
+                    flat_pairs.append((ch, wi))
+            plan["ch_entries"] = ch_entries
+
+            grid_groups: dict[tuple[str, Any], list[tuple[int, int]]] = {}
+            flux_groups: dict[tuple[str, Any], list[tuple[int, int]]] = {}
+            int_groups: dict[tuple[str, tuple[float, float]], list[tuple[int, int]]] = {}
+            for pos, (ch, wi) in enumerate(flat_pairs):
+                sp = self.specs[wi]
+                if sp["kind"] in ("grid", "grid_cc", "cal_sigma_bins", "cal_sigma_cc_bins"):
+                    grid_groups.setdefault((ch, sp["grid_key"]), []).append((pos, wi))
+                elif sp["kind"] == "flux_calibrated_bins":
+                    flux_groups.setdefault((ch, sp["f_key"]), []).append((pos, wi))
+                else:
+                    int_groups.setdefault((ch, sp["q_key"]), []).append((pos, wi))
+
+            fb_grid = []
+            for (ch, g_key), members in grid_groups.items():
+                idx_l = [m[0] for m in members]
+                wi_l = [m[1] for m in members]
+                e_g = self.specs[wi_l[0]]["e_grid"].to(device=dev, dtype=torch.float64)
+                fb_grid.append(
+                    dict(
+                        ch=ch,
+                        idx_t=torch.tensor(idx_l, dtype=torch.long, device=dev),
+                        wi_l=wi_l,
+                        e_g=e_g,
+                        b_perp=self._get_cached_b_perp(rate_head, g_key, e_g),
+                        has_cc=any(self.specs[wi].get("is_cc", False) for wi in wi_l),
+                        tgt=torch.stack([self.specs[wi]["log_sigma_grid"].to(device=dev, dtype=torch.float64) for wi in wi_l], dim=0),
+                        w=torch.stack([self.specs[wi]["weights"].to(device=dev, dtype=torch.float64) for wi in wi_l], dim=0),
+                    )
+                )
+            fb_flux = []
+            for (ch, f_key), members in flux_groups.items():
+                idx_l = [m[0] for m in members]
+                wi_l = [m[1] for m in members]
+                e_flat, lw_phi_bq, n_bins = self._flux_bin_cache[f_key]
+                e_flat_d = e_flat.to(device=dev, dtype=torch.float64)
+                fb_flux.append(
+                    dict(
+                        ch=ch,
+                        idx_t=torch.tensor(idx_l, dtype=torch.long, device=dev),
+                        m_f=len(wi_l),
+                        n_bins=n_bins,
+                        e_flat=e_flat_d,
+                        lw_phi_bq=lw_phi_bq.to(device=dev, dtype=torch.float64),
+                        b_perp=self._get_cached_b_perp(rate_head, f_key, e_flat_d),
+                        int_tgt=torch.stack([self.specs[wi]["log_int_bins"].to(device=dev, dtype=torch.float64) for wi in wi_l], dim=0),
+                        tot_tgt=torch.stack([self.specs[wi]["log_rate_total"].to(device=dev, dtype=torch.float64) for wi in wi_l], dim=0),
+                    )
+                )
+            fb_int = []
+            for (ch, q_key), members in int_groups.items():
+                idx_l = [m[0] for m in members]
+                wi_l = [m[1] for m in members]
+                e_q_w, lw_q_w = self._quad_cache[q_key]
+                e_q_d = e_q_w.to(device=dev, dtype=torch.float64)
+                fb_int.append(
+                    dict(
+                        ch=ch,
+                        idx_t=torch.tensor(idx_l, dtype=torch.long, device=dev),
+                        e_q=e_q_d,
+                        lw_q=lw_q_w.to(device=dev, dtype=torch.float64),
+                        b_perp=self._get_cached_b_perp(rate_head, ("quad", q_key), e_q_d),
+                        tot_tgt=torch.stack([self.specs[wi]["log_rate_total"].to(device=dev, dtype=torch.float64) for wi in wi_l], dim=0),
+                        l2_mask=torch.tensor(
+                            [1.0 if self.specs[wi].get("use_shape_l2", True) else 0.0 for wi in wi_l],
+                            dtype=torch.float64,
+                            device=dev,
+                        ),
+                    )
+                )
+            plan["fb_grid"] = fb_grid
+            plan["fb_flux"] = fb_flux
+            plan["fb_int"] = fb_int
+
+        self._all_worlds_plan_cache[plan_key] = plan
+        while len(self._all_worlds_plan_cache) > 16:
+            self._all_worlds_plan_cache.popitem(last=False)
+        return plan
+
+    def _eval_all_worlds_shard(
+        self,
+        c_model: nn.Module,
+        local_pairs: list[tuple[str, int]],
+        *,
+        lpc_map: Mapping[int, torch.Tensor | None] | None = None,
+    ) -> torch.Tensor:
+        """Evaluate sum of per-world ``C_rate`` losses over ``local_pairs`` in one fused batched pass."""
+        rate_head: RateHeadM2 = c_model.rate_head
+        dev = self.dev
+        use_native_fast = bool(getattr(c_model, "_m2_native_rate_ops", False)) and isinstance(rate_head, RateHeadM2)
+        plan = self._get_or_build_all_worlds_plan(c_model, rate_head, local_pairs, use_native_fast=use_native_fast)
+
+        if plan["use_native_fast"]:
+            h1_all = c_model.prefix_h1_multi(plan["cls_i"], plan["u_tensor"])
+            delta_all, theta_all = rate_head(h1_all)
+            smooth_all = self.smooth_weight * rate_head.smoothness_penalty(theta_all)
+            log_i_ref = rate_head.log_i_ref.to(device=dev, dtype=torch.float64)
+            use_s_head = bool(plan["use_s_head"])
+            has_shape = rate_head.n_shape > 0
+
+            ell_parts: list[torch.Tensor] = []
+
+            gp = plan["grid"]
+            if gp is not None:
+                idx_t = gp["idx_t"]
+                pt_to_w = gp["pt_to_w"]
+                base_g = (
+                    c_model._s_head_log_2mt_ps_flat(
+                        h1_all[idx_t], gp["y_s"], gp["const_jac"], pt_to_w, detach_s_head=False
+                    )
+                    if use_s_head
+                    else gp["log_e"]
+                )
+                delta_g = log_i_ref + delta_all[idx_t]
+                log_sig_pred = base_g + delta_g[pt_to_w]
+                if has_shape:
+                    theta_g = theta_all[idx_t]
+                    log_sig_pred = log_sig_pred + (gp["b_perp"] * theta_g[pt_to_w]).sum(dim=-1)
+                if gp["has_cc"]:
+                    lpc_parts = [
+                        lpc_map[wi].to(device=dev, dtype=torch.float64)  # type: ignore[index]
+                        if is_cc
+                        else zero_v
+                        for wi, is_cc, zero_v in gp["cc_entries"]
+                    ]
+                    log_sig_pred = log_sig_pred + torch.cat(lpc_parts, dim=0)
+                pt_loss = gp["w"] * _huber_mse(log_sig_pred - gp["tgt"], self.huber_delta)
+                ell_parts.append(pt_loss.sum() + smooth_all[idx_t].sum())
+
+            fp = plan["flux"]
+            if fp is not None:
+                idx_t = fp["idx_t"]
+                bin_to_w = fp["bin_to_w"]
+                base_f = (
+                    c_model._s_head_log_2mt_ps_flat(
+                        h1_all[idx_t], fp["y_s"], fp["const_jac"], fp["pt_to_w"], detach_s_head=True
+                    ).view(fp["n_bins_tot"], 4)
+                    if use_s_head
+                    else fp["log_e_bq"]
+                )
+                delta_f = log_i_ref + delta_all[idx_t]
+                log_sig_bq = base_f + delta_f[bin_to_w, None]
+                if has_shape:
+                    theta_f = theta_all[idx_t]
+                    log_sig_bq = log_sig_bq + (fp["b_perp_bq"] * theta_f[bin_to_w][:, None, :]).sum(dim=-1)
+                log_int_pred_b = torch.logsumexp(log_sig_bq + fp["lw_phi_bq"], dim=-1)
+                ell_bins_sum = (_huber_mse(log_int_pred_b - fp["int_tgt"], self.huber_delta) * fp["bin_inv_n"]).sum()
+                m_f = int(fp["m_f"])
+                mx = torch.full((m_f,), -math.inf, dtype=torch.float64, device=dev).scatter_reduce(
+                    0, bin_to_w, log_int_pred_b.detach(), "amax"
+                )
+                s_exp = torch.zeros(m_f, dtype=torch.float64, device=dev).index_add(
+                    0, bin_to_w, torch.exp(log_int_pred_b - mx[bin_to_w])
+                )
+                log_tot_pred = torch.log(s_exp) + mx
+                ell_tot_sum = (0.5 * _huber_mse(log_tot_pred - fp["tot_tgt"], self.huber_delta)).sum()
+                ell_parts.append(ell_bins_sum + ell_tot_sum + smooth_all[idx_t].sum())
+
+            for ip in plan["integral"]:
+                idx_t = ip["idx_t"]
+                base_i = (
+                    c_model._s_head_log_2mt_ps_2d(
+                        h1_all[idx_t], ip["y_s_q"], ip["const_jac_q"], detach_s_head=True
+                    )
+                    if use_s_head
+                    else ip["log_e_q"]
+                )
+                delta_i = log_i_ref + delta_all[idx_t]
+                log_sig_q = base_i + delta_i[:, None]
+                if has_shape:
+                    theta_i = theta_all[idx_t]
+                    log_sig_q = log_sig_q + (ip["b_perp_q"] * theta_i[:, None, :]).sum(dim=-1)
+                    shape_l2_sum = (self.integral_shape_l2 * ip["l2_mask"] * theta_i.pow(2).sum(dim=-1)).sum()
+                else:
+                    shape_l2_sum = 0.0
+                log_int_pred = torch.logsumexp(log_sig_q + ip["lw_q"], dim=-1)
+                ell_parts.append(
+                    _huber_mse(log_int_pred - ip["tot_tgt"], self.huber_delta).sum()
+                    + smooth_all[idx_t].sum()
+                    + shape_l2_sum
+                )
+
+            return torch.stack(ell_parts).sum()
+
+        # Fallback path for mock/stub c_model implementations: batch rate_head across all channels on this rank
+        h1_parts = [c_model.prefix_h1(ch, wi_t) for ch, wi_t in plan["ch_entries"]]
+        h1_all = torch.cat(h1_parts, dim=0)
+        delta_all, theta_all = rate_head(h1_all)
+        smooth_all = self.smooth_weight * rate_head.smoothness_penalty(theta_all)
+        ell_parts = []
+
+        for g in plan["fb_grid"]:
+            idx_t = g["idx_t"]
+            log_sig_pred, _ = c_model._log_sigma_from_h1(
+                g["ch"],
+                h1_all[idx_t],
+                g["e_g"][None, :],
+                detach_s_head=False,
+                b_perp=g["b_perp"],
+                precomputed_head=(delta_all[idx_t], theta_all[idx_t]),
+            )
+            if g["has_cc"]:
+                lpc_rows = [
+                    lpc_map[wi].to(device=dev, dtype=torch.float64)  # type: ignore[index]
+                    if self.specs[wi].get("is_cc", False)
+                    else torch.zeros_like(g["e_g"])
+                    for wi in g["wi_l"]
+                ]
+                log_sig_pred = log_sig_pred + torch.stack(lpc_rows, dim=0)
+            ell_grp = (g["w"] * _huber_mse(log_sig_pred - g["tgt"], self.huber_delta)).sum(dim=-1) + smooth_all[idx_t]
+            ell_parts.append(ell_grp.sum())
+
+        for f in plan["fb_flux"]:
+            idx_t = f["idx_t"]
+            log_sig_f, _ = c_model._log_sigma_from_h1(
+                f["ch"],
+                h1_all[idx_t],
+                f["e_flat"][None, :],
+                detach_s_head=True,
+                b_perp=f["b_perp"],
+                precomputed_head=(delta_all[idx_t], theta_all[idx_t]),
+            )
+            log_sig_bq = log_sig_f.view(f["m_f"], f["n_bins"], 4)
+            log_int_pred_b = torch.logsumexp(log_sig_bq + f["lw_phi_bq"][None, :, :], dim=-1)
+            log_tot_pred = torch.logsumexp(log_int_pred_b, dim=-1)
+            ell_bins = _huber_mse(log_int_pred_b - f["int_tgt"], self.huber_delta).mean(dim=-1)
+            ell_tot = 0.5 * _huber_mse(log_tot_pred - f["tot_tgt"], self.huber_delta)
+            ell_parts.append((ell_bins + ell_tot + smooth_all[idx_t]).sum())
+
+        for qg in plan["fb_int"]:
+            idx_t = qg["idx_t"]
+            theta_grp = theta_all[idx_t]
+            log_sig_q, _ = c_model._log_sigma_from_h1(
+                qg["ch"],
+                h1_all[idx_t],
+                qg["e_q"][None, :],
+                detach_s_head=True,
+                b_perp=qg["b_perp"],
+                precomputed_head=(delta_all[idx_t], theta_grp),
+            )
+            log_int_pred = torch.logsumexp(log_sig_q + qg["lw_q"][None, :], dim=-1)
+            shape_l2 = (
+                self.integral_shape_l2 * qg["l2_mask"] * theta_grp.pow(2).sum(dim=-1)
+                if rate_head.n_shape > 0
+                else 0.0
+            )
+            ell_parts.append((_huber_mse(log_int_pred - qg["tot_tgt"], self.huber_delta) + smooth_all[idx_t] + shape_l2).sum())
+
+        return torch.stack(ell_parts).sum()
+
+    def all_worlds_loss(
+        self,
+        c_model: nn.Module,
+        *,
+        lpc_map: Mapping[int, torch.Tensor | None] | None = None,
+        step: int = 1,
+        pcc_warmup: int = 0,
+        want_stats: bool = True,
+        rank: int = 0,
+        world_size: int = 1,
+        ddp: bool = False,
+    ) -> tuple[torch.Tensor, dict[str, Any]]:
+        """Evaluate exact equal-weight ``C_rate`` across ALL calibrated worlds on ALL channels in one pass.
+
+        Eliminates channel-weight starvation (e.g. ``nu14_C12`` getting 5x fewer updates than ``nu14_Ar40``)
+        and normalized-row batch dilution while preserving strict ``has_abs_rate`` isolation.
+
+        Supports exact DDP sharding via ``(rank, world_size)``: each rank evaluates a balanced contiguous
+        slice of the active calibrated worlds weighted by ``world_size / total_active_worlds`` so that
+        mean-reduced DDP gradients ``(1 / world_size) * sum_r grad_r`` (equivalently ``(loss / world_size).backward()``
+        followed by ``c_flat()`` SUM all-reduce) are mathematically identical to evaluating all worlds on
+        every rank — even when ``total_active_worlds`` is not divisible by ``world_size`` or some ranks
+        receive 0 worlds.
+        """
+        ws = int(world_size)
+        rk = int(rank)
+        if ws < 1 or not (0 <= rk < ws):
+            raise ValueError(f"Invalid DDP shard arguments: rank={rank!r}, world_size={world_size!r}")
+
+        rate_head: RateHeadM2 | None = getattr(c_model, "rate_head", None)
+        dev = self.dev
+        if rate_head is None or not self.worlds_by_channel:
+            return (
+                torch.zeros((), dtype=torch.float64, device=dev),
+                dict(loss_sum=0.0, n_worlds=0, n_local_worlds=0, mean_loss=float("nan")),
+            )
+
+        allow_cc = (int(step) > int(pcc_warmup)) and (lpc_map is not None)
+        reactions = getattr(c_model, "reactions", {})
+        active_pairs: list[tuple[str, int]] = []
+        for ch, w_indices in self.worlds_by_channel.items():
+            if ch not in reactions:
+                continue
+            for wi in w_indices:
+                if (not self.specs[wi].get("is_cc", False)) or (
+                    allow_cc and lpc_map is not None and lpc_map.get(wi) is not None
+                ):
+                    active_pairs.append((ch, wi))
+
+        n_total = len(active_pairs)
+        if n_total == 0:
+            return (
+                torch.zeros((), dtype=torch.float64, device=dev),
+                dict(loss_sum=0.0, n_worlds=0, n_local_worlds=0, mean_loss=float("nan")),
+            )
+
+        if ws == 1:
+            local_pairs = active_pairs
+        else:
+            q_cnt, rem = divmod(n_total, ws)
+            start = rk * q_cnt + min(rk, rem)
+            end = start + q_cnt + (1 if rk < rem else 0)
+            local_pairs = active_pairs[start:end]
+        n_local = len(local_pairs)
+
+        if n_local == 0:
+            loss_local = torch.zeros((), dtype=torch.float64, device=dev)
+            local_loss_sum_t = torch.zeros((), dtype=torch.float64, device=dev)
+        else:
+            ell_sum = self._eval_all_worlds_shard(c_model, local_pairs, lpc_map=lpc_map)
+            loss_local = ell_sum * (float(ws) / float(n_total))
+            local_loss_sum_t = ell_sum.detach()
+
+        if not want_stats:
+            return (
+                loss_local,
+                dict(loss_sum=0.0, n_worlds=n_total, n_local_worlds=n_local, mean_loss=float("nan")),
+            )
+
+        if ddp and ws > 1 and dist.is_available() and dist.is_initialized():
+            stat_buf = torch.stack(
+                (
+                    local_loss_sum_t.to(device=dev, dtype=torch.float64),
+                    torch.tensor(float(n_local), dtype=torch.float64, device=dev),
+                )
+            )
+            dist.all_reduce(stat_buf, op=dist.ReduceOp.SUM)
+            g_sum, g_cnt_f = stat_buf.tolist()
+            g_cnt = int(round(g_cnt_f))
+            mean_val = (float(g_sum) / float(g_cnt)) if g_cnt > 0 else float("nan")
+            return (
+                loss_local,
+                dict(loss_sum=float(g_sum), n_worlds=g_cnt, n_local_worlds=n_local, mean_loss=mean_val),
+            )
+
+        local_sum_val = float(local_loss_sum_t.item()) if n_local > 0 else 0.0
+        mean_val = (local_sum_val / float(n_local)) if n_local > 0 else float("nan")
+        return (
+            loss_local,
+            dict(loss_sum=local_sum_val, n_worlds=n_total, n_local_worlds=n_local, mean_loss=mean_val),
+        )
 
 
 def make_multichan_composition(
@@ -2070,6 +2797,7 @@ def make_multichan_composition(
     small: bool = False,
     rate_head: bool = True,
     rate_knots: int = 5,
+    rate_mode: str = "s_head_residual",
     e_lo: float = DEFAULT_E_LO,
     e_hi: float = DEFAULT_E_HI,
     slot_cap: int = DEFAULT_SLOT_CAP,
@@ -2232,6 +2960,7 @@ def make_multichan_composition(
                     e_lo=e_lo,
                     e_hi=e_hi,
                     log_i_ref=0.0,
+                    rate_mode=str(rate_mode),
                     device=dev,
                 ),
             )
@@ -2297,12 +3026,10 @@ def make_multichan_composition(
             return self_c.zp_inj(t_in.to(dt)), False, False
         raise ValueError(f"Unsupported z' tensor shape for rate prediction: {tuple(t_in.shape)}")
 
-    def _prefix_h1_from_zc(self_c, channel: str, zc: torch.Tensor) -> torch.Tensor:
-        tbl = self_c.reactions[channel]
+    def _prefix_h1_from_cls_and_zc(self_c, cls_i: torch.Tensor, zc: torch.Tensor) -> torch.Tensor:
         n_b = int(zc.shape[0])
         if n_b == 0:
             return torch.empty((0, int(self_c.cls.embedding_dim)), dtype=self_c.cls.weight.dtype, device=dev)
-        cls_i = tbl.initial_classes[None].expand(n_b, 2).contiguous()
         e_tok = self_c.cls(cls_i) + self_c.role.weight[0]
         x = e_tok + zc[:, None].to(e_tok.dtype) + self_c.pos.weight[None, :2]
         for layer in self_c.tr.layers:
@@ -2318,10 +3045,121 @@ def make_multichan_composition(
             x = x + layer.linear2(F.gelu(layer.linear1(layer.norm2(x))))
         return self_c.norm(x)[:, 1, :]
 
+    def _prefix_h1_from_zc(self_c, channel: str, zc: torch.Tensor) -> torch.Tensor:
+        tbl = self_c.reactions[channel]
+        n_b = int(zc.shape[0])
+        if n_b == 0:
+            return torch.empty((0, int(self_c.cls.embedding_dim)), dtype=self_c.cls.weight.dtype, device=dev)
+        cls_i = tbl.initial_classes[None].expand(n_b, 2).contiguous()
+        return _prefix_h1_from_cls_and_zc(self_c, cls_i, zc)
+
     def prefix_h1(self_c, channel: str, z_or_rows: Any = None) -> torch.Tensor:
         """Compute exact position-1 causal prefix state ``h[:, 1]`` ``[N, d]`` prior to seeing ``s``."""
         zc, _, _ = _resolve_zc_for_rate(self_c, z_or_rows)
         return _prefix_h1_from_zc(self_c, channel, zc)
+
+    def prefix_h1_multi(self_c, channels_or_cls_i: Any, z_or_rows: Any) -> torch.Tensor:
+        """Compute position-1 prefix state ``h[:, 1]`` ``[N, d]`` across heterogeneous channels in ONE transformer pass."""
+        zc, _, _ = _resolve_zc_for_rate(self_c, z_or_rows)
+        n_b = int(zc.shape[0])
+        if n_b == 0:
+            return torch.empty((0, int(self_c.cls.embedding_dim)), dtype=self_c.cls.weight.dtype, device=dev)
+        if torch.is_tensor(channels_or_cls_i):
+            cls_i = channels_or_cls_i.to(device=dev, dtype=torch.long)
+        else:
+            cls_i = torch.stack(
+                [self_c.reactions[ch].initial_classes for ch in channels_or_cls_i], dim=0
+            ).to(device=dev, dtype=torch.long)
+        return _prefix_h1_from_cls_and_zc(self_c, cls_i, zc)
+
+    def prefix_h1_channels_shared_z(
+        self_c,
+        channels_or_cls_ch: Any,
+        z_batch: Any,
+    ) -> torch.Tensor:
+        """Compute ``h[:, 1]`` ``[N_ch, N_z, d]`` for shared ``z_batch`` across ``N_ch`` channels in ONE pass."""
+        zc, _, _ = _resolve_zc_for_rate(self_c, z_batch)
+        if torch.is_tensor(channels_or_cls_ch):
+            cls_ch = channels_or_cls_ch.to(device=dev, dtype=torch.long)
+        else:
+            cls_ch = torch.stack(
+                [self_c.reactions[ch].initial_classes for ch in channels_or_cls_ch], dim=0
+            ).to(device=dev, dtype=torch.long)
+        n_ch = int(cls_ch.shape[0])
+        n_z = int(zc.shape[0])
+        if n_ch == 0 or n_z == 0:
+            return torch.empty((n_ch, n_z, int(self_c.cls.embedding_dim)), dtype=self_c.cls.weight.dtype, device=dev)
+        cls_flat = cls_ch[:, None, :].expand(n_ch, n_z, 2).reshape(n_ch * n_z, 2).contiguous()
+        zc_flat = zc[None, :, :].expand(n_ch, n_z, -1).reshape(n_ch * n_z, -1).contiguous()
+        return _prefix_h1_from_cls_and_zc(self_c, cls_flat, zc_flat).view(n_ch, n_z, -1)
+
+    def _precompute_s_head_geom(self_c, channel: str, e_gev_t: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """Precompute static ``(y_s, const_jac)`` for ``s_head`` log(2*M_T*p_C(s(E))) evaluation."""
+        tbl = self_c.reactions[channel]
+        e_d = e_gev_t.to(device=dev, dtype=torch.float64)
+        mt = float(tbl.target_mass)
+        s = mt * mt + 2.0 * mt * e_d
+        u = ((s - float(tbl.s_lo)) / float(tbl.s_hi - tbl.s_lo)).clamp(topo76.U_EPS, 1.0 - topo76.U_EPS)
+        y_s = torch.log(u) - torch.log1p(-u)
+        const_jac = -torch.log(u) - torch.log1p(-u) - float(tbl.log_s_span) + math.log(2.0 * mt)
+        return y_s, const_jac
+
+    def _s_head_log_2mt_ps_flat(
+        self_c,
+        h1: torch.Tensor,
+        y_s_flat: torch.Tensor,
+        const_jac_flat: torch.Tensor,
+        pt_to_w: torch.Tensor,
+        *,
+        detach_s_head: bool = False,
+    ) -> torch.Tensor:
+        """Vectorized ``log(2*M_T*p_C(s(E)))`` across ragged per-world energy points."""
+        h1_s = h1.detach() if detach_s_head else h1
+        with torch.no_grad() if detach_s_head else torch.enable_grad():
+            a_s, mu_s, ls_s = self_c.s_head(h1_s).double().split(topo76.NMIX, -1)
+            ls_s = ls_s.clamp(topo76.LOGS_MIN, topo76.LOGS_MAX)
+            lsm_a = torch.log_softmax(a_s, -1)
+            inv_sig = torch.exp(-ls_s)
+            z_s = (y_s_flat[:, None] - mu_s[pt_to_w]) * inv_sig[pt_to_w]
+            lpk_s = -z_s - ls_s[pt_to_w] - 2.0 * F.softplus(-z_s)
+            lp_y = torch.logsumexp(lsm_a[pt_to_w] + lpk_s, dim=-1)
+            return lp_y + const_jac_flat
+
+    def _s_head_log_2mt_ps_2d(
+        self_c,
+        h1: torch.Tensor,
+        y_s_2d: torch.Tensor,
+        const_jac_2d: torch.Tensor,
+        *,
+        detach_s_head: bool = False,
+    ) -> torch.Tensor:
+        """Vectorized ``log(2*M_T*p_C(s(E)))`` for ``[M, Q]`` rectangular grids."""
+        h1_s = h1.detach() if detach_s_head else h1
+        with torch.no_grad() if detach_s_head else torch.enable_grad():
+            a_s, mu_s, ls_s = self_c.s_head(h1_s).double().split(topo76.NMIX, -1)
+            ls_s = ls_s.clamp(topo76.LOGS_MIN, topo76.LOGS_MAX)
+            lsm_a = torch.log_softmax(a_s, -1)
+            inv_sig = torch.exp(-ls_s)
+            z_s = (y_s_2d[:, :, None] - mu_s[:, None, :]) * inv_sig[:, None, :]
+            lpk_s = -z_s - ls_s[:, None, :] - 2.0 * F.softplus(-z_s)
+            lp_y = torch.logsumexp(lsm_a[:, None, :] + lpk_s, dim=-1)
+            return lp_y + const_jac_2d
+
+    def _s_head_log_2mt_ps_3d(
+        self_c,
+        h1_3d: torch.Tensor,
+        y_s_ch: torch.Tensor,
+        const_jac_ch: torch.Tensor,
+    ) -> torch.Tensor:
+        """Vectorized ``log(2*M_T*p_C(s(E)))`` for ``[N_ch, N_z, d]`` against per-channel ``[N_ch, N_E]``."""
+        a_s, mu_s, ls_s = self_c.s_head(h1_3d).double().split(topo76.NMIX, -1)
+        ls_s = ls_s.clamp(topo76.LOGS_MIN, topo76.LOGS_MAX)
+        lsm_a = torch.log_softmax(a_s, -1)
+        inv_sig = torch.exp(-ls_s)
+        z_s = (y_s_ch[:, None, :, None] - mu_s[:, :, None, :]) * inv_sig[:, :, None, :]
+        lpk_s = -z_s - ls_s[:, :, None, :] - 2.0 * F.softplus(-z_s)
+        lp_y = torch.logsumexp(lsm_a[:, :, None, :] + lpk_s, dim=-1)
+        return lp_y + const_jac_ch[:, None, :]
 
     def _log_sigma_from_h1(
         self_c,
@@ -2333,9 +3171,16 @@ def make_multichan_composition(
         b_perp: torch.Tensor | None = None,
         precomputed_head: tuple[torch.Tensor, torch.Tensor] | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
+        e_d = e_gev_t.to(device=dev, dtype=torch.float64)
+        rh: RateHeadM2 | None = getattr(self_c, "rate_head", None)
+        if rh is not None and getattr(rh, "rate_mode", "s_head_residual") == "direct_log_sigma_over_e":
+            log_sig = torch.log(e_d.clamp_min(1e-12)) + rh.delta_log_sigma(
+                h1, e_d, b_perp=b_perp, precomputed_head=precomputed_head
+            )
+            return log_sig, torch.exp(log_sig)
+
         tbl = self_c.reactions[channel]
         mt = float(tbl.target_mass)
-        e_d = e_gev_t.to(device=dev, dtype=torch.float64)
         s = mt * mt + 2.0 * mt * e_d
         u = ((s - float(tbl.s_lo)) / float(tbl.s_hi - tbl.s_lo)).clamp(topo76.U_EPS, 1.0 - topo76.U_EPS)
         y_s = torch.log(u) - torch.log1p(-u)
@@ -2359,7 +3204,6 @@ def make_multichan_composition(
 
             lp_s = lp_y - torch.log(u) - torch.log1p(-u) - float(tbl.log_s_span)
             log_2mt_ps = lp_s + math.log(2.0 * mt)
-        rh: RateHeadM2 | None = getattr(self_c, "rate_head", None)
         if rh is not None:
             log_sig = log_2mt_ps + rh.delta_log_sigma(h1, e_d, b_perp=b_perp, precomputed_head=precomputed_head)
         else:
@@ -2443,6 +3287,13 @@ def make_multichan_composition(
         )
 
     model.prefix_h1 = MethodType(prefix_h1, model)
+    model.prefix_h1_multi = MethodType(prefix_h1_multi, model)
+    model.prefix_h1_channels_shared_z = MethodType(prefix_h1_channels_shared_z, model)
+    model._precompute_s_head_geom = MethodType(_precompute_s_head_geom, model)
+    model._s_head_log_2mt_ps_flat = MethodType(_s_head_log_2mt_ps_flat, model)
+    model._s_head_log_2mt_ps_2d = MethodType(_s_head_log_2mt_ps_2d, model)
+    model._s_head_log_2mt_ps_3d = MethodType(_s_head_log_2mt_ps_3d, model)
+    model._m2_native_rate_ops = True
     model._log_sigma_from_h1 = MethodType(_log_sigma_from_h1, model)
     model.predict_log_sigma_tot = MethodType(predict_log_sigma_tot, model)
     model.s_log_interval_mass = MethodType(s_log_interval_mass, model)
@@ -2476,6 +3327,11 @@ def make_multichan_composition(
         return out
 
     model.sample = MethodType(multi_canonical_sample, model)
+    dev_model = next(model.parameters()).device
+    if dev_model.type == "cuda":
+        from .fast_inference import install_fast_m2_c_sample
+
+        install_fast_m2_c_sample(model, unified_catalog, device=dev_model)
 
     # Override nll_rows to use targets_from_rows_multichan (handles Ar40, C12, O16, p, n uniformly!).
     def multi_nll_rows(self_c, rows: dict):
@@ -2577,6 +3433,9 @@ def make_multichan_composition(
         node_worlds: torch.Tensor | None = None,
         want_mds_cache: bool = False,
         eager: bool = False,
+        include_s_loss: bool = True,
+        c_prep: dict | None = None,
+        want_c_prep: bool = False,
     ):
         """Fast exact C scoring for one homogeneous channel microbatch.
 
@@ -2585,43 +3444,56 @@ def make_multichan_composition(
           - Mixed/free z' rows (zp_world == -1 with zp_free [B, 1, zdim])
           - Fused STerms node prefix evaluation (node_worlds [Lg]) inside the short bucket
           - Optional MDS prefix/mask cache reuse (zero duplicate LB.masks for MDS)
+          - Optional structural prep cache reuse (``c_prep``) for repeated z'/LoRA scoring
         """
         from zp import install as ZI
 
+        prep_cached = c_prep if c_prep is not None else rows.get("_c_prep")
         with model.reaction(channel) as tbl:
-            lists, n, mode, _ = targets_from_rows_multichan(rows, tbl)
-            init = topo76.init_features(rows)
-            for k in ("zp_world", "zp_dial", "zp_free", "zp_sfac"):
-                if k in rows:
-                    init[k] = rows[k]
-            B = lists.shape[0]
-            cls_i, m, X0 = model.initial(init)
-            s = init["s"].to(dev).double()
             s_lo_t, s_hi_t, log_span_t = s_tensors[channel]
             zm = model.__dict__["_zp_map"]
-            if "zp_world" in init:
-                p_z = ZI.pack(init, zm).to(dev)
+            if prep_cached is not None and prep_cached.get("channel") == channel:
+                cls_i = prep_cached["cls_i"]
+                m = prep_cached["m"]
+                s = prep_cached["s"]
+                n = prep_cached["n"]
+                mode = prep_cached["mode"]
+                allowed = prep_cached["allowed"]
+                live_T = prep_cached["live_T"]
+                mm = prep_cached["mm"]
+                feats = prep_cached["feats"]
+                x_tok = prep_cached["x_tok"]
+                y = prep_cached["y"]
+                B = int(n.shape[0])
+            else:
+                lists, n, mode, _ = targets_from_rows_multichan(rows, tbl)
+                init = topo76.init_features(rows)
+                B = lists.shape[0]
+                cls_i, m, X0 = model.initial(init)
+                s = init["s"].to(dev).double()
+                Xc, Mc, jl, sl, live, W, E = exact_topology._strict_prefix(model, lists, n, init, mass_prefix=mass_prefix)
+                Xc = X0[:, None] - (tbl.init_tensor[None, None] - Xc)
+                lists_p = F.pad(lists, (0, 1), value=-1)
+                T = int(n.max()) + 1
+                live_T = live[:, :T]
+                r_, t_ = live_T.nonzero(as_tuple=True)
+                with torch.no_grad():
+                    al, lcs = tbl.masks(jl[r_, t_], sl[r_, t_], Xc[r_, t_], Mc[r_, t_], W[r_], E[r_])
+                    allowed = torch.zeros(B, T, lb67.NTOK + 1, dtype=torch.bool, device=dev)
+                    allowed[r_, t_] = al
+                    lcs_f = torch.full((B, T), math.inf, dtype=torch.float64, device=dev)
+                    lcs_f[r_, t_] = lcs
+                    ar = torch.arange(B, device=dev)
+                    mm = tbl.mode_masks(Xc[ar, n], Mc[ar, n], W, E)
+                    p_fn = prep_mod if eager else prep_exec
+                    feats, x_tok, y = p_fn(Xc[:, :T], sl[:, :T], Mc[:, :T], W, lcs_f, X0, lists_p[:, :T], n)
+
+            if "zp_world" in rows:
+                p_z = ZI.pack(rows, zm).to(dev)
                 zc_v = model.zp_inj(ZI.z_of_payload(zm, p_z).to(model.cls.weight))
             else:
                 zc_v = torch.zeros(B, model.cls.embedding_dim, dtype=model.cls.weight.dtype, device=dev)
-            sfac = init["zp_sfac"].to(dev).double() if "zp_sfac" in init else torch.ones(B, dtype=torch.float64, device=dev)
-
-            Xc, Mc, jl, sl, live, W, E = exact_topology._strict_prefix(model, lists, n, init, mass_prefix=mass_prefix)
-            Xc = X0[:, None] - (tbl.init_tensor[None, None] - Xc)
-            lists_p = F.pad(lists, (0, 1), value=-1)
-            T = int(n.max()) + 1
-            live_T = live[:, :T]
-            r_, t_ = live_T.nonzero(as_tuple=True)
-            with torch.no_grad():
-                al, lcs = tbl.masks(jl[r_, t_], sl[r_, t_], Xc[r_, t_], Mc[r_, t_], W[r_], E[r_])
-                allowed = torch.zeros(B, T, lb67.NTOK + 1, dtype=torch.bool, device=dev)
-                allowed[r_, t_] = al
-                lcs_f = torch.full((B, T), math.inf, dtype=torch.float64, device=dev)
-                lcs_f[r_, t_] = lcs
-                ar = torch.arange(B, device=dev)
-                mm = tbl.mode_masks(Xc[ar, n], Mc[ar, n], W, E)
-                p_fn = prep_mod if eager else prep_exec
-                feats, x_tok, y = p_fn(Xc[:, :T], sl[:, :T], Mc[:, :T], W, lcs_f, X0, lists_p[:, :T], n)
+            sfac = rows["zp_sfac"].to(dev).double() if "zp_sfac" in rows else torch.ones(B, dtype=torch.float64, device=dev)
 
             node_prefix = None
             if node_worlds is not None and len(node_worlds) > 0 and B > 0:
@@ -2641,6 +3513,8 @@ def make_multichan_composition(
             nll, masked_truth, nll_s, nll_list, inside, ntok_v, nmode_v, lp, mode_ok = post_fn(
                 h, n, y, mode, allowed, live_T, mm, s, sfac, s_lo_t, s_hi_t, log_span_t
             )
+            if not include_s_loss:
+                nll = torch.where(masked_truth, torch.full_like(nll_list, math.inf), nll_list)
             info = dict(
                 masked_truth=masked_truth,
                 n=n,
@@ -2655,8 +3529,8 @@ def make_multichan_composition(
                 _hs_nodes=hs_nodes,
                 _h1=h[:, 1],
             )
-            if want_mds_cache:
-                info["_mds_c_cache"] = dict(
+            if want_mds_cache or want_c_prep:
+                prep_out = dict(
                     channel=channel,
                     cls_i=cls_i,
                     m=m,
@@ -2670,6 +3544,10 @@ def make_multichan_composition(
                     x_tok=x_tok,
                     y=y,
                 )
+                if want_mds_cache:
+                    info["_mds_c_cache"] = prep_out
+                if want_c_prep:
+                    info["_c_prep"] = prep_out
             return nll, info
 
     @torch.no_grad()
