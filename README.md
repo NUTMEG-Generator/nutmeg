@@ -94,7 +94,7 @@ Because NUTMEG learns a smooth, calibrated latent manifold paired with an exact 
 <details>
 <summary><strong>Slide 5 / 8 — Direct Adaptation to Real Experimental Data (MicroBooNE BNB)</strong></summary>
 
-Adapted directly to MicroBooNE $\mathrm{CC}0\pi N_p$ measurements (`arXiv:2609.40237`) and evaluated **blindly** on MicroBooNE's 93-bin CC-inclusive $0p/Np$ release (PRD 110, 013006), NUTMEG cuts joint $\chi^2 / \mathrm{ndf}$ from `148.9 / 93` (GENIE μB tune) to **`70.3 / 93`** with **`93.5%`** empirical coverage at the 90% confidence level.
+Jointly adapted on MicroBooNE $\mathrm{CC}0\pi N_p$ (`arXiv:2609.40237`) and 1D CC-inclusive (`arXiv:2402.19216`, `238` DoF) with Born consistency constraints and evaluated **blindly** on `520` DoF of MicroBooNE energy-transfer (`E_nu`, `E_avail`, `nu`) and 2D/3D multi-differential releases, NUTMEG cuts blind `520`-DoF $\chi^2 / \mathrm{ndf}$ from `985.7 / 520` (GENIE μB tune) to **`501.4 / 520`** (`0.96/ndf`, `75.2%` / `90.8%` empirical coverage) — and cuts full 14-block correlated $\chi^2 / \mathrm{ndf}$ (`621` DoF) from `1652.8 / 621` to **`628.5 / 621`** (`90.7%` coverage at 90% CL).
 
 <p align="center">
   <img src="assets/showcase/05_experimental_adaptation_microboone.png" width="96%" alt="Direct experimental adaptation on MicroBooNE">
@@ -105,7 +105,7 @@ Adapted directly to MicroBooNE $\mathrm{CC}0\pi N_p$ measurements (`arXiv:2609.4
 <details>
 <summary><strong>Slide 6 / 8 — Cross-Nucleus Transfer (Ar → CH) &amp; Out-of-Distribution Coverage</strong></summary>
 
-Propagates calibrated experimental + nuclear-model uncertainties blindly across nuclei and beamlines to real MINERvA and T2K hydrocarbon ($\mathrm{CH}$) data, and maintains nominal 68% / 90% frequentist coverage across completely unseen neutrino generators (GENIE HF-QEL, NEUT 5.9.2, NuWro 25.11.1).
+Evaluated **zero-shot** with no hydrocarbon data in the fit, the MicroBooNE ($^{40}\mathrm{Ar}$)-adapted model transfers directly across nuclei and beamlines onto real MINERvA LE and T2K ND280 $\mathrm{CH}$ measurements (mean $\chi^2 / \mathrm{ndf} = 0.94$ on MINERvA and $0.93$ on T2K with `69.7%` / `91.6%` and `75.0%` / `91.7%` empirical coverage and `0.94–1.00` absolute cross-section rate ratios), and maintains nominal 68% / 90% frequentist coverage across completely unseen neutrino generators (GENIE HF-QEL, NEUT 5.9.2, NuWro 25.11.1).
 
 <p align="center">
   <img src="assets/showcase/06_cross_experiment_transfer.png" width="96%" alt="Cross-nucleus transfer and out-of-distribution coverage">
@@ -213,6 +213,8 @@ nutmeg sample \
   --events 5000 \
   --out numu_ar40_events.h5
 ```
+
+See [`docs/h5_format.md`](docs/h5_format.md) for the complete HDF5 schema and [`examples/read_and_plot_h5.py`](examples/read_and_plot_h5.py) to inspect conservation residuals and plot generated events.
 
 Or from Python (see [`examples/quickstart_sample.py`](examples/quickstart_sample.py)):
 

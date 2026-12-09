@@ -5,16 +5,25 @@ from __future__ import annotations
 import contextlib
 import inspect
 import json
+import math
+import os
+import re
+import subprocess
+import sys
 import types
+from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Iterator, Optional
 
 import torch
+import torch.nn as nn
 
 DEFAULT_INFERENCE_CHUNK: int = 16384
 DEFAULT_A100_40GB_CHUNK: int = 32768
 DEFAULT_K_MAX_SLOTS: int = 450_000
+DEFAULT_CPU_K_MAX_SLOTS: int = 4096
+DEFAULT_CPU_BATCH_SIZE: int = 1024
 DEFAULT_SCORE_CHUNK: int = 2048
 DEFAULT_MAX_SCORE_SLOTS: int = 131_072
 DEFAULT_GEO_VRAM_RESERVE_GIB: float = 8.0
@@ -29,6 +38,177 @@ _PROFILE_PATH = (
 
 _FAST91_INSTALLED: bool = False
 _VM91_STRIDE: Optional[int] = None
+
+
+def _parse_cgroup_v2_cpu_max(raw: str) -> Optional[int]:
+    """Parse a cgroup v2 ``cpu.max`` line (``quota period``) into an integer core cap."""
+    parts = raw.strip().split()
+    if len(parts) < 2 or parts[0].lower() == "max":
+        return None
+    try:
+        quota = int(parts[0])
+        period = int(parts[1])
+    except ValueError:
+        return None
+    if quota <= 0 or period <= 0:
+        return None
+    return max(1, int(math.ceil(quota / period)))
+
+
+def _parse_cgroup_v1_quota(quota_raw: str, period_raw: str) -> Optional[int]:
+    """Parse cgroup v1 ``cpu.cfs_quota_us`` and ``cpu.cfs_period_us`` into a core cap."""
+    try:
+        quota = int(quota_raw.strip())
+        period = int(period_raw.strip())
+    except ValueError:
+        return None
+    if quota <= 0 or period <= 0:
+        return None
+    return max(1, int(math.ceil(quota / period)))
+
+
+@lru_cache(maxsize=1)
+def _linux_effective_cpu_count() -> int:
+    """Return the effective CPU budget respecting Linux affinity and cgroup v1/v2 quotas."""
+    limits: list[int] = []
+    if hasattr(os, "sched_getaffinity"):
+        try:
+            aff = len(os.sched_getaffinity(0))
+            if aff > 0:
+                limits.append(aff)
+        except OSError:
+            pass
+
+    proc_cgroups: list[str] = [""]
+    proc_cg_path = Path("/proc/self/cgroup")
+    if proc_cg_path.is_file():
+        try:
+            for line in proc_cg_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+                segs = line.split(":", 2)
+                if len(segs) == 3:
+                    sub = segs[2].strip().lstrip("/")
+                    if sub and sub not in proc_cgroups:
+                        proc_cgroups.append(sub)
+        except OSError:
+            pass
+
+    for sub in proc_cgroups:
+        base_v2 = Path("/sys/fs/cgroup") / sub if sub else Path("/sys/fs/cgroup")
+        cur_dir = base_v2
+        # Walk up to /sys/fs/cgroup so parent slice quotas are also honored
+        while True:
+            cpu_max = cur_dir / "cpu.max"
+            if cpu_max.is_file():
+                try:
+                    cap = _parse_cgroup_v2_cpu_max(cpu_max.read_text(encoding="utf-8"))
+                    if cap is not None:
+                        limits.append(cap)
+                except OSError:
+                    pass
+            if cur_dir == Path("/sys/fs/cgroup") or cur_dir.parent == cur_dir:
+                break
+            cur_dir = cur_dir.parent
+
+        base_v1 = Path("/sys/fs/cgroup/cpu") / sub if sub else Path("/sys/fs/cgroup/cpu")
+        cur_v1 = base_v1
+        while True:
+            q_file = cur_v1 / "cpu.cfs_quota_us"
+            p_file = cur_v1 / "cpu.cfs_period_us"
+            if q_file.is_file() and p_file.is_file():
+                try:
+                    cap_v1 = _parse_cgroup_v1_quota(
+                        q_file.read_text(encoding="utf-8"),
+                        p_file.read_text(encoding="utf-8"),
+                    )
+                    if cap_v1 is not None:
+                        limits.append(cap_v1)
+                except OSError:
+                    pass
+            if cur_v1 == Path("/sys/fs/cgroup/cpu") or cur_v1.parent == cur_v1:
+                break
+            cur_v1 = cur_v1.parent
+
+    if not limits:
+        return max(1, int(os.cpu_count() or 4))
+    return max(1, min(limits))
+
+
+def _parse_condor_job_ad_cpus(raw: str) -> Optional[int]:
+    """Parse ``Cpus`` or ``RequestCpus`` from an HTCondor ``.job.ad`` file."""
+    for key in ("Cpus", "RequestCpus"):
+        m = re.search(rf"^\s*{key}\s*=\s*\"?(\d+)\"?\s*(?:#.*)?$", raw, flags=re.MULTILINE)
+        if m:
+            val = int(m.group(1))
+            if val > 0:
+                return val
+    return None
+
+
+def _scheduler_cpu_limit() -> Optional[int]:
+    """Return the batch-scheduler slot CPU cap from HTCondor/Slurm/PBS/LSF metadata, if set."""
+    caps: list[int] = []
+    job_ad = os.environ.get("_CONDOR_JOB_AD", "").strip()
+    if job_ad:
+        job_ad_path = Path(job_ad)
+        if job_ad_path.is_file():
+            try:
+                cap = _parse_condor_job_ad_cpus(job_ad_path.read_text(encoding="utf-8", errors="ignore"))
+                if cap is not None:
+                    caps.append(cap)
+            except OSError:
+                pass
+    for var in ("SLURM_CPUS_PER_TASK", "PBS_NP", "LSB_DJOB_NUMPROC"):
+        raw = os.environ.get(var, "").strip()
+        if not raw:
+            continue
+        m = re.match(r"^(\d+)", raw)
+        if m:
+            val = int(m.group(1))
+            if val > 0:
+                caps.append(val)
+    return min(caps) if caps else None
+
+
+@lru_cache(maxsize=1)
+def _darwin_p_core_count() -> Optional[int]:
+    try:
+        out = subprocess.check_output(
+            ["sysctl", "-n", "hw.perflevel0.physicalcpu"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=1.0,
+        ).strip()
+        p_cores = int(out)
+        return p_cores if p_cores > 0 else None
+    except Exception:
+        return None
+
+
+def recommended_cpu_threads() -> int:
+    """Return an optimal intra-op CPU thread count respecting OMP/cgroup/scheduler/P-core limits."""
+    env_threads = os.environ.get("OMP_NUM_THREADS", "").strip()
+    if env_threads:
+        try:
+            return max(1, int(env_threads))
+        except ValueError:
+            pass
+    if sys.platform == "darwin":
+        p_cores = _darwin_p_core_count()
+        if p_cores is not None:
+            return p_cores
+    eff_cpus = _linux_effective_cpu_count() if sys.platform.startswith("linux") else int(os.cpu_count() or 4)
+    sched_cap = _scheduler_cpu_limit()
+    if sched_cap is not None:
+        eff_cpus = min(eff_cpus, sched_cap)
+    return max(1, min(eff_cpus, 8))
+
+
+def configure_cpu_inference_threads() -> int:
+    """Configure intra-op CPU threads for M2 inference, honoring OMP_NUM_THREADS and cgroups."""
+    target = recommended_cpu_threads()
+    if int(torch.get_num_threads()) != target:
+        torch.set_num_threads(target)
+    return int(torch.get_num_threads())
 
 
 def load_m2_multichan_inference_defaults(
@@ -366,15 +546,23 @@ def install_fast_m2_k_sample(
     fused_inverse_mode: str = DEFAULT_FUSED_INVERSE_MODE,
     allow_tf32: bool = True,
 ) -> None:
-    """Install fused inverse chart91 + strided VM sync (and optionally enable global TF32 on CUDA)."""
+    """Install fast inverse chart91 + strided VM sync for CUDA, CPU, or hybrid MPS."""
     global _FAST91_INSTALLED, _VM91_STRIDE
 
-    if device is not None and device.type != "cuda":
+    is_cuda = device is None or device.type == "cuda"
+    _, install_fused_inverse, install_vm_strided_sync = _import_fast_uq_modules()
+
+    if not is_cuda:
+        import chart91
+
+        chart91.select_inverse_implementation("reuse")
+        if _VM91_STRIDE != int(vm_sync_stride):
+            install_vm_strided_sync(int(vm_sync_stride))
+            _VM91_STRIDE = int(vm_sync_stride)
         return
 
     if allow_tf32:
         _enable_cuda_tf32(device)
-    _, install_fused_inverse, install_vm_strided_sync = _import_fast_uq_modules()
 
     if not _FAST91_INSTALLED:
         install_fused_inverse(fused_inverse_mode)
@@ -384,27 +572,11 @@ def install_fast_m2_k_sample(
         _VM91_STRIDE = int(vm_sync_stride)
 
 
-def install_fast_m2_c_sample(
-    c_model: torch.nn.Module,
-    unified_catalog: dict[str, Any],
-    *,
-    device: Optional[torch.device] = None,
-    allow_tf32_sampling: bool = True,
-) -> bool:
-    """Install cached compact fast composition sampling while preserving M2 canonicalization."""
-    if device is not None and device.type != "cuda":
-        return False
-    if getattr(c_model, "_m2_fast_c_sample_installed", False):
-        return False
-
+def _wrap_fast_c_canonical_sample(c_model: torch.nn.Module, unified_catalog: dict[str, Any], fast_sample, *, use_tf32_ctx: bool):
     from .kinematics import canonicalize_closure_slot
 
-    install_fast_c_sample, _, _ = _import_fast_uq_modules()
-    install_fast_c_sample(SimpleNamespace(c=c_model))
-    fast_sample = c_model.sample
-
     def fast_multi_canonical_sample(self_c, init, generator=None, free_s=False):
-        samp_ctx = tf32_sampling_ctx() if allow_tf32_sampling else contextlib.nullcontext()
+        samp_ctx = tf32_sampling_ctx() if use_tf32_ctx else contextlib.nullcontext()
         with samp_ctx:
             out = fast_sample(init, generator=generator, free_s=free_s)
         tbl = self_c.tables()
@@ -427,6 +599,373 @@ def install_fast_m2_c_sample(
 
     c_model.sample = types.MethodType(fast_multi_canonical_sample, c_model)
     c_model._m2_fast_c_sample_installed = True
+
+
+def install_fast_m2_c_sample(
+    c_model: torch.nn.Module,
+    unified_catalog: dict[str, Any],
+    *,
+    device: Optional[torch.device] = None,
+    allow_tf32_sampling: bool = True,
+) -> bool:
+    """Install cached compact fast composition sampling while preserving M2 canonicalization."""
+    if device is not None and device.type not in ("cuda", "cpu"):
+        return False
+    if getattr(c_model, "_m2_fast_c_sample_installed", False):
+        return False
+    tr = getattr(c_model, "tr", None)
+    if tr is None or not hasattr(tr, "layers"):
+        return False
+
+    install_fast_c_sample, _, _ = _import_fast_uq_modules()
+    install_fast_c_sample(SimpleNamespace(c=c_model))
+    fast_sample = c_model.sample
+    use_tf32 = bool(allow_tf32_sampling and (device is None or device.type == "cuda"))
+    _wrap_fast_c_canonical_sample(c_model, unified_catalog, fast_sample, use_tf32_ctx=use_tf32)
+    return True
+
+
+def install_mps_hybrid_inference(
+    c_model: torch.nn.Module,
+    k_model: Optional[torch.nn.Module],
+    unified_catalog: dict[str, Any],
+) -> bool:
+    """Run C and K neural networks on Apple Silicon MPS while keeping FP64 tables/closure on CPU."""
+    if not (hasattr(torch.backends, "mps") and torch.backends.mps.is_available()):
+        raise RuntimeError("MPS device requested, but torch.backends.mps.is_available() is False.")
+    if getattr(c_model, "_m2_mps_hybrid_installed", False):
+        return False
+
+    import math
+
+    import lb67
+    import torch.nn.functional as F
+
+    from .kinematics import canonicalize_closure_slot
+
+    mps = torch.device("mps")
+    cpu = torch.device("cpu")
+
+    # Move C sampling NN weights to MPS; keep completion tables, label_map, zp_inj, rate_head on CPU.
+    for name in ("cls", "role", "eos", "pos", "cond", "s_in", "feat", "tr", "norm", "head", "mode_head", "s_head"):
+        mod = getattr(c_model, name, None)
+        if mod is not None:
+            mod.to(mps)
+    for buf_name in ("init_cls", "causal"):
+        if hasattr(c_model, buf_name):
+            setattr(c_model, buf_name, getattr(c_model, buf_name).to(mps))
+
+    if getattr(c_model, "zp", False) and not getattr(c_model, "_m2_mps_zp_wrapped", False):
+        def mps_zp_call(self_c, init, fn, scoring=False):
+            from zp import install as ZI
+
+            zm = self_c.__dict__["_zp_map"]
+            if "zp_world" not in init:
+                return fn()
+            p = ZI.pack(init, zm).to(cpu)
+            zc = self_c.zp_inj(ZI.z_of_payload(zm, p).float()).to(mps)
+            saved = {kk: self_c.__dict__.get(kk) for kk in ("_zp_now", "_zp_sfac")}
+            self_c.__dict__["_zp_now"] = zc
+            self_c.__dict__["_zp_sfac"] = init["zp_sfac"].to(cpu).double() if (scoring and "zp_sfac" in init) else None
+            try:
+                return fn()
+            finally:
+                for kk, vv in saved.items():
+                    if vv is None:
+                        self_c.__dict__.pop(kk, None)
+                    else:
+                        self_c.__dict__[kk] = vv
+
+        c_model._zp_call = types.MethodType(mps_zp_call, c_model)
+        c_model._m2_mps_zp_wrapped = True
+
+    def _tr_layer_step(layer, x: torch.Tensor, kv: tuple[torch.Tensor, torch.Tensor] | None, *, is_causal: bool):
+        attn = layer.self_attn
+        B, T, d = x.shape
+        H = attn.num_heads
+        dh = d // H
+        h1 = layer.norm1(x)
+        qkv = F.linear(h1, attn.in_proj_weight, attn.in_proj_bias)
+        q, k_t, v = qkv.view(B, T, 3, H, dh).unbind(2)
+        q = q.transpose(1, 2)
+        k_t = k_t.transpose(1, 2)
+        v = v.transpose(1, 2)
+        if kv is not None:
+            k_t = torch.cat((kv[0], k_t), dim=2)
+            v = torch.cat((kv[1], v), dim=2)
+        a = F.scaled_dot_product_attention(q, k_t, v, is_causal=(is_causal and kv is None and T > 1))
+        a_out = attn.out_proj(a.transpose(1, 2).reshape(B, T, d))
+        x = x + a_out
+        x = x + layer.linear2(layer.activation(layer.linear1(layer.norm2(x))))
+        return x, (k_t, v)
+
+    def _tr_cached_forward(tr, norm, x: torch.Tensor, caches: list | None):
+        new_caches = []
+        if caches is None:
+            for layer in tr.layers:
+                x, kv = _tr_layer_step(layer, x, None, is_causal=True)
+                new_caches.append(kv)
+        else:
+            for layer, kv_prev in zip(tr.layers, caches):
+                x, kv = _tr_layer_step(layer, x, kv_prev, is_causal=True)
+                new_caches.append(kv)
+        return norm(x), new_caches
+
+    def _compact_caches(caches: list, keep_idx: torch.Tensor) -> list:
+        return [(k_t.index_select(0, keep_idx), v.index_select(0, keep_idx)) for k_t, v in caches]
+
+    @torch.no_grad()
+    def mps_c_sample_inner(self_c, init, generator=None, free_s=False):
+        if free_s:
+            raise ValueError("Hybrid MPS C sampler supports fixed-s sampling (free_s=False) only.")
+        LB = self_c.tables()
+        init_cpu = {kk: vv.to(cpu) for kk, vv in init.items()}
+        cls_i_cpu, m_cpu, X0_cpu = self_c.initial(init_cpu)
+        B = len(cls_i_cpu)
+        zc = self_c.__dict__.get("_zp_now")
+        zc_mps = zc.to(mps) if zc is not None else None
+
+        pos_weight = self_c.pos.weight
+        role0 = self_c.role.weight[0]
+        role1 = self_c.role.weight[1]
+        eos_emb = self_c.eos.weight[0]
+
+        cls_i_mps = cls_i_cpu.to(mps)
+        s_cpu = init_cpu["s"].double()
+        W_cpu = init_cpu["W"].double()
+        E_cpu = LB.energy(W_cpu)
+
+        cf_cpu = self_c.cond_features(s_cpu, m_cpu[:, 0], m_cpu[:, 1])
+        cf_mps = cf_cpu.to(mps)
+        e_mps = self_c.cls(cls_i_mps) + role0
+        prefix_mps = torch.cat((e_mps, self_c.s_in(cf_mps)[:, None]), dim=1)
+        if zc_mps is not None:
+            prefix_mps = prefix_mps + zc_mps[:, None].to(prefix_mps.dtype)
+        cond_a = self_c.cond(cf_mps)
+
+        alive = torch.arange(B, device=cpu, dtype=torch.long)
+        X_a = X0_cpu.clone()
+        X0_a = X0_cpu
+        M_a = torch.zeros(B, dtype=torch.float64, device=cpu)
+        W_a = W_cpu
+        E_a = E_cpu
+        jl_a = torch.zeros(B, dtype=torch.long, device=cpu)
+        sl_a = torch.full((B,), lb67.S_MAX, dtype=torch.long, device=cpu)
+
+        done = torch.zeros(B, dtype=torch.bool, device=cpu)
+        dead = torch.zeros(B, dtype=torch.bool, device=cpu)
+        n_out = torch.zeros(B, dtype=torch.long, device=cpu)
+        lists = torch.full((B, lb67.S_MAX), -1, dtype=torch.long, device=cpu)
+        lq = torch.zeros(B, dtype=torch.float64, device=cpu)
+        X_fin = X0_cpu.clone()
+        M_fin = torch.zeros(B, dtype=torch.float64, device=cpu)
+        h_mode_mps = torch.zeros(B, prefix_mps.shape[2], dtype=torch.float32, device=mps)
+        lps = None
+        caches = None
+        prev_y_a = None
+        part_mps = LB.part.to(mps)
+
+        for t in range(lb67.S_MAX + 1):
+            n_act = int(alive.numel())
+            if n_act == 0:
+                break
+            al_cpu, lcs_cpu = LB.masks(jl_a, sl_a, X_a, M_a, W_a, E_a)
+            feat_mps = self_c.state_features(X_a, sl_a, M_a, W_a, lcs_cpu, X0_a).to(mps)
+            feat_proj = self_c.feat(feat_mps)
+            if t == 0:
+                x_in = prefix_mps + pos_weight[None, :3]
+                x_in[:, 2] = x_in[:, 2] + cond_a + feat_proj
+                h_out, caches = _tr_cached_forward(self_c.tr, self_c.norm, x_in, None)
+                s_head_cpu = self_c.s_head(h_out[:, 1]).float().cpu().double()
+                h_step = h_out[:, 2]
+            else:
+                cl = part_mps[prev_y_a]
+                et = self_c.cls(cl) + role1
+                x_step = et + pos_weight[2 + t] + cond_a + feat_proj
+                h_out, caches = _tr_cached_forward(self_c.tr, self_c.norm, x_step[:, None, :], caches)
+                h_step = h_out[:, 0]
+
+            lg_cpu = self_c.head(h_step).float().cpu()
+            if t == 0:
+                y_s, u_s, _ = self_c.chart(s_cpu)
+                n_mix = s_head_cpu.shape[-1] // 3
+                a_s, mu_s, ls_s = s_head_cpu.split(n_mix, -1)
+                ls_s = ls_s.clamp(-10.0, 4.0)
+                z_s = (y_s[:, None] - mu_s) * torch.exp(-ls_s)
+                lpk_s = -z_s - ls_s - 2 * F.softplus(-z_s)
+                lp_y = torch.logsumexp(torch.log_softmax(a_s, -1) + lpk_s, -1)
+                lps = lp_y - torch.log(u_s) - torch.log1p(-u_s) - math.log(self_c.s_hi - self_c.s_lo)
+
+            lg = lg_cpu.masked_fill(~al_cpu, float("-inf"))
+            has_any = al_cpu.any(1)
+            nd = ~has_any
+            pr = torch.softmax(torch.where(has_any[:, None], lg, torch.zeros_like(lg)), -1)
+            y = torch.multinomial(pr, 1, generator=generator)[:, 0]
+            y = torch.where(~nd, y, torch.full_like(y, lb67.EOS))
+            step_lp = torch.where(
+                ~nd,
+                torch.log_softmax(lg, -1).gather(1, y[:, None])[:, 0].double(),
+                torch.zeros(n_act, dtype=torch.float64, device=cpu),
+            )
+            lq.index_add_(0, alive, step_lp)
+            if bool(nd.any()):
+                dead[alive[nd]] = True
+
+            fin = y == lb67.EOS
+            go = ~fin
+            if bool(fin.any()):
+                fin_local = fin.nonzero().flatten()
+                fin_orig = alive[fin_local]
+                done[fin_orig] = True
+                X_fin[fin_orig] = X_a[fin_local]
+                M_fin[fin_orig] = M_a[fin_local]
+                fin_local_mps = fin_local.to(mps)
+                x_eos = (
+                    eos_emb[None, :]
+                    + role1
+                    + pos_weight[3 + t]
+                    + cond_a[fin_local_mps]
+                    + feat_proj[fin_local_mps]
+                )
+                fin_caches = _compact_caches(caches, fin_local_mps)
+                h_eos_out, _ = _tr_cached_forward(self_c.tr, self_c.norm, x_eos[:, None, :], fin_caches)
+                h_mode_mps[fin_orig.to(mps)] = h_eos_out[:, 0].float()
+
+            if not bool(go.any()):
+                alive = alive[:0]
+                break
+
+            go_local = go.nonzero().flatten()
+            go_orig = alive[go_local]
+            yc = y[go_local]
+            lists[go_orig, t] = yc
+            n_out[go_orig] = t + 1
+            alive = go_orig
+            X_a = X_a[go_local] - LB.qtok[yc]
+            X0_a = X0_a[go_local]
+            M_a = M_a[go_local] + LB.mtok[yc]
+            W_a = W_a[go_local]
+            E_a = E_a[go_local]
+            jl_a = yc
+            sl_a = sl_a[go_local] - 1
+            go_local_mps = go_local.to(mps)
+            cond_a = cond_a[go_local_mps]
+            caches = _compact_caches(caches, go_local_mps)
+            prev_y_a = yc.to(mps)
+
+        dead |= ~done
+        if int(alive.numel()):
+            X_fin[alive] = X_a
+            M_fin[alive] = M_a
+
+        ar = torch.arange(B, device=cpu)
+        mm = LB.mode_masks(X_fin, M_fin, W_cpu, E_cpu)
+        ml_cpu = self_c.mode_head(h_mode_mps).float().cpu()
+        ml = ml_cpu.masked_fill(~mm, float("-inf"))
+        has_mm = mm.any(1)
+        dead |= ~has_mm
+        pm = torch.softmax(torch.where(has_mm[:, None], ml, torch.zeros_like(ml)), -1)
+        mode = torch.multinomial(pm, 1, generator=generator)[:, 0]
+        lq = lq + torch.where(
+            has_mm,
+            torch.log_softmax(ml, -1).gather(1, mode[:, None])[:, 0].double(),
+            torch.zeros_like(lq),
+        )
+        rem = LB.remnant(X_fin)
+        dead |= rem < 0
+        classes = torch.full((B, lb67.S_MAX + 1), -1, dtype=torch.long, device=cpu)
+        live = torch.arange(lb67.S_MAX, device=cpu)[None] < n_out[:, None]
+        classes[:, : lb67.S_MAX] = torch.where(live, LB.part[lists.clamp_min(0)], torch.full_like(lists, -1))
+        out = dict(mode=mode, dead=dead, tokens=lists, X=X_fin, M=M_fin, lq=lq, s=s_cpu, W=W_cpu, lq_s=lps)
+        if LB.free:
+            out.update(classes=classes, n=n_out)
+        else:
+            classes[ar, n_out] = rem
+            out.update(classes=classes, n=n_out + 1)
+
+        cls = out["classes"]
+        n = out["n"].clone()
+        B_, M_ = cls.shape
+        if B_ > 0 and M_ > 0:
+            ar_ = torch.arange(B_, device=cpu)
+            if not LB.free and LB.allow_null_residual:
+                has_pos = n > 0
+                last_pos = (n - 1).clamp_min(0).clamp_max(M_ - 1)
+                is_null = has_pos & (cls[ar_, last_pos] == 0)
+                n = torch.where(is_null, (n - 1).clamp_min(0), n)
+            sm = torch.arange(M_, device=cpu)[None] < n[:, None]
+            cls_clean = torch.where(sm, cls.clamp_min(0), torch.zeros_like(cls))
+            cls_canon, _ = canonicalize_closure_slot(cls_clean, sm, unified_catalog)
+            out["classes"] = torch.where(sm, cls_canon, torch.full_like(cls_canon, -1))
+            out["n"] = n
+        return out
+
+    def mps_c_sample(self_c, init, *a, **kw):
+        if getattr(self_c, "zp", False):
+            return self_c._zp_call(init, lambda: mps_c_sample_inner(self_c, init, *a, **kw), scoring=False)
+        return mps_c_sample_inner(self_c, init, *a, **kw)
+
+    c_model.sample = types.MethodType(mps_c_sample, c_model)
+    c_model._m2_fast_c_sample_installed = True
+    c_model._m2_mps_hybrid_installed = True
+
+    if k_model is not None and not getattr(k_model, "_m2_mps_hybrid_installed", False):
+        def _bridge_mod(mod: nn.Module):
+            mod.to(mps)
+            orig_fwd = mod.forward
+
+            def bridged_fwd(*args, **kwargs):
+                m_args = tuple(a.to(mps) if torch.is_tensor(a) else a for a in args)
+                m_kw = {kk: (vv.to(mps) if torch.is_tensor(vv) else vv) for kk, vv in kwargs.items()}
+                res = orig_fwd(*m_args, **m_kw)
+                if torch.is_tensor(res):
+                    return res.float().cpu() if res.is_floating_point() else res.cpu()
+                if isinstance(res, tuple):
+                    return tuple(
+                        (x.float().cpu() if x.is_floating_point() else x.cpu()) if torch.is_tensor(x) else x
+                        for x in res
+                    )
+                return res
+
+            mod.forward = bridged_fwd
+
+        trunk = getattr(k_model, "gru", None)
+        if trunk is not None:
+            trunk.to(mps)
+            orig_trunk_fwd = trunk.forward
+
+            def bridged_trunk_fwd(x, hx=None, mem=None, mem_mask=None):
+                g, new_hx = orig_trunk_fwd(
+                    x.to(mps),
+                    hx=hx,
+                    mem=None if mem is None else mem.to(mps),
+                    mem_mask=None if mem_mask is None else mem_mask.to(mps),
+                )
+                return g.float().cpu(), new_hx
+
+            trunk.forward = bridged_trunk_fwd
+
+        for name, mod in k_model.named_children():
+            if name in ("encoder", "gru", "step", "role", "zp_map", "zp_inj"):
+                continue
+            if name in ("xi_head", "q_head", "qout_head", "xs_head") and hasattr(mod, "mlp"):
+                _bridge_mod(mod.mlp)
+            elif name == "ch63":
+                mod.to(mps)
+
+                def ch63_bridged(feat, _mod=mod):
+                    h = _mod.trunk(feat.to(mps))
+                    out = _mod.species(h)
+                    if _mod.n_extra:
+                        out = torch.cat((out, _mod.extra(h)), -1)
+                    return out.float().cpu().double()
+
+                mod.forward = ch63_bridged
+            else:
+                _bridge_mod(mod)
+
+        k_model._m2_mps_hybrid_installed = True
+
     return True
 
 
@@ -435,34 +974,43 @@ def enable_m2_multichan_fast_inference(
     unified_catalog: Optional[dict[str, Any]] = None,
     *,
     device: Optional[torch.device] = None,
+    k_model: Optional[torch.nn.Module] = None,
     vm_sync_stride: int = DEFAULT_VM_SYNC_STRIDE,
     fused_inverse_mode: str = DEFAULT_FUSED_INVERSE_MODE,
     allow_tf32: bool = True,
     allow_tf32_sampling: bool = True,
 ) -> dict[str, Any]:
-    """Enable the standard fast M2 multi-channel C+K inference stack on CUDA."""
+    """Enable the standard fast M2 multi-channel C+K inference stack (CUDA, CPU, or hybrid MPS)."""
+    dev = torch.device(device) if device is not None else None
     install_fast_m2_k_sample(
-        device=device,
+        device=dev,
         vm_sync_stride=vm_sync_stride,
         fused_inverse_mode=fused_inverse_mode,
         allow_tf32=allow_tf32,
     )
     c_installed = False
-    if c_model is not None and unified_catalog is not None:
-        c_installed = install_fast_m2_c_sample(
-            c_model,
-            unified_catalog,
-            device=device,
-            allow_tf32_sampling=allow_tf32_sampling,
-        )
+    if dev is not None and dev.type == "mps":
+        if c_model is not None and unified_catalog is not None:
+            c_installed = install_mps_hybrid_inference(c_model, k_model, unified_catalog)
+    else:
+        if dev is not None and dev.type == "cpu":
+            configure_cpu_inference_threads()
+        if c_model is not None and unified_catalog is not None:
+            c_installed = install_fast_m2_c_sample(
+                c_model,
+                unified_catalog,
+                device=dev,
+                allow_tf32_sampling=allow_tf32_sampling,
+            )
     return {
         "c_fast_sample": bool(getattr(c_model, "_m2_fast_c_sample_installed", c_installed))
         if c_model is not None
         else False,
+        "mps_hybrid": bool(getattr(c_model, "_m2_mps_hybrid_installed", False)) if c_model is not None else False,
         "fast91": _FAST91_INSTALLED,
         "vm_sync_stride": _VM91_STRIDE,
         "tf32": bool(torch.cuda.is_available() and torch.backends.cuda.matmul.allow_tf32),
-        "tf32_sampling_scoped": bool(allow_tf32_sampling),
+        "tf32_sampling_scoped": bool(allow_tf32_sampling and (dev is None or dev.type == "cuda")),
     }
 
 
@@ -513,6 +1061,8 @@ def fast_score_channel_cached(
 
 __all__ = [
     "DEFAULT_A100_40GB_CHUNK",
+    "DEFAULT_CPU_BATCH_SIZE",
+    "DEFAULT_CPU_K_MAX_SLOTS",
     "DEFAULT_FUSED_INVERSE_MODE",
     "DEFAULT_GEO_VRAM_RESERVE_GIB",
     "DEFAULT_INFERENCE_CHUNK",
@@ -520,6 +1070,7 @@ __all__ = [
     "DEFAULT_MAX_SCORE_SLOTS",
     "DEFAULT_SCORE_CHUNK",
     "DEFAULT_VM_SYNC_STRIDE",
+    "configure_cpu_inference_threads",
     "cuda_tf32_ctx",
     "enable_m2_multichan_fast_inference",
     "ensure_geo_chunk_on_device",
@@ -527,10 +1078,12 @@ __all__ = [
     "fast_score_channel_cached",
     "install_fast_m2_c_sample",
     "install_fast_m2_k_sample",
+    "install_mps_hybrid_inference",
     "load_m2_multichan_inference_defaults",
     "maybe_move_geo_chunk_to_device",
     "pad_slot_dim",
     "partition_sorted_k_buckets",
+    "recommended_cpu_threads",
     "sample_k_bucketed_multichan",
     "take_geo_chunks_up_to_events",
     "tf32_sampling_ctx",

@@ -100,6 +100,8 @@ def test_hf_repo_id_detection(tmp_path):
     [
         ["check-defaults", "m2-train", "--tier", "exact"],
         ["check-defaults", "uq", "eval", "--print-profile"],
+        ["check-defaults", "uq", "solver", "--print-profile"],
+        ["check-defaults", "uq", "--help"],
     ],
 )
 def test_cli_check_defaults_works_outside_repo_cwd(tmp_path, cmd_args: list[str]):

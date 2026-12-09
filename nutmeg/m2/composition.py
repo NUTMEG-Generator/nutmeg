@@ -393,12 +393,136 @@ class MultiChannelTables:
             c_ok = torch.where(is_null, torch.zeros_like(c_ok), c_ok)
         return torch.stack((g_ok, c_ok), dim=-1)
 
-    def _eager_completion_and_closed(self, last, budget, X, M, W, E, chunk: int = 512):
+    def _finish_eager_with_particle(self, particle, fits, M, W, E):
+        unique_e, eid = torch.unique(E.contiguous().view(torch.int64), return_inverse=True)
+        ue = unique_e.view(torch.float64)
+        min_rem = self.minimum_remnant_mass(ue)[eid]
+        cost = torch.where(fits, particle + min_rem, torch.full_like(particle, float("inf")))
+        least = cost.min(dim=1).values
+
+        if M is None:
+            return None, least
+
+        ordinary = M + least < W
+        if not self.joint_support:
+            return ordinary, least
+
+        if self.free:
+            possible = (M[:, None] + particle) < W[:, None]
+            closed = (fits & possible).any(dim=1)
+            return ordinary & closed, least
+
+        if not bool(ordinary.any()):
+            return ordinary, least
+
+        ord_idx = ordinary.nonzero(as_tuple=False).flatten()
+        p_o = particle[ord_idx]
+        f_o = fits[ord_idx]
+        M_o = M[ord_idx]
+        W_o = W[ord_idx]
+        E_o = E[ord_idx]
+        eid_o = eid[ord_idx]
+
+        lower = self.continuum_floor(self.nucCls[None], ue[:, None])[eid_o]
+        gt = self._iso_ref[None, :]
+        g_allow = self._iso_ground[None, :]
+        floor_e = self._iso_lab_floor[None, :]
+        lab = (E_o + self.target_mass)[:, None]
+        w_col = W_o[:, None]
+        gamma = lab / w_col
+        beta_gamma = E_o[:, None] / w_col
+        v = M_o[:, None] + p_o
+        v2 = v * v
+        w2 = w_col * w_col
+        denom = 2.0 * w_col
+        ev_g = (w2 + v2 - gt * gt) / denom
+        ev_c_max = (w2 + v2 - lower * lower) / denom
+        ev_c = torch.minimum(ev_c_max, gamma * v)
+        pg = (ev_g * ev_g - v2).clamp_min(0.0).sqrt()
+        pc = (ev_c * ev_c - v2).clamp_min(0.0).sqrt()
+        margin_g = lab - gamma * ev_g + beta_gamma * pg - floor_e
+        margin_c = lab - gamma * ev_c + beta_gamma * pc - floor_e
+        ground = g_allow & (v + gt < w_col) & (margin_g >= 0.0)
+        continuum = (v + lower < w_col) & (margin_c >= 0.0)
+        possible = ground | continuum
+        if self.allow_null_residual:
+            possible[:, 0] = v[:, 0] < W_o
+        closed_o = (f_o & possible).any(dim=1)
+        out = ordinary.clone()
+        out[ord_idx] = closed_o
+        return out, least
+
+    def _eager_completion_and_closed(self, last, budget, X, M, W, E, chunk: int = 2048):
         """Reference eager exact masks/completion for CPU and parity verification."""
         n = len(X)
         if n == 0:
             return torch.empty(0, dtype=torch.bool, device=self.dev), E.new_empty(0)
         if self.two_level is not None:
+            x_l = X.long()
+            l_l = last.long()
+            b_l = budget.long()
+            in_pack_range = bool(
+                (l_l >= 0).all()
+                & (l_l < 256).all()
+                & (b_l >= 0).all()
+                & (b_l < 256).all()
+                & (x_l >= -512).all()
+                & (x_l < 512).all()
+            )
+            if in_pack_range:
+                packed = (
+                    (l_l << 48)
+                    | (b_l << 40)
+                    | ((x_l[:, 0] + 512) << 30)
+                    | ((x_l[:, 1] + 512) << 20)
+                    | ((x_l[:, 2] + 512) << 10)
+                    | (x_l[:, 3] + 512)
+                )
+                uniq_p, inv = torch.unique(packed, return_inverse=True)
+                u_last = (uniq_p >> 48) & 0xFF
+                u_budget = (uniq_p >> 40) & 0xFF
+                u_eq = ((uniq_p >> 30) & 0x3FF) - 512
+                u_eb = ((uniq_p >> 20) & 0x3FF) - 512
+                u_ele = ((uniq_p >> 10) & 0x3FF) - 512
+                u_elm = (uniq_p & 0x3FF) - 512
+            else:
+                keys_6 = torch.cat((l_l[:, None], b_l[:, None], x_l), dim=1)
+                uniq_k, inv = torch.unique(keys_6, dim=0, return_inverse=True)
+                u_last, u_budget = uniq_k[:, 0], uniq_k[:, 1]
+                u_eq, u_eb, u_ele, u_elm = uniq_k[:, 2], uniq_k[:, 3], uniq_k[:, 4], uniq_k[:, 5]
+
+            dq_u = u_eq[:, None] - self.nucZ[None, :]
+            db_u = u_eb[:, None] - self.nucA[None, :]
+            y_bqll = torch.stack(
+                (db_u, dq_u, u_ele[:, None].expand_as(db_u), u_elm[:, None].expand_as(db_u)),
+                dim=-1,
+            )
+            particle_u = self.two_level.value(
+                u_last[:, None].expand_as(db_u),
+                u_budget[:, None].expand_as(db_u),
+                y_bqll,
+            )
+            fits_u = torch.isfinite(particle_u)
+
+            if n > chunk:
+                res_parts, least_parts = [], []
+                for s0 in range(0, n, chunk):
+                    s1 = min(s0 + chunk, n)
+                    inv_c = inv[s0:s1]
+                    r_p, l_p = self._finish_eager_with_particle(
+                        particle_u[inv_c],
+                        fits_u[inv_c],
+                        None if M is None else M[s0:s1],
+                        None if W is None else W[s0:s1],
+                        E[s0:s1],
+                    )
+                    if r_p is not None:
+                        res_parts.append(r_p)
+                    least_parts.append(l_p)
+                return (torch.cat(res_parts) if res_parts else None), torch.cat(least_parts)
+
+            return self._finish_eager_with_particle(particle_u[inv], fits_u[inv], M, W, E)
+        else:
             if n > chunk:
                 res_parts, least_parts = [], []
                 for s0 in range(0, n, chunk):
@@ -416,20 +540,6 @@ class MultiChannelTables:
                         res_parts.append(r_p)
                     least_parts.append(l_p)
                 return (torch.cat(res_parts) if res_parts else None), torch.cat(least_parts)
-            eq = X[:, 0:1].long()
-            eb = X[:, 1:2].long()
-            ele = X[:, 2:3].long()
-            elm = X[:, 3:4].long()
-            dq = eq - self.nucZ[None, :]
-            db = eb - self.nucA[None, :]
-            y_bqll = torch.stack((db, dq, ele.expand_as(db), elm.expand_as(db)), dim=-1)
-            particle = self.two_level.value(
-                last.long()[:, None].expand_as(db),
-                budget.long()[:, None].expand_as(db),
-                y_bqll,
-            )
-            fits = torch.isfinite(particle)
-        else:
             packed = ((last.long() << 48) | (budget.long() << 32) | ((X[:, 2] + 32768) << 16) | (X[:, 3] + 32768))
             keys, inv = torch.unique(packed, return_inverse=True)
             grids = torch.stack(
@@ -454,51 +564,7 @@ class MultiChannelTables:
             particle = torch.where(
                 fits, grids[inv[:, None], db_cl, dq_cl], torch.full_like(dq, float("inf"), dtype=torch.float64)
             )
-
-        unique_e, eid = torch.unique(E.contiguous().view(torch.int64), return_inverse=True)
-        ue = unique_e.view(torch.float64)
-        min_rem = self.minimum_remnant_mass(ue)[eid]
-        cost = torch.where(fits, particle + min_rem, torch.full_like(particle, float("inf")))
-        least = cost.min(dim=1).values
-
-        if M is None:
-            return None, least
-
-        ordinary = M + least < W
-        if not self.joint_support:
-            return ordinary, least
-
-        if self.free:
-            possible = (M[:, None] + particle) < W[:, None]
-            closed = (fits & possible).any(dim=1)
-            return ordinary & closed, least
-
-        lower = self.continuum_floor(self.nucCls[None], ue[:, None])[eid]
-        gt = self._iso_ref[None, :]
-        g_allow = self._iso_ground[None, :]
-        floor_e = self._iso_lab_floor[None, :]
-        lab = (E + self.target_mass)[:, None]
-        w_col = W[:, None]
-        gamma = lab / w_col
-        beta_gamma = E[:, None] / w_col
-        v = M[:, None] + particle
-        v2 = v * v
-        w2 = w_col * w_col
-        denom = 2.0 * w_col
-        ev_g = (w2 + v2 - gt * gt) / denom
-        ev_c_max = (w2 + v2 - lower * lower) / denom
-        ev_c = torch.minimum(ev_c_max, gamma * v)
-        pg = (ev_g * ev_g - v2).clamp_min(0.0).sqrt()
-        pc = (ev_c * ev_c - v2).clamp_min(0.0).sqrt()
-        margin_g = lab - gamma * ev_g + beta_gamma * pg - floor_e
-        margin_c = lab - gamma * ev_c + beta_gamma * pc - floor_e
-        ground = g_allow & (v + gt < w_col) & (margin_g >= 0.0)
-        continuum = (v + lower < w_col) & (margin_c >= 0.0)
-        possible = ground | continuum
-        if self.allow_null_residual:
-            possible[:, 0] = v[:, 0] < W
-        closed = (fits & possible).any(dim=1)
-        return ordinary & closed, least
+            return self._finish_eager_with_particle(particle, fits, M, W, E)
 
     def completion(self, last, budget, X, E):
         _, least = self._eager_completion_and_closed(last, budget, X, None, None, E)
@@ -507,6 +573,8 @@ class MultiChannelTables:
     def masks(self, last, budget, X, M, W, E, chunk=1024):
         tokens = torch.arange(len(self.part), device=self.dev)
         allowed = (tokens[None] >= last[:, None]) & (budget[:, None] >= 1)
+        if len(last) > 0:
+            allowed = allowed & ((M[:, None] + self.mtok[None, :]) < W[:, None])
         row, tok = allowed.nonzero(as_tuple=True)
         if len(row):
             nx = X[row] - self.qtok[tok]

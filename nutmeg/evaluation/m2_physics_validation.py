@@ -92,9 +92,18 @@ def sample_multichan_chunk(
     from eval24 import to_lab
     from night_draws.support import signed_mass_margin
 
-    from nutmeg.m2.fast_inference import pad_slot_dim, partition_sorted_k_buckets
+    from nutmeg.m2.fast_inference import (
+        configure_cpu_inference_threads,
+        pad_slot_dim,
+        partition_sorted_k_buckets,
+    )
     from nutmeg.m2.kinematics import pack_k_encoded, set_lepton_chart
     from nutmeg.m2.trainer import _to_device
+
+    if device.type == "mps":
+        device = torch.device("cpu")
+    if device.type == "cpu":
+        configure_cpu_inference_threads()
 
     rows_d = _to_device(rows_cpu, device)
     B = int(len(rows_d["W"]))
@@ -943,7 +952,7 @@ def main(argv: list[str] | None = None):
     network.eval()
     k._val59 = True
     k.cmp_eps = 0.0
-    enable_m2_multichan_fast_inference(c, ucat, device=device)
+    enable_m2_multichan_fast_inference(c, ucat, device=device, k_model=k)
 
     import bld65
     import fastsc as FS

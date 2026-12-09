@@ -449,6 +449,7 @@ def ensure_m2_standalone_env() -> None:
         "SC_C_SERIAL_PREFIX91": "1",
         "SC_C_FLATGRAD91": "1",
         "LB67_CACHE": lb67_cache,
+        "M2_TWO_LEVEL_CACHE_DIR": str(cache_dir),
     }
     for key, val in defaults.items():
         os.environ.setdefault(key, val)

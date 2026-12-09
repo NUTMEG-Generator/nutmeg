@@ -1,8 +1,10 @@
 """Physical reaction channels, target metadata, and unified open nuclear catalog."""
 from __future__ import annotations
 
+import hashlib
 import json
 import math
+import os
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -440,13 +442,31 @@ def build_unified_open_catalog(*, force_rebuild: bool = False) -> dict:
     if _UNIFIED_CATALOG_CACHE is not None and not force_rebuild:
         return _UNIFIED_CATALOG_CACHE
 
-    from .kinematics import ensure_m2_standalone_env
+    from .kinematics import _standalone_cache_dir, ensure_m2_standalone_env
 
     ensure_m2_standalone_env()
 
+    import lb65
+    from open_remnant91 import catalog as orc
+
+    # Ensure lb65.PARTICLE_Q registers nu_e (12) cleanly.
+    lb65.PARTICLE_Q.setdefault(12, (0, 0, 1, 0))
+
     stock_cat_path = Path(__file__).resolve().parent / "reference" / "stock_open_catalog_v1.json"
+    disk_cache: Path | None = None
     if stock_cat_path.is_file():
-        stock_data = json.loads(stock_cat_path.read_text(encoding="utf-8"))
+        raw_bytes = stock_cat_path.read_bytes()
+        sig = hashlib.sha256(raw_bytes).hexdigest()[:16]
+        disk_cache = _standalone_cache_dir() / f"nutmeg_unified_open_catalog_v1_{sig}.pt"
+        if not force_rebuild and disk_cache.is_file():
+            try:
+                out = torch.load(disk_cache, map_location="cpu", weights_only=False)
+                if isinstance(out, dict) and "closure_rank" in out and "nue_class" in out:
+                    _UNIFIED_CATALOG_CACHE = out
+                    return out
+            except Exception:
+                pass
+        stock_data = json.loads(raw_bytes.decode("utf-8"))
         mapping = {
             "pdg": torch.tensor(stock_data["pdg"], dtype=torch.long),
             "reference_mass": torch.tensor(stock_data["reference_mass"], dtype=torch.float64),
@@ -456,11 +476,6 @@ def build_unified_open_catalog(*, force_rebuild: bool = False) -> dict:
 
         base = _ar().env("cpu")["m"].catalog
         mapping = {"pdg": base.pdg.detach().cpu(), "reference_mass": base.reference_mass.detach().cpu()}
-    import lb65
-    from open_remnant91 import catalog as orc
-
-    # Ensure lb65.PARTICLE_Q registers nu_e (12) cleanly.
-    lb65.PARTICLE_Q.setdefault(12, (0, 0, 1, 0))
 
     orig_count = len(orc.build_catalog(mapping, lb65.PARTICLE_Q).pdg)
     original_reach = orc.reachable_identities
@@ -483,5 +498,12 @@ def build_unified_open_catalog(*, force_rebuild: bool = False) -> dict:
     out["argon_open_count"] = orig_count
     out["nue_class"] = int(len(out["pdg"]) - 1)
     out["closure_rank"] = compute_closure_rank(out["pdg"], out["ref"], out["nuc"])
+    if disk_cache is not None:
+        try:
+            tmp = disk_cache.with_suffix(f".pt.tmp{os.getpid()}")
+            torch.save(out, tmp)
+            os.replace(tmp, disk_cache)
+        except OSError:
+            pass
     _UNIFIED_CATALOG_CACHE = out
     return out

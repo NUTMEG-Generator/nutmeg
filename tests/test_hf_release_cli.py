@@ -625,3 +625,160 @@ assert np.linalg.eigvalsh(res.cov_tot).min() > 0.0
         check=False,
     )
     assert proc.returncode == 0, f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+
+
+def test_configure_hf_proxy_defaults(monkeypatch: pytest.MonkeyPatch):
+    from nutmeg.cli.hf import _configure_hf_proxy_defaults
+
+    monkeypatch.delenv("HF_HUB_DISABLE_XET", raising=False)
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:8888")
+    _configure_hf_proxy_defaults()
+    assert os.environ.get("HF_HUB_DISABLE_XET") == "1"
+
+    # Respect explicit user override
+    monkeypatch.setenv("HF_HUB_DISABLE_XET", "0")
+    _configure_hf_proxy_defaults()
+    assert os.environ.get("HF_HUB_DISABLE_XET") == "0"
+
+
+def test_sampled_events_to_h5_arrays_separates_remnant(tmp_path: Path):
+    import h5py
+
+    from nutmeg.data.h5_writer import write_generated_h5_shard
+
+    # Construct 3 exact-conservation events in one batch:
+    # Event 0: nu_mu (1.5 GeV) + Ar40 -> mu- + p + excited Ar39 remnant (final_variable=True)
+    # Event 1: nu_mu (1.8 GeV) + Ar40 -> mu- + p + ground-state Cl39 remnant (final_variable=False)
+    # Event 2: nu_mu (1.0 GeV) + H1 (at rest) -> mu- + n (no nuclear remnant)
+    m_ar40 = 37.215526
+    m_cl39 = 36.289783
+    m_p = 0.938272
+    m_n = 0.939565
+
+    p_init0 = np.array([[1.5, 0.0, 0.0, 1.5], [m_ar40, 0.0, 0.0, 0.0]], dtype=np.float64)
+    p_p0 = np.array([m_p + 0.05, 0.1, 0.0, 0.3], dtype=np.float64)
+    p_mu0 = np.array([0.7, -0.1, 0.0, 0.5], dtype=np.float64)
+    p_rem0 = p_init0.sum(axis=0) - p_mu0 - p_p0
+
+    p_init1 = np.array([[1.8, 0.0, 0.0, 1.8], [m_ar40, 0.0, 0.0, 0.0]], dtype=np.float64)
+    p_p1 = np.array([m_p + 0.08, -0.15, 0.1, 0.35], dtype=np.float64)
+    p_mu1 = np.array([0.85, 0.15, -0.1, 0.7], dtype=np.float64)
+    p_rem1_3 = p_init1.sum(axis=0)[1:4] - p_mu1[1:4] - p_p1[1:4]
+    p_rem1 = np.array([np.sqrt(m_cl39 ** 2 + np.dot(p_rem1_3, p_rem1_3)), *p_rem1_3], dtype=np.float64)
+
+    p_init2 = np.array([[1.0, 0.0, 0.0, 1.0], [m_p, 0.0, 0.0, 0.0]], dtype=np.float64)
+    p_mu2 = np.array([0.6, 0.0, 0.0, 0.5], dtype=np.float64)
+    p_n2 = p_init2.sum(axis=0) - p_mu2
+    assert abs(p_n2[0] - m_n) < 1.0  # kinematic dummy test check
+
+    res = {
+        "initial_pdg": np.array([[14, 1000180400], [14, 1000180400], [14, 2212]], dtype=np.int64),
+        "initial_p4": np.stack([p_init0, p_init1, p_init2], axis=0),
+        "final_pdg": np.array(
+            [
+                [13, 2212, 1000180390],
+                [13, 2212, 1000170390],
+                [13, 2112, 0],
+            ],
+            dtype=np.int64,
+        ),
+        "final_p4": np.array(
+            [
+                [p_mu0, p_p0, p_rem0],
+                [p_mu1, p_p1, p_rem1],
+                [p_mu2, p_n2, [0.0, 0.0, 0.0, 0.0]],
+            ],
+            dtype=np.float64,
+        ),
+        "final_mask": np.array([[True, True, True], [True, True, True], [True, True, False]], dtype=bool),
+        "final_variable": np.array([[False, False, True], [False, False, False], [False, True, False]], dtype=bool),
+    }
+
+    h5_arr = sample_cli.sampled_events_to_h5_arrays(res)
+    assert bool(h5_arr["remnant_present"][0]) is True
+    assert bool(h5_arr["remnant_present"][1]) is True
+    assert bool(h5_arr["remnant_present"][2]) is False
+    assert int(h5_arr["remnant_A"][0]) == 39 and int(h5_arr["remnant_Z"][0]) == 18 and int(h5_arr["remnant_N"][0]) == 21
+    assert int(h5_arr["remnant_A"][1]) == 39 and int(h5_arr["remnant_Z"][1]) == 17 and int(h5_arr["remnant_N"][1]) == 22
+    assert abs(float(h5_arr["remnant_excitation"][1])) < 1e-3
+    assert h5_arr["final_pdg"].shape == (3, 2)
+    assert np.all(np.abs(h5_arr["final_pdg"]) < 1_000_000_000)
+
+    out_h5 = tmp_path / "sampled_remnant.h5"
+    write_generated_h5_shard(out_h5, h5_arr, split="train", overwrite=True)
+    with h5py.File(out_h5, "r") as fh:
+        g = fh["train"]
+        assert g["remnant_present"][0]
+        assert g["remnant_present"][1]
+        assert not g["remnant_present"][2]
+        dp0 = (g["final_p4"][0] * g["final_mask"][0][:, None]).sum(axis=0) + g["remnant_p4"][0] - g["initial_p4"][0].sum(axis=0)
+        dp2 = (g["final_p4"][2] * g["final_mask"][2][:, None]).sum(axis=0) + g["remnant_p4"][2] - g["initial_p4"][2].sum(axis=0)
+        assert float(np.linalg.norm(dp0)) < 1e-5
+        assert float(np.linalg.norm(dp2)) < 1e-5
+        assert float(np.linalg.norm(g["p4_residual"][0])) < 1e-12
+
+
+def test_world_listing_centroid_and_zprime_parsing(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    # Build a 4-entry registry with 3 unique worlds across 2 generator families (2 GENIE, 1 NEUT)
+    reg = {
+        "zdim": 4,
+        "worlds": [
+            {"name": "GENIE", "release": "bank", "tune": "G18_10a"},
+            {"name": "GENIE", "release": "bank", "tune": "G18_10a"},  # duplicate channel row
+            {"name": "GENIE", "release": "3.4.0", "tune": "AR23_20i"},
+            {"name": "NEUT", "release": "5.8.0", "tune": "default"},
+        ],
+    }
+    uniq = sample_cli.list_unique_worlds(reg)
+    assert [u["index"] for u in uniq] == [0, 2, 3]
+    assert uniq[0]["n_entries"] == 2
+
+    zmap = _StubZMap(zdim=4)
+    zmap.e_name = nn.Embedding(4, 4)
+    zmap.label_z = lambda idx: zmap.e_name(idx)
+    with torch.no_grad():
+        zmap.e_name.weight.copy_(
+            torch.tensor(
+                [
+                    [1.0, 0.0, 0.0, 0.0],  # idx 0: GENIE G18_10a
+                    [1.0, 0.0, 0.0, 0.0],  # idx 1: duplicate
+                    [3.0, 0.0, 0.0, 0.0],  # idx 2: GENIE AR23_20i  -> GENIE mean = [2,0,0,0]
+                    [0.0, 4.0, 0.0, 0.0],  # idx 3: NEUT default   -> NEUT mean  = [0,4,0,0]
+                ],
+                dtype=torch.float32,
+            )
+        )
+    z_bal, meta_bal = sample_cli._compute_centroid_zprime(reg, zmap, family_balanced=True)
+    assert np.allclose(z_bal, [1.0, 2.0, 0.0, 0.0])
+    assert meta_bal["centroid"] is True and meta_bal["family_balanced"] is True
+
+    z_uni, meta_uni = sample_cli._compute_centroid_zprime(reg, zmap, family_balanced=False)
+    assert np.allclose(z_uni, [4.0 / 3.0, 4.0 / 3.0, 0.0, 0.0])
+    assert meta_uni["family_balanced"] is False
+
+    # Parse z' from CSV, JSON file, and .npy
+    assert np.allclose(sample_cli._parse_zprime_spec("0.1, -0.2, 0.3, 0.4", 4), [0.1, -0.2, 0.3, 0.4])
+    jpath = tmp_path / "zp.json"
+    jpath.write_text(json.dumps({"z_cent": [1.0, 2.0, 3.0, 4.0]}), encoding="utf-8")
+    assert np.allclose(sample_cli._parse_zprime_spec(str(jpath), 4), [1.0, 2.0, 3.0, 4.0])
+    npath = tmp_path / "zp.npy"
+    np.save(npath, np.array([5.0, 6.0, 7.0, 8.0], dtype=np.float64))
+    assert np.allclose(sample_cli._parse_zprime_spec(str(npath), 4), [5.0, 6.0, 7.0, 8.0])
+    with pytest.raises(ValueError, match="length 4"):
+        sample_cli._parse_zprime_spec("1.0,2.0", 4)
+
+    # Verify --list-worlds and --world + --zprime mutual exclusion on sample_main
+    ckpt_p = tmp_path / "model.pt"
+    torch.save({"model": {}, "step": 100}, ckpt_p)
+    (tmp_path / "worlds.json").write_text(json.dumps(reg), encoding="utf-8")
+
+    rc = sample_cli.sample_main(["--model", str(ckpt_p), "--list-worlds"])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "Unique generator worlds (3):" in out
+    assert "GENIE/bank/G18_10a  [default]" in out
+    assert "centroid" in out
+
+    with pytest.raises(SystemExit) as exc:
+        sample_cli.sample_main(["--model", str(ckpt_p), "--world", "0", "--zprime", "0,0,0,0"])
+    assert exc.value.code == 2

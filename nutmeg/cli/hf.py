@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -12,6 +13,13 @@ from nutmeg.cli.banner import print_banner
 
 HF_ORG = "NUTMEG-Generator"
 HF_ORG_URL = f"https://huggingface.co/{HF_ORG}"
+
+
+def _configure_hf_proxy_defaults() -> None:
+    """Disable hf-xet when an HTTP/HTTPS proxy is configured unless explicitly overridden."""
+    has_proxy = any(os.environ.get(k, "").strip() for k in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"))
+    if has_proxy and "HF_HUB_DISABLE_XET" not in os.environ:
+        os.environ["HF_HUB_DISABLE_XET"] = "1"
 
 # Curated catalog shown offline or before repositories are published
 CATALOG_MODELS: tuple[dict[str, str], ...] = (
@@ -79,6 +87,7 @@ def resolve_model_checkpoint(
             f"Pass a local .pt file, a local model directory, or a Hugging Face repo ID like '{HF_ORG}/nutmeg-m2-50gev'."
         )
 
+    _configure_hf_proxy_defaults()
     from huggingface_hub import hf_hub_download, snapshot_download
 
     if filename:
@@ -140,6 +149,7 @@ def _find_checkpoint_in_dir(root: Path, *, filename: str | None = None) -> tuple
 
 def list_hub_models(*, author: str = HF_ORG, token: str | None = None) -> list[dict[str, Any]]:
     """Query Hugging Face Hub for published models under ``author``."""
+    _configure_hf_proxy_defaults()
     from huggingface_hub import HfApi
 
     api = HfApi(token=token)

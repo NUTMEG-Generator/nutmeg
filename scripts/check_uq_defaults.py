@@ -46,8 +46,19 @@ def check(record: dict, profile: dict) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("kind", choices=sorted(PROFILES.keys()), help="Profile kind: eval or solver")
-    parser.add_argument("record", type=Path, help="Path to resolved run settings JSON")
+    parser.add_argument("record", nargs="?", type=Path, default=None, help="Path to resolved run settings JSON")
+    parser.add_argument(
+        "--print-profile",
+        action="store_true",
+        help="Print the registered default JSON profile for this suite and exit.",
+    )
     args = parser.parse_args()
+    if args.print_profile:
+        profile = json.loads(PROFILES[args.kind].read_text())
+        print(json.dumps(profile, indent=2))
+        return
+    if args.record is None:
+        parser.error("either pass a record JSON path or --print-profile")
     try:
         record = json.loads(args.record.read_text())
         profile = json.loads(PROFILES[args.kind].read_text())

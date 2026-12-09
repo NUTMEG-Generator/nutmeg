@@ -57,7 +57,10 @@ nutmeg sample \
 Key flags:
 - `--model` / `--checkpoint`: local `.pt` file, directory containing `model.pt` + `worlds.json`, or Hugging Face repo ID (`NUTMEG-Generator/...`)
 - `--channel`: one of the 18 channels (`nu14_Ar40`, `nu-14_Ar40`, `nu12_Ar40`, `nu-12_Ar40`, `nu14_C12`, `nu-14_C12`, `nu12_C12`, `nu-12_C12`, `nu14_O16`, `nu-14_O16`, `nu12_O16`, `nu-12_O16`, `nu14_p`, `nu-14_p`, `nu12_p`, `nu-12_p`, `nu14_n`, `nu-14_n`)
-- `--world`: world integer index or substring of `name/release/tune`
+- `--world`: world integer index, name/tune substring, `adapted`, `centroid` (family-balanced mean), or `centroid-uniform` (defaults to `adapted` on tuned models, or reference tune `0` on base models)
+- `--zprime`: explicit latent $z'$ vector (comma-separated floats, JSON list, or `.npy`/`.npz`/`.json` path)
+- `--list-worlds`: list unique generator worlds and special selectors for a model and exit
+- `--device`: `auto`, `cpu`, `mps` (hybrid Apple Silicon Metal NN + FP64 CPU closure), or `cuda`
 - `--energy` (fixed GeV) or `--energy-min` / `--energy-max` (uniform GeV)
 - `--use-raw`: evaluate raw weights instead of default EMA weights
 
