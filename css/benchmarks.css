@@ -1,0 +1,500 @@
+/* Scoped layout and visualization styles for benchmarks.html */
+
+/* Gallery filter bar and 2-column showcase grid */
+.gallery-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.9rem 1.25rem;
+  margin-bottom: clamp(20px, 2.5vw, 32px);
+}
+
+.gallery-count {
+  font-size: var(--text-sm);
+  font-weight: 640;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.benchmark-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(20px, 2.4vw, 30px);
+}
+
+.benchmark-item {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-md);
+  background: var(--paper);
+  overflow: hidden;
+  transition: border-color 180ms var(--ease), transform 180ms var(--ease);
+}
+
+.benchmark-item-wide {
+  grid-column: 1 / -1;
+}
+
+.benchmark-item:hover {
+  border-color: var(--ink);
+}
+
+.benchmark-item[hidden] {
+  display: none;
+}
+
+.benchmark-media {
+  position: relative;
+  aspect-ratio: 16 / 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(10px, 1.3vw, 16px);
+  background: var(--paper);
+  border-bottom: 1px solid var(--rule-soft);
+}
+
+.benchmark-item-wide .benchmark-media {
+  aspect-ratio: auto;
+  padding: clamp(12px, 1.6vw, 22px);
+}
+
+.benchmark-media img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  cursor: zoom-in;
+  transition: transform 200ms var(--ease);
+}
+
+.benchmark-item-wide .benchmark-media img {
+  height: auto;
+}
+
+.benchmark-item:hover .benchmark-media img {
+  transform: scale(1.012);
+}
+
+.benchmark-caption {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.85rem;
+  flex: 1 1 auto;
+  padding: 1.15rem 1.3rem 1.25rem;
+  background: var(--surface);
+}
+
+.benchmark-caption h3 {
+  font-size: var(--text-body);
+  font-weight: 740;
+  color: var(--ink);
+  line-height: 1.32;
+}
+
+.benchmark-metric {
+  margin-top: 0.35rem;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  font-weight: 560;
+  color: var(--accent-dark);
+  line-height: 1.45;
+}
+
+.benchmark-summary {
+  margin-top: 0.5rem;
+  font-size: var(--text-body);
+  line-height: 1.58;
+  color: var(--muted);
+  max-width: 65ch;
+}
+
+.benchmark-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  padding-top: 0.2rem;
+}
+
+@media (min-width: 901px) {
+  .benchmark-item-wide .benchmark-caption {
+    flex-direction: row;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 1.25rem 2rem;
+  }
+
+  .benchmark-item-wide .benchmark-actions {
+    flex-shrink: 0;
+    padding-top: 0;
+  }
+}
+
+/* Scorecard intro & observable breakdown panel */
+.scorecard-intro {
+  margin-bottom: 1.5rem;
+  color: var(--muted);
+  max-width: 65ch;
+}
+
+.scorecard-intro p {
+  color: var(--muted);
+  max-width: 65ch;
+}
+
+.scorecard-strong {
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.scorecard-accent {
+  font-weight: 700;
+  color: #166534;
+}
+
+.breakdown-block {
+  margin-top: clamp(24px, 3vw, 36px);
+  padding-top: clamp(20px, 2.5vw, 28px);
+  border-top: 1px solid var(--rule);
+}
+
+.breakdown-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.9rem 1.25rem;
+  margin-bottom: 1rem;
+}
+
+.breakdown-header h3 {
+  font-size: var(--text-body);
+  font-weight: 740;
+  color: var(--ink);
+}
+
+.breakdown-note {
+  margin-bottom: 1rem;
+  font-size: var(--text-body);
+  line-height: 1.58;
+  color: var(--muted);
+  max-width: 65ch;
+}
+
+.breakdown-panel[hidden] {
+  display: none;
+}
+
+/* Interactive chart workbench */
+.chart-workbench {
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-md);
+  background: var(--paper);
+  overflow: hidden;
+}
+
+.chart-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.85rem 1.15rem;
+  padding: 0.95rem 1.2rem;
+  background: var(--surface);
+  border-bottom: 1px solid var(--rule);
+}
+
+.gallery-toolbar > *,
+.breakdown-header > *,
+.chart-toolbar > * {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.chart-subcontrols {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.chart-canvas-wrap {
+  padding: clamp(14px, 2vw, 24px) clamp(14px, 2.2vw, 28px) clamp(12px, 1.5vw, 18px);
+  background: var(--paper);
+}
+
+.chart-head-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem 1.25rem;
+  margin-bottom: 0.9rem;
+}
+
+.chart-title {
+  font-size: var(--text-body);
+  font-weight: 740;
+  color: var(--ink);
+}
+
+.chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem 1.15rem;
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+
+.chart-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.chart-swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.chart-swatch-line {
+  width: 18px;
+  height: 0;
+  border-top: 2px dashed currentColor;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.chart-svg-host {
+  width: 100%;
+  min-height: 290px;
+  overflow: hidden;
+}
+
+.chart-svg {
+  width: 100%;
+  height: auto;
+  overflow: visible;
+  font-family: var(--font-sans);
+}
+
+.chart-val-label {
+  paint-order: stroke;
+  stroke: var(--paper);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+}
+
+.chart-bar-hit {
+  cursor: pointer;
+  outline: none;
+}
+
+.chart-bar-rect {
+  transition: opacity 160ms var(--ease), transform 180ms var(--ease);
+}
+
+.chart-bar-hit:hover .chart-bar-rect,
+.chart-bar-hit:focus-visible .chart-bar-rect,
+.chart-bar-hit.is-selected .chart-bar-rect {
+  opacity: 0.88;
+}
+
+.chart-bar-hit:focus-visible .chart-bar-focus-ring {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+.chart-readout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem 1.5rem;
+  padding: 0.9rem 1.2rem;
+  background: var(--surface);
+  border-top: 1px solid var(--rule-soft);
+  font-size: var(--text-sm);
+  color: var(--ink);
+}
+
+.chart-readout-label {
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.chart-readout-value {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--accent-dark);
+}
+
+.chart-readout-detail {
+  color: var(--muted);
+  flex: 1 1 320px;
+}
+
+.chart-facts {
+  padding: 1rem 1.2rem 1.2rem;
+  background: var(--paper);
+  border-top: 1px solid var(--rule-soft);
+}
+
+.chart-facts .kv-list {
+  border-top: none;
+  padding-top: 0;
+}
+
+.chart-facts .kv-list dd {
+  font-size: var(--text-sm);
+  font-family: var(--font-mono);
+  font-weight: 600;
+}
+
+/* Performance section CTA spacing */
+.section-cta {
+  margin-top: 1.5rem;
+}
+
+.section-cta .btn-primary {
+  white-space: normal;
+  text-align: center;
+  max-width: 100%;
+}
+
+/* Keep dense scorecard headers clean without forcing horizontal scroll on desktop */
+#experimental-scorecard .data-table th {
+  white-space: normal;
+  line-height: 1.3;
+}
+
+#experimental-scorecard .data-table th code {
+  border: none;
+  background: transparent;
+  padding: 0;
+  font-weight: 700;
+}
+
+/* Responsive adjustments */
+@media (max-width: 900px) {
+  .benchmark-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .benchmark-media {
+    aspect-ratio: 16 / 10;
+  }
+
+  .benchmark-item-wide .benchmark-media {
+    aspect-ratio: auto;
+  }
+}
+
+@media (max-width: 780px) {
+  .gallery-toolbar {
+    align-items: stretch;
+  }
+
+  #gallery-filter,
+  #chart-view-tabs,
+  .chart-subcontrols .segmented,
+  .breakdown-header .segmented {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+    overflow: visible;
+  }
+
+  #gallery-filter button,
+  #chart-view-tabs button,
+  .chart-subcontrols .segmented button,
+  .breakdown-header .segmented button {
+    white-space: normal;
+    line-height: 1.25;
+    text-align: center;
+    padding: 0.55rem 0.65rem;
+    border-right: 1px solid var(--rule-soft);
+    border-bottom: 1px solid var(--rule-soft);
+  }
+
+  /* 5-item gallery filter: "All eight" full width on row 1, then 2x2 pairs */
+  #gallery-filter button:first-child {
+    grid-column: 1 / -1;
+    border-right: none;
+  }
+
+  #gallery-filter button:nth-child(odd):not(:first-child) {
+    border-right: none;
+  }
+
+  #gallery-filter button:nth-child(4),
+  #gallery-filter button:nth-child(5) {
+    border-bottom: none;
+  }
+
+  /* 3-item chart view tabs: 2 columns on row 1, 3rd full width on row 2 */
+  #chart-view-tabs button:nth-child(2) {
+    border-right: none;
+  }
+
+  #chart-view-tabs button:last-child {
+    grid-column: 1 / -1;
+    border-right: none;
+    border-bottom: none;
+  }
+
+  /* 2-item breakdown tabs & 2/3-item chart metric variants */
+  .chart-subcontrols {
+    width: 100%;
+  }
+
+  .chart-subcontrols .segmented button,
+  .breakdown-header .segmented button {
+    border-bottom: none;
+  }
+
+  .chart-subcontrols .segmented button:last-child,
+  .breakdown-header .segmented button:last-child {
+    border-right: none;
+  }
+
+  .chart-subcontrols .segmented:has(> button:nth-child(3)) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .chart-toolbar {
+    padding: 0.85rem 0.95rem;
+  }
+
+  .chart-canvas-wrap {
+    padding: 0.95rem;
+  }
+
+  .chart-readout,
+  .chart-facts {
+    padding-inline: 0.95rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .benchmark-item,
+  .benchmark-media img,
+  .chart-bar-rect {
+    transition: none;
+  }
+
+  .benchmark-item:hover .benchmark-media img {
+    transform: none;
+  }
+}

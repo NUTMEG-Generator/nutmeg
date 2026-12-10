@@ -4,54 +4,833 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#ffc83d">
-  <meta name="description" content="How an incoming neutrino interacts with a nucleus, what emerges from the interaction, and how NUTMEG represents an event.">
-  <title>Neutrino–nucleus scattering · NUTMEG</title>
+  <meta name="description" content="Explore neutrino-nucleus scattering kinematics, the exact finite-lepton-mass positivity cone, NUTMEG's M2 exact-conservation architecture, continuous 16D generator space, weak-scattering theory constraints, and 112D unified uncertainty propagation.">
+  <title>Physics and architecture: NUTMEG</title>
   <link rel="icon" href="assets/tumble-blue.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="site.css">
+  <link rel="stylesheet" href="css/physics.css">
 </head>
-<body>
+<body class="page-sub">
   <a class="skip" href="#main">Skip to content</a>
-  <header class="masthead">
-    <div class="mast frame">
-      <a class="brand" href="index.html" aria-label="NUTMEG home">NUTMEG</a>
-      <nav aria-label="Project">
+
+  <header class="site-header" data-scrolled="false">
+    <div class="frame header-inner">
+      <a class="brand" href="index.html" aria-label="NUTMEG home">
+        <img class="brand-mark" src="assets/tumble-blue.png" width="28" height="31" alt="">
+        <span>NUTMEG</span>
+      </a>
+      <nav class="site-nav" aria-label="Primary navigation">
         <a href="physics.html" aria-current="page">Physics</a>
-        <a href="index.html#model-releases">Model releases</a>
-        <a href="https://huggingface.co/NUTMEG-Generator">Models <span aria-hidden="true">↗</span></a>
-        <a href="https://github.com/NUTMEG-Generator/nutmeg">GitHub <span aria-hidden="true">↗</span></a>
+        <a href="benchmarks.html">Benchmarks</a>
+        <a href="tools.html">Tools</a>
+        <a href="community.html">Community</a>
+        <a href="nutmeg-explorer/">Explorer <span aria-hidden="true">&#8599;</span></a>
+        <a href="https://github.com/NUTMEG-Generator/nutmeg" target="_blank" rel="noopener">GitHub <span aria-hidden="true">&#8599;</span></a>
       </nav>
+      <button type="button" class="nav-toggle" aria-expanded="false" aria-controls="mobile-nav-drawer">
+        <span data-nav-label>Menu</span>
+      </button>
     </div>
-  </header>
-  <main id="main">
-    <article>
-      <header class="article-head">
-        <div class="frame">
-          <h1>Neutrino–nucleus scattering</h1>
-          <p>A neutrino transfers energy and momentum to a nucleus through the weak interaction. Even at a fixed neutrino energy, the particles that emerge can differ from one event to the next.</p>
-        </div>
-      </header>
-      <div class="article-body frame">
-        <section class="split">
-          <h2>Energy transfer</h2>
-          <div>
-            <p>In a charged-current interaction, the neutrino produces a charged lepton. For a muon neutrino, that lepton is a muon. In a neutral-current interaction, the outgoing lepton is a neutrino.</p>
-            <p>The difference between the incoming and outgoing lepton four-momenta gives the four-momentum transferred to the nuclear system. Its energy component is the energy transfer, ω.</p>
-          </div>
-        </section>
-        <section class="split">
-          <h2>The final state</h2>
-          <p>A struck nucleon can leave the nucleus. Other particles can scatter, lose energy, or be absorbed before they escape. An event record describes the emitted particles and the nuclear system left behind. Their momenta connect the different parts of the event through energy and momentum conservation.</p>
-        </section>
-        <section class="split">
-          <h2>Inside NUTMEG</h2>
-          <div>
-            <p>NUTMEG learns a factorized distribution over complete neutrino–nucleus final states from event records. The M2 multi-channel architecture samples total cross-section rates, particle species multiplicities, outgoing lepton kinematics, and hadronic momenta with exact four-momentum and nuclear-remnant conservation — and evaluates an <strong>exact, differentiable per-event log-likelihood</strong> log <em>p</em><sub>θ</sub>(event | <em>E</em><sub>ν</sub>, channel, <em>z</em>′) without latent approximations, enabling exact likelihood-ratio reweighting and gradient-based experimental adaptation.</p>
-            <p>Pretrained foundation checkpoints and experimentally adapted uncertainty bundles are distributed on Hugging Face Hub. <a href="index.html#model-releases">Model releases</a></p>
-            <p><a href="https://github.com/NUTMEG-Generator/nutmeg/blob/HEAD/docs/architecture.md">Read the M2 architecture reference <span aria-hidden="true">↗</span></a></p>
-          </div>
-        </section>
+    <nav class="nav-drawer" id="mobile-nav-drawer" aria-label="Mobile navigation" hidden>
+      <div class="frame nav-drawer-list">
+        <a href="index.html">Home</a>
+        <a href="physics.html" aria-current="page">Physics</a>
+        <a href="benchmarks.html">Benchmarks</a>
+        <a href="tools.html">Tools</a>
+        <a href="community.html">Community</a>
+        <a href="nutmeg-explorer/">Explorer <span aria-hidden="true">&#8599;</span></a>
+        <a href="https://github.com/NUTMEG-Generator/nutmeg" target="_blank" rel="noopener">GitHub <span aria-hidden="true">&#8599;</span></a>
       </div>
-    </article>
+    </nav>
+  </header>
+
+  <main id="main">
+    <section class="page-header" aria-labelledby="physics-page-title">
+      <div class="frame">
+        <h1 id="physics-page-title">Neutrino-nucleus scattering and the M2 architecture</h1>
+        <p>Follow an incoming neutrino from weak momentum transfer through final-state nuclear interactions, exact-conservation sampling, continuous generator space, and weak-scattering theory constraints.</p>
+      </div>
+    </section>
+
+    <section class="section section-compact" id="kinematics-sandbox" aria-labelledby="kinematics-heading">
+      <div class="frame">
+        <div class="section-head">
+          <div>
+            <h2 id="kinematics-heading">Explore weak scattering kinematics and the positivity cone</h2>
+            <p>Adjust neutrino flavor, nuclear target, beam energy, energy transfer, and scattering angle to inspect relativistic invariants, hadronic regimes, and the exact finite-lepton-mass response-tensor cone.</p>
+          </div>
+        </div>
+
+        <div class="stage-shell">
+          <div class="kin-controls-top">
+            <div class="kin-select-group">
+              <div class="control-field">
+                <label for="kin-flavor">Incoming flavor and current</label>
+                <select id="kin-flavor" name="flavor">
+                  <option value="numu_cc" selected>&#957;&#956; CC (W&#8314;, &#956;&#8315;)</option>
+                  <option value="numubar_cc">&#957;&#772;&#956; CC (W&#8315;, &#956;&#8314;)</option>
+                  <option value="nue_cc">&#957;e CC (W&#8314;, e&#8315;)</option>
+                  <option value="nuebar_cc">&#957;&#772;e CC (W&#8315;, e&#8314;)</option>
+                  <option value="numu_nc">&#957;&#956; NC (Z&#8304;, &#957;&#956;)</option>
+                </select>
+              </div>
+
+              <div class="control-field">
+                <label for="kin-target">Target nucleus</label>
+                <select id="kin-target" name="target">
+                  <option value="Ar40" selected>&#8308;&#8304;Ar (Z = 18, A = 40)</option>
+                  <option value="C12">&#185;&#178;C (Z = 6, A = 12)</option>
+                  <option value="O16">&#185;&#8310;O (Z = 8, A = 16)</option>
+                  <option value="p">Free proton p</option>
+                  <option value="n">Free neutron n</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="segmented" role="group" aria-label="Kinematics visualization view">
+              <button type="button" class="is-active" data-kin-view="geometry" aria-pressed="true">Scattering geometry</button>
+              <button type="button" data-kin-view="plane" aria-pressed="false">(&#969;, |q|) plane</button>
+              <button type="button" data-kin-view="cone" aria-pressed="false">Positivity cone</button>
+            </div>
+          </div>
+
+          <div class="kin-sliders">
+            <div class="slider-field">
+              <div class="slider-head">
+                <label for="kin-enu">Neutrino energy E&#957;</label>
+                <span class="slider-val" id="kin-enu-val">1.20 GeV</span>
+              </div>
+              <input class="range-input" id="kin-enu" type="range" min="0" max="1000" value="389" aria-label="Neutrino energy E nu from 0.2 to 20.0 GeV">
+              <div class="slider-bounds">
+                <span>0.20 GeV</span>
+                <span>20.0 GeV</span>
+              </div>
+            </div>
+
+            <div class="slider-field">
+              <div class="slider-head">
+                <label for="kin-omega">Energy transfer &#969;</label>
+                <span class="slider-val" id="kin-omega-val">0.200 GeV</span>
+              </div>
+              <input class="range-input" id="kin-omega" type="range" min="0" max="1000" value="169" aria-label="Energy transfer omega within allowed kinematic bounds">
+              <div class="slider-bounds">
+                <span id="kin-omega-min">0.02 GeV</span>
+                <span id="kin-omega-max">1.09 GeV</span>
+              </div>
+            </div>
+
+            <div class="slider-field">
+              <div class="slider-head">
+                <label for="kin-theta">Lepton scattering angle &#952;<sub>l</sub></label>
+                <span class="slider-val" id="kin-theta-val">32.0&#176;</span>
+              </div>
+              <input class="range-input" id="kin-theta" type="range" min="2" max="175" step="0.5" value="32" aria-label="Lepton scattering angle theta from 2 to 175 degrees">
+              <div class="slider-bounds">
+                <span>2&#176; (forward)</span>
+                <span>175&#176; (backward)</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="kin-cone-bar" id="kin-cone-bar" hidden>
+            <div class="kin-cone-actions">
+              <button type="button" class="btn-secondary btn-compact" id="kin-load-rank1-mu">Load rank-1 &#956; tensor outside massless cone</button>
+              <button type="button" class="text-action-btn" id="kin-reset-probe" hidden>Reset to default PSD state</button>
+            </div>
+            <span class="kin-cone-note">Compare exact finite-m<sub>l</sub> cone K(|q|, &#969;, m<sub>l</sub>) against the naive massless cone96 triangle.</span>
+          </div>
+
+          <div class="stage-body">
+            <div class="canvas-column">
+              <div class="physics-canvas-viewport">
+                <canvas id="kinematics-canvas" aria-label="Interactive weak neutrino-nucleus scattering kinematics and positivity cone visualization"></canvas>
+              </div>
+              <div class="canvas-footer">
+                <div class="particle-legend" id="kin-legend" aria-label="Visualization legend">
+                  <span class="legend-item"><span class="legend-swatch legend-swatch-dashed swatch-nu"></span>&#957; beam</span>
+                  <span class="legend-item"><span class="legend-swatch swatch-lep"></span>Lepton l</span>
+                  <span class="legend-item"><span class="legend-swatch swatch-boson"></span>W&#177; / Z&#8304;</span>
+                  <span class="legend-item"><span class="legend-swatch swatch-hadron"></span>Hadronic / FSI</span>
+                  <span class="legend-item"><span class="legend-swatch swatch-remnant"></span>Remnant (A&#8242;, Z&#8242;)</span>
+                </div>
+                <div class="particle-inspect num" id="kin-canvas-caption" aria-live="polite">Switch views to inspect the (&#969;, |q|) envelope or test points inside K(|q|, &#969;, m_l)</div>
+              </div>
+            </div>
+
+            <aside class="ledger-panel" aria-label="Computed relativistic kinematics and positivity cone readout">
+              <div>
+                <div class="ledger-reaction">
+                  <div class="ledger-reaction-label" id="kin-regime-label">Quasielastic (CCQE)</div>
+                  <div class="ledger-reaction-eq" id="kin-reaction-eq">&#957;&#956; + &#8308;&#8304;Ar &#8594; &#956;&#8315; + p + &#179;&#8313;Ar</div>
+                </div>
+
+                <dl class="ledger-grid">
+                  <div class="ledger-metric">
+                    <dt>Outgoing lepton E<sub>l</sub>, |p<sub>l</sub>|</dt>
+                    <dd id="kin-lep">1.000, 0.994 GeV</dd>
+                  </div>
+                  <div class="ledger-metric">
+                    <dt>Four-momentum Q&#178; (Q&#178;<sub>min</sub>)</dt>
+                    <dd id="kin-q2">0.365 (0.002) GeV&#178;</dd>
+                  </div>
+                  <div class="ledger-metric">
+                    <dt>Three-momentum |q|</dt>
+                    <dd id="kin-qmag">0.636 GeV</dd>
+                  </div>
+                  <div class="ledger-metric">
+                    <dt>Hadronic mass W</dt>
+                    <dd id="kin-w">0.945 GeV</dd>
+                  </div>
+                  <div class="ledger-metric">
+                    <dt>Bjorken x = Q&#178; / (2 M<sub>N</sub> &#969;)</dt>
+                    <dd id="kin-xbj">0.972</dd>
+                  </div>
+                  <div class="ledger-metric">
+                    <dt>QE residual &#916;&#969;</dt>
+                    <dd id="kin-domega">+5 MeV</dd>
+                  </div>
+                  <div class="ledger-metric ledger-metric-wide">
+                    <dt>Born energy floor E<sub>min</sub>(|q|, &#969;, m<sub>l</sub>) and cone floor y<sub>min</sub></dt>
+                    <dd id="kin-born" class="ledger-exact">E_min = 0.431 GeV (E&#957; = 1.20) | y_min = &#8722;0.094 GeV&#178;</dd>
+                  </div>
+                  <div class="ledger-metric ledger-metric-wide">
+                    <dt>Helicity projections (s<sub>L</sub>, s<sub>R</sub>, s<sub>S</sub>) at C = 1</dt>
+                    <dd id="kin-helicity">s_L = +0.34, s_R = +0.18, s_S = +0.24</dd>
+                  </div>
+                  <div class="ledger-metric ledger-metric-wide">
+                    <dt>Positivity cone K(|q|, &#969;, m<sub>l</sub>) probe status</dt>
+                    <dd id="kin-cone-status" class="ledger-exact">Inside K (physical PSD W_&#956;&#957; &#8805; 0)</dd>
+                  </div>
+                </dl>
+              </div>
+
+              <p class="ledger-footnote">Exact <code>float64</code> kinematics with finite lepton mass <em>m</em><sub>l</sub>. In the Born slice (<em>x</em>, <em>y</em>) = (<em>B</em>/<em>C</em>, <em>A</em>/<em>C</em>), Hermitian <em>W</em><sub>&#956;&#957;</sub> &#8805; 0 requires <em>y</em> &#8805; <em>y</em><sub>env</sub>(<em>x</em>), where <em>y</em><sub>env</sub>(<em>x</em>) is the exact C&#185; convex lower envelope of {<em>p</em><sub>&#8722;</sub>, <em>p</em><sub>+</sub>, {<em>y</em> &#8805; <em>P</em>(<em>x</em>)}} and <em>P</em>(<em>x</em>) = ((<em>Q</em>&#178; + <em>m</em><sub>l</sub>&#178;)/4)(((<em>x</em> + &#969;)&#178; / <em>m</em><sub>l</sub>&#178;) &#8722; 1) is the (<em>L</em>, 0)-block parabola. For <em>m</em><sub>l</sub> = 0, the slice closes into the bounded triangle capped above by <em>s</em><sub>S</sub> &#8805; 0.</p>
+            </aside>
+          </div>
+        </div>
+
+        <div class="section-crosslinks">
+          <a class="inline-link" href="benchmarks.html#gallery">See Figure 8 positivity-cone validation &#8594;</a>
+          <a class="inline-link" href="tools.html#channels">Explore all 22 supported reaction channels &#8594;</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-alt" id="m2-architecture" aria-labelledby="m2-heading">
+      <div class="frame" data-tabs>
+        <div class="section-head">
+          <div>
+            <h2 id="m2-heading">Factorize exclusive events with an exact differentiable likelihood</h2>
+            <p>Both discrete particle multiplicity and continuous recoil kinematics are autoregressive with analytic Jacobians, giving an exact per-event log-likelihood without latent marginalization or ELBO approximations.</p>
+          </div>
+        </div>
+
+        <div class="math-display equation-card" aria-label="Exact factorized joint log-likelihood and derived reweighting equations">
+          <div class="math-formula num">
+            log <var>p</var><sub>&#952;</sub>(event | <var>E</var><sub>&#957;</sub>, channel, <var>z</var>&#8242;) = log <var>p</var><sub>C</sub> + log <var>p</var><sub>K</sub> + log |det <var>J</var>|
+          </div>
+          <dl class="math-terms">
+            <div class="math-term">
+              <dt>log p_C (Stage 1)</dt>
+              <dd>Autoregressive discrete particle multiset and open nuclear remnant (A&#8242;, Z&#8242;) under exact dynamic-programming conservation masking.</dd>
+            </div>
+            <div class="math-term">
+              <dt>log p_K (Stage 2)</dt>
+              <dd>Recursive Binary-Recoil Cascade (BRC) density over center-of-mass two-body splits using MoL, C2FHead, and vm91 angular heads.</dd>
+            </div>
+            <div class="math-term">
+              <dt>log |det J| (Closure)</dt>
+              <dd>Exact analytic change-of-variables Jacobian from BRC internal coordinates to on-shell lab four-momenta with float64 closure.</dd>
+            </div>
+          </dl>
+
+          <div class="math-derived-grid" aria-label="Exact importance reweighting and analytic score gradient identities">
+            <div class="math-derived-item">
+              <span class="math-derived-label">Exact importance reweighting</span>
+              <span class="math-derived-eq num">w<sub>i</sub>(&#952;) = [&#963;<sub>tot</sub>(&#952;) / &#963;<sub>tot</sub>(&#952;<sub>0</sub>)] &#183; exp(&#916; log p<sub>&#952;</sub>)</span>
+              <span class="math-derived-note">Reweights any frozen event bank across worlds or LoRA adapters with exact rate-plus-shape normalization.</span>
+            </div>
+            <div class="math-derived-item">
+              <span class="math-derived-label">Analytic score gradients</span>
+              <span class="math-derived-eq num">&#8711;<sub>&#952;</sub>&#10216;O&#10217; = &#10216;O &#183; &#8711;<sub>&#952;</sub> log w<sub>i</sub>(&#952;)&#10217;</span>
+              <span class="math-derived-note">Differentiates arbitrary experimental observables and theory penalties directly through log p<sub>&#952;</sub> with zero ELBO or surrogate error.</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="segmented-wrap" role="tablist" aria-label="M2 architecture stages">
+          <button type="button" role="tab" id="m2-tab-c" aria-controls="m2-panel-c" aria-selected="true" class="is-active">Stage 1: Composition C</button>
+          <button type="button" role="tab" id="m2-tab-rate" aria-controls="m2-panel-rate" aria-selected="false">Rate head: RateHeadM2</button>
+          <button type="button" role="tab" id="m2-tab-k" aria-controls="m2-panel-k" aria-selected="false">Stage 2: Kinematics K91</button>
+          <button type="button" role="tab" id="m2-tab-explorer" aria-controls="m2-panel-explorer" aria-selected="false">Event-Flow Explorer</button>
+        </div>
+
+        <div class="stage-tab-panel" id="m2-panel-c" role="tabpanel" aria-labelledby="m2-tab-c">
+          <div class="stage-panel-grid">
+            <div class="stage-panel-copy">
+              <h3>Causal composition transformer with dynamic-programming conservation</h3>
+              <p>Stage 1 models the discrete final-state particle multiset with a <strong>6-layer pre-norm causal transformer</strong> (<code>d = 256</code>, <code>H = 8</code>, <code>ff = 4</code>) conditioned on incoming energy <em>E</em><sub>&#957;</sub>, channel identity, and the 16D model coordinate <em>z</em>&#8242;. Its vocabulary combines <strong>32 ordinary particle tokens</strong> with an open nuclear remnant catalog backed by the <strong>545-particle PDG v2 registry</strong> and <strong>AME2020</strong> nuclear ground-state masses.</p>
+              <p>Before every sampling step, a dynamic-programming completion mask prunes every token that cannot reach exact conservation of electric charge (<em>Q</em>), baryon number (<em>B</em>), electron and muon lepton numbers (<em>L</em><sub>e</sub>, <em>L</em><sub>&#956;</sub>), and available center-of-mass threshold energy. Dynamic 128-bit slot bitmasks support up to <strong><code>slot_cap = 120</code></strong> final-state particles (119 ordinary particles plus 1 closure remnant) with <strong>0 truncated events up to 50 GeV</strong>.</p>
+            </div>
+
+            <div class="dp-stepper">
+              <div class="dp-stepper-head">
+                <span class="dp-stepper-title">Interactive DP mask trace (&#957;&#956; + &#8308;&#8304;Ar, E&#957; = 1.20 GeV)</span>
+                <div class="segmented" role="group" aria-label="Select Stage 1 sampling step">
+                  <button type="button" class="is-active" data-dp-step="0" aria-pressed="true">Step 1</button>
+                  <button type="button" data-dp-step="1" aria-pressed="false">Step 2</button>
+                  <button type="button" data-dp-step="2" aria-pressed="false">Step 3</button>
+                  <button type="button" data-dp-step="3" aria-pressed="false">Close</button>
+                </div>
+              </div>
+              <div class="dp-ledger-line" id="dp-ledger-readout" aria-live="polite">
+                Prefix: [BOS] | Remaining: Q=+18, B=40, L&#956;=+1, Le=0 | Free budget: 1.181 GeV
+              </div>
+              <table class="dp-mask-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Candidate token</th>
+                    <th scope="col">Mask status</th>
+                    <th scope="col">Conservation check</th>
+                  </tr>
+                </thead>
+                <tbody id="dp-mask-rows">
+                  <tr>
+                    <td class="mono">&#956;&#8315; (PDG 13)</td>
+                    <td class="dp-state-open">Allowed</td>
+                    <td>Satisfies L&#956; = +1; leaves Q = +19, B = 40 reachable</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <dl class="kv-list stage-panel-kv">
+            <div>
+              <dt>Transformer trunk</dt>
+              <dd>6 layers, d = 256, H = 8, ff = 4</dd>
+            </div>
+            <div>
+              <dt>Particle and mass catalogs</dt>
+              <dd>32 tokens, 545 PDG v2, AME2020</dd>
+            </div>
+            <div>
+              <dt>Multiplicity capacity</dt>
+              <dd>slot_cap = 120 (0 truncated at 50 GeV)</dd>
+            </div>
+            <div>
+              <dt>Quantum-number exactness</dt>
+              <dd class="mono">ledger_exact_frac = 1.000</dd>
+            </div>
+          </dl>
+        </div>
+
+        <div class="stage-tab-panel" id="m2-panel-rate" role="tabpanel" aria-labelledby="m2-tab-rate" hidden>
+          <div class="stage-panel-grid">
+            <div class="stage-panel-copy">
+              <h3>Native spline cross-section head with strict bank masking</h3>
+              <p>Rather than relying on external lookup tables, <strong><code>RateHeadM2</code></strong> reads the Stage 1 prefix hidden state <strong><em>h</em><sub>1</sub></strong> (which already encodes the channel, target nucleus, energy scale, and 16D latent coordinate <em>z</em>&#8242;) and predicts the total absolute cross section log &#963;<sub>tot</sub>(<em>E</em><sub>&#957;</sub> | channel, <em>z</em>&#8242;) in units of 10<sup>&#8722;38</sup> cm&#178; per target.</p>
+              <p>On the flagship 50 GeV model, the head parameterizes <strong><code>direct_log_sigma_over_e</code></strong> using <strong>16-knot zero-mean orthonormal clamped cubic B-splines</strong>, capturing threshold turn-on at 0.11 GeV through smooth linear DIS scaling at 50 GeV. Strict <strong><code>has_abs_rate</code></strong> masking ensures flux-weighted or shape-only event banks contribute zero rate gradient while training composition and kinematics at full weight.</p>
+            </div>
+
+            <div>
+              <div class="arch-diagram" role="region" aria-label="RateHeadM2 dataflow diagram: prefix hidden state h1 feeds 16-knot clamped cubic B-spline basis to predict log sigma tot with has_abs_rate gradient gating">
+                <div class="flow-pipeline">
+                  <div class="flow-node flow-node-cobalt">
+                    <div class="flow-node-title">C prefix h<sub>1</sub></div>
+                    <div class="flow-node-meta">(E&#957;, ch, z&#8242;)</div>
+                  </div>
+                  <div class="flow-arrow flow-arrow-gold" aria-hidden="true">&#8594;</div>
+                  <div class="flow-node flow-node-gold">
+                    <div class="flow-node-title">16-knot cubic B-spline</div>
+                    <div class="flow-node-meta flow-node-meta-gold">log_sigma_over_e</div>
+                    <div class="flow-node-sub">Zero-mean orthonormal</div>
+                  </div>
+                  <div class="flow-arrow flow-arrow-green" aria-hidden="true">&#8594;</div>
+                  <div class="flow-node flow-node-green">
+                    <div class="flow-node-title">log &#963;<sub>tot</sub></div>
+                    <div class="flow-node-meta">10&#8315;&#179;&#8312; cm&#178;</div>
+                  </div>
+                </div>
+                <div class="flow-gate-connector" aria-hidden="true"></div>
+                <div class="flow-gate">
+                  <div class="flow-gate-title">has_abs_rate mask + KV option3</div>
+                  <div class="flow-gate-desc">Zero rate gradient from shape-only or CC-only banks</div>
+                </div>
+              </div>
+              <p class="arch-diagram-caption">Rate predictions couple directly to Born T1 training smoothness and R10_full experimental adaptation, enabling joint rate-plus-shape likelihood fits.</p>
+            </div>
+          </div>
+
+          <dl class="kv-list stage-panel-kv">
+            <div>
+              <dt>Spline basis</dt>
+              <dd>16-knot zero-mean clamped cubic B-splines</dd>
+            </div>
+            <div>
+              <dt>Parameterization</dt>
+              <dd class="mono">direct_log_sigma_over_e</dd>
+            </div>
+            <div>
+              <dt>Energy support</dt>
+              <dd>0.11 to 50.0 GeV (broadband flagship)</dd>
+            </div>
+            <div>
+              <dt>Gradient hygiene</dt>
+              <dd>Strict has_abs_rate masking + KV option3</dd>
+            </div>
+          </dl>
+        </div>
+
+        <div class="stage-tab-panel" id="m2-panel-k" role="tabpanel" aria-labelledby="m2-tab-k" hidden>
+          <div class="stage-panel-grid">
+            <div class="stage-panel-copy">
+              <h3>Recursive Binary-Recoil Cascade (BRC) with analytic float64 closure</h3>
+              <p>Given the discrete particle multiset from Stage 1, <strong>Stage 2 (<code>K91 V2</code>)</strong> generates exact four-momenta by recursively splitting the remaining center-of-mass system into two-body decays across a broadband recoil horizon of <strong><code>QMAX = 60.0 GeV</code></strong> (configurable 10 to 200 GeV). Continuous distributions combine Mixture of Logistics (<strong>MoL</strong>), coarse-to-fine (<strong><code>C2FHead</code></strong>) heads for sharp resonant lines such as the <strong>0.25 MeV &#960;&#8304; &#8594; &#947;&#947;</strong> peak (400&#215; above continuum), and equivariant/free von Mises (<strong><code>vm91</code></strong>) angular heads.</p>
+              <p>Each binary split carries an exact closed-form phase-space Jacobian <strong>log |det <em>J</em>|</strong>. Canonical closure-slot placement assigns the nuclear remnant (or heaviest dependent slot) to slot <em>n</em> &#8722; 1 and solves total lab four-momentum conservation analytically in <code>float64</code>, achieving <strong>max |&#916;<em>P</em><sub>lab</sub>| &lt; 10<sup>&#8722;13</sup> GeV</strong> (verified <code>8.53e-14 GeV</code> across 66,388 events up to 50 GeV, down to <code>5.33e-15 GeV</code> on <code>nu14_p</code>).</p>
+            </div>
+
+            <div>
+              <div class="arch-diagram" role="region" aria-label="Binary-Recoil Cascade recursive two-body split tree from center-of-mass root sqrt(s) into lepton, hadrons, and final closure remnant at slot n minus 1">
+                <div class="brc-tree">
+                  <div class="flow-node flow-node-cobalt brc-root">
+                    <div class="flow-node-title">CM root &#8730;s</div>
+                    <div class="flow-node-meta">Total initial invariant mass</div>
+                  </div>
+                  <div class="brc-split-stem" aria-hidden="true">
+                    <div class="brc-stem-col brc-stem-left"></div>
+                    <div class="brc-stem-col brc-stem-right"></div>
+                  </div>
+                  <div class="brc-mobile-arrow" aria-hidden="true">&#8595;</div>
+                  <div class="brc-row">
+                    <div class="flow-node flow-node-gold">
+                      <div class="flow-node-title flow-node-title-gold">Slot 0: lepton</div>
+                      <div class="flow-node-meta">l&#8315;, l&#8314;, or &#957;</div>
+                    </div>
+                    <div class="flow-node flow-node-slate">
+                      <div class="flow-node-title">Recoil X<sub>1</sub> (m<sub>1</sub>)</div>
+                      <div class="flow-node-meta">Hadronic recoil system</div>
+                    </div>
+                  </div>
+                  <div class="brc-split-stem" aria-hidden="true">
+                    <div class="brc-stem-col brc-stem-coral"></div>
+                    <div class="brc-stem-col brc-stem-teal"></div>
+                  </div>
+                  <div class="brc-mobile-arrow" aria-hidden="true">&#8595;</div>
+                  <div class="brc-row">
+                    <div class="flow-node flow-node-coral">
+                      <div class="flow-node-title flow-node-title-coral">Slots 1 .. n &#8722; 2</div>
+                      <div class="flow-node-sub">MoL + C2FHead + vm91</div>
+                    </div>
+                    <div class="flow-node flow-node-teal">
+                      <div class="flow-node-title flow-node-title-teal">Slot n &#8722; 1: Remnant</div>
+                      <div class="flow-node-meta">|&#916;P<sub>lab</sub>| &lt; 10&#8315;&#185;&#179; GeV</div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <p class="arch-diagram-caption">Every split samples valid recoil mass and CM angles inside the exact two-body kinematic envelope, then boosts to the lab frame in float64.</p>
+            </div>
+          </div>
+
+          <dl class="kv-list stage-panel-kv">
+            <div>
+              <dt>Kinematics chart</dt>
+              <dd>Recursive BRC (K91 V2), QMAX = 60.0 GeV</dd>
+            </div>
+            <div>
+              <dt>Continuous density heads</dt>
+              <dd>MoL, C2FHead, equivariant/free vm91</dd>
+            </div>
+            <div>
+              <dt>Lab 4-momentum closure</dt>
+              <dd class="mono">max |&#916;P_lab| &lt; 10&#8315;&#185;&#179; GeV (float64)</dd>
+            </div>
+            <div>
+              <dt>Narrow feature resolution</dt>
+              <dd>0.25 MeV &#960;&#8304; &#8594; &#947;&#947; line (400&#215; continuum)</dd>
+            </div>
+          </dl>
+        </div>
+
+        <div class="stage-tab-panel" id="m2-panel-explorer" role="tabpanel" aria-labelledby="m2-tab-explorer" hidden>
+          <div class="stage-panel-grid">
+            <div class="stage-panel-copy">
+              <h3>Inspect all 21.65M traced parameters live in the browser</h3>
+              <p>Stage 1 Composition <code>C</code>, <code>RateHeadM2</code>, Stage 2 Kinematics <code>K91</code>, and the 16D latent embedding <code>ZMap</code> compose end to end in a single <strong>~21.5M-parameter</strong> model (<strong>21.65M</strong> parameters traced in the browser Explorer; experimental LoRA adapters add only <strong>688,693</strong> parameters, 31&#215; smaller).</p>
+              <p>Launch the standalone Event-Flow Explorer to step through real attention maps inside <code>C</code>, watch the DP conservation mask prune impossible states, inspect every two-body BRC split in <code>K</code>, and rotate the conserved 3D final-state four-momenta interactively.</p>
+              <div class="stage-panel-cta">
+                <a class="btn-primary btn-primary-cobalt" href="nutmeg-explorer/">Launch Event-Flow Explorer <span aria-hidden="true">&#8599;</span></a>
+              </div>
+            </div>
+
+            <div>
+              <div class="media-frame-dark">
+                <img src="assets/brand/nutmeg-banner-dark.png" width="2400" height="800" loading="lazy" alt="NUTMEG dark detector chamber showing reconstructed neutrino-nucleus tracks">
+              </div>
+              <p class="arch-diagram-caption">Covers 18 default neutrino channels (&#957;&#956;, &#957;&#772;&#956;, &#957;e, &#957;&#772;e on &#8308;&#8304;Ar, &#185;&#178;C, &#185;&#8310;O, p, n) plus 4 electron channels in one unified checkpoint.</p>
+            </div>
+          </div>
+
+          <dl class="kv-list stage-panel-kv">
+            <div>
+              <dt>Production scale</dt>
+              <dd>~21.5M params (21.65M Explorer trace)</dd>
+            </div>
+            <div>
+              <dt>LoRA adaptation adapter</dt>
+              <dd>688,693 params (31&#215; smaller)</dd>
+            </div>
+            <div>
+              <dt>Channel registry</dt>
+              <dd>18 neutrino + 4 electron channels</dd>
+            </div>
+            <div>
+              <dt>Sampling throughput</dt>
+              <dd>1,591.3 ev/s on A100-40GB (0 failures)</dd>
+            </div>
+          </dl>
+        </div>
+
+        <div class="section-crosslinks">
+          <a class="inline-link" href="benchmarks.html#gallery">See Figure 1 &amp; Figure 2 fidelity benchmarks &#8594;</a>
+          <a class="inline-link" href="nutmeg-explorer/">Open live Event-Flow Explorer <span aria-hidden="true">&#8599;</span></a>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="latent-manifold" aria-labelledby="manifold-heading">
+      <div class="frame">
+        <div class="section-head">
+          <div>
+            <h2 id="manifold-heading">Navigate a smooth continuous space of nuclear models</h2>
+            <p>Observable-only MDS v3 calibration organizes 11 interaction models across GENIE, NEUT, NuWro, and GiBUU into a 16D latent space z&#8242; whose squared Euclidean distances ||z<sub>i</sub> &#8722; z<sub>j</sub>||&#178; track physical observable divergences across all 55 pairs (Pearson r = 0.967, Spearman &#961; = 0.944).</p>
+          </div>
+        </div>
+
+        <div class="stage-shell">
+          <div class="manifold-controls-top">
+            <div class="segmented" role="group" aria-label="Latent manifold operation mode">
+              <button type="button" class="is-active" data-manifold-mode="inspect" aria-pressed="true">Inspect models</button>
+              <button type="button" data-manifold-mode="interpolate" aria-pressed="false">Interpolate (&#945;)</button>
+              <button type="button" data-manifold-mode="zeroshot" aria-pressed="false">Zero-shot transfer</button>
+              <button type="button" data-manifold-mode="geodesic" aria-pressed="false">Geodesic and surgery</button>
+            </div>
+
+            <label class="toggle-check">
+              <input type="checkbox" id="manifold-stream-a">
+              <span>Show Stream A v2 additions (AR23, SuSAv2, G18_02a, NuWro SF, NEUT Pitt2019)</span>
+            </label>
+          </div>
+
+          <div class="manifold-subbar" id="manifold-bar-inspect">
+            <div class="control-field">
+              <label for="manifold-model-select">Selected generator anchor</label>
+              <select id="manifold-model-select" name="selected_model"></select>
+            </div>
+            <p class="manifold-subbar-note">Click or hover any point on the 2D MDS projection to inspect its nuclear initial state, FSI cascade, and manifold coordinates.</p>
+          </div>
+
+          <div class="manifold-subbar" id="manifold-bar-interpolate" hidden>
+            <div class="control-field">
+              <label for="manifold-gen-a">Generator A (&#945; = 0)</label>
+              <select id="manifold-gen-a" name="gen_a"></select>
+            </div>
+            <div class="control-field">
+              <label for="manifold-gen-b">Generator B (&#945; = 1)</label>
+              <select id="manifold-gen-b" name="gen_b"></select>
+            </div>
+            <div class="slider-field manifold-alpha-field">
+              <div class="slider-head">
+                <label for="manifold-alpha">Mixing fraction &#945;</label>
+                <span class="slider-val" id="manifold-alpha-val">0.50</span>
+              </div>
+              <input class="range-input" id="manifold-alpha" type="range" min="0" max="1" step="0.01" value="0.50" aria-label="Interpolation fraction alpha from 0 to 1">
+            </div>
+          </div>
+
+          <div class="manifold-subbar" id="manifold-bar-zeroshot" hidden>
+            <p class="manifold-subbar-note">Held-out <strong>GiBUU 2025</strong> (zero GiBUU training events): convex hull coordinate <code>z*_hull</code> fitted on only <strong>384</strong> &#957;&#956; on &#8308;&#8304;Ar events transfers blindly across unseen flavors and nuclei.</p>
+          </div>
+
+          <div class="manifold-subbar" id="manifold-bar-geodesic" hidden>
+            <div class="slider-field manifold-alpha-field">
+              <div class="slider-head">
+                <label for="manifold-geo-step">Geodesic distance s</label>
+                <span class="slider-val" id="manifold-geo-val">3.36&#963; (+173 MeV)</span>
+              </div>
+              <input class="range-input" id="manifold-geo-step" type="range" min="0" max="3.36" step="0.02" value="3.36" aria-label="Riemannian geodesic step s from 0 to 3.36 sigma">
+            </div>
+            <div class="segmented" role="group" aria-label="Geodesic and surgery focus">
+              <button type="button" class="is-active" data-geo-focus="both" aria-pressed="true">Show both</button>
+              <button type="button" data-geo-focus="geodesic" aria-pressed="false">Geodesic only</button>
+              <button type="button" data-geo-focus="surgery" aria-pressed="false">112D surgery only</button>
+            </div>
+          </div>
+
+          <div class="stage-body">
+            <div class="canvas-column">
+              <div class="manifold-canvas-viewport">
+                <canvas id="manifold-canvas" aria-label="Interactive 2D MDS projection of the 16D NUTMEG generator latent manifold"></canvas>
+              </div>
+              <div class="canvas-footer">
+                <div class="particle-legend" aria-label="Generator family legend">
+                  <span class="legend-item"><span class="legend-swatch swatch-genie"></span>GENIE</span>
+                  <span class="legend-item"><span class="legend-swatch swatch-neut"></span>NEUT</span>
+                  <span class="legend-item"><span class="legend-swatch swatch-nuwro"></span>NuWro</span>
+                  <span class="legend-item"><span class="legend-swatch swatch-gibuu"></span>GiBUU</span>
+                </div>
+                <div class="particle-inspect num" id="manifold-coords" aria-live="polite">Pearson r = 0.967, Spearman &#961; = 0.944 (55 pairs)</div>
+              </div>
+            </div>
+
+            <aside class="ledger-panel" aria-label="Latent manifold inspection details">
+              <div id="manifold-inspector" aria-live="polite">
+                <div class="ledger-reaction">
+                  <div class="ledger-reaction-label" id="manifold-panel-kicker">GENIE family (calibrated anchor)</div>
+                  <div class="ledger-reaction-eq" id="manifold-panel-title">GENIE G18_10a (hA)</div>
+                </div>
+                <p id="manifold-panel-desc" class="manifold-panel-desc">Local Fermi Gas (Valencia) initial state coupled to empirical hA2018 final-state interactions.</p>
+                <ul class="manifold-metric-list" id="manifold-panel-metrics"></ul>
+              </div>
+
+              <div class="ledger-footnote">
+                <div>Inspect the full-resolution published benchmark figures:</div>
+                <div class="manifold-links">
+                  <button type="button" class="text-action-btn" data-lightbox-src="assets/showcase/03_generator_latent_manifold.png" data-lightbox-group="physics-manifold" data-lightbox-title="Continuous multi-generator physics latent manifold (Slide 3)" data-lightbox-caption="Metric-calibrated 16D z' latent manifold organizing 11 interaction models across GENIE, NEUT, NuWro, and GiBUU whose squared Euclidean distances track observable divergences with Pearson r = 0.967 and Spearman rho = 0.944 across all 55 generator pairs.">Full Slide 3: Latent manifold</button>
+                  <button type="button" class="text-action-btn" data-lightbox-src="assets/showcase/04_latent_space_navigation.png" data-lightbox-group="physics-manifold" data-lightbox-title="Moving in latent physics space (Slide 4)" data-lightbox-caption="Four verified latent operations: smooth convex interpolation within +/- 0.15 nats/event, zero-shot transfer to held-out GiBUU from 384 events, Riemannian geodesic extrapolation to +173 MeV QE binding at 100% validity, and 112D Chimera surgery grafting GiBUU FSI onto GENIE G18_10a.">Full Slide 4: Latent navigation</button>
+                  <a class="inline-link" href="benchmarks.html#gallery">All benchmark figures &#8594;</a>
+                </div>
+              </div>
+            </aside>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-alt" id="theory-constraints" aria-labelledby="theory-heading">
+      <div class="frame">
+        <div class="section-head">
+          <div>
+            <h2 id="theory-heading">Keep experimental adaptation grounded in weak-scattering physics</h2>
+            <p>Four soft differentiable constraints encode exact one-boson-exchange weak-scattering identities, preventing unphysical cross-section drift during data adaptation and high-energy extrapolation without imposing parametric nuclear models.</p>
+          </div>
+        </div>
+
+        <div class="editorial-rows">
+          <div class="editorial-row">
+            <div class="editorial-row-lead">
+              <h3>Born one-boson-exchange scaling</h3>
+              <div class="editorial-row-meta num">&#963;(E) = C + B/E + A/E&#178; at fixed (|q|, &#969;, m<sub>l</sub>)</div>
+            </div>
+            <div class="editorial-row-body">
+              <p>At fixed three-momentum transfer |<strong>q</strong>|, energy transfer &#969;, and lepton mass <em>m</em><sub>l</sub>, any single-boson weak cross section is an exact quadratic polynomial in 1/<em>E</em><sub>&#957;</sub>. NUTMEG enforces this relation via band-free Legendre outer-anchor covariance and 4-point Full-Born Twin Stencils (<strong><code>T3-Extrap</code></strong>) that apply exact lab-frame Rodrigues rotations about <strong>z</strong><sub>beam</sub> &#215; <strong>q&#770;</strong>&#8202; plus &#960;-azimuthal mirroring around <strong>q&#770;</strong>&#8202;, preserving (|<strong>q</strong>|, &#969;, <em>Q</em>&#178;, <em>W</em>) and 4-momentum conservation identically across 4 energies while annihilating exact Born polynomials to <strong>&lt; 10<sup>&#8722;12</sup></strong>.</p>
+            </div>
+          </div>
+
+          <div class="editorial-row">
+            <div class="editorial-row-lead">
+              <h3>Finite-lepton-mass response-tensor positivity</h3>
+              <div class="editorial-row-meta num">y &#8805; y<sub>env</sub>(x); (L, 0) parabola P(x) = ((Q&#178; + m<sub>l</sub>&#178;)/4)(((x + &#969;)&#178; / m<sub>l</sub>&#178;) &#8722; 1)</div>
+            </div>
+            <div class="editorial-row-body">
+              <p>Every Hermitian positive-semidefinite 4&#215;4 hadronic tensor <em>W</em><sub>&#956;&#957;</sub> &#8805; 0 maps the Born triple (<em>C</em>, <em>B</em>, <em>A</em>) into the exact convex cone <strong><em>K</em>(|q|, &#969;, <em>m</em><sub>l</sub>)</strong>. In the affine slice (<em>x</em>, <em>y</em>) = (<em>B</em>/<em>C</em>, <em>A</em>/<em>C</em>), positivity requires <strong><em>y</em> &#8805; <em>y</em><sub>env</sub>(<em>x</em>)</strong>, where <em>y</em><sub>env</sub>(<em>x</em>) is the exact C&#185; convex lower envelope of {<em>p</em><sub>&#8722;</sub>, <em>p</em><sub>+</sub>, {<em>y</em> &#8805; <em>P</em>(<em>x</em>)}} combining the transverse rays <em>p</em><sub>&#177;</sub> with the parabolic epigraph <em>y</em> &#8805; <em>P</em>(<em>x</em>) of the 2&#215;2 longitudinal-scalar (<em>L</em>, 0) block. This gives <strong>0 / 12,000 false positives</strong> on valid PSD tensors where naive massless approximations fail on roughly 7% of rank-1 muon tensors.</p>
+            </div>
+          </div>
+
+          <div class="editorial-row">
+            <div class="editorial-row-lead">
+              <h3>Lepton-flavor universality</h3>
+              <div class="editorial-row-meta num">C(&#957;&#956;) = C(&#957;e) exact; B, A slack O(m&#956;&#178; / (Q&#178; + m&#956;&#178;))</div>
+            </div>
+            <div class="editorial-row-body">
+              <p>Weak couplings are identical for muon and electron flavors, enforcing exact high-energy equality <em>C</em><sup>(&#957;&#956;)</sup> = <em>C</em><sup>(&#957;e)</sup> to all orders in <em>m</em><sub>&#956;</sub> with calibrated finite-mass kinematic slack of order <em>O</em>(<em>m</em><sub>&#956;</sub>&#178; / (<em>Q</em>&#178; + <em>m</em><sub>&#956;</sub>&#178;)) on <em>B</em> and <em>A</em> across all <strong>8 LFU channel pairs</strong>. This transfers &#957;&#956; near-detector measurements directly onto &#957;e appearance predictions.</p>
+            </div>
+          </div>
+
+          <div class="editorial-row">
+            <div class="editorial-row-lead">
+              <h3>Charge symmetry, V-A swap, and azimuthal OBE</h3>
+              <div class="editorial-row-meta num">&#957; &#8596; &#957;&#772;&#8202; slack (N &#8722; Z)/A: 0.0 (&#185;&#178;C, &#185;&#8310;O), 0.10 (&#8308;&#8304;Ar)</div>
+            </div>
+            <div class="editorial-row-body">
+              <p>Three exact finite-<em>m</em><sub>l</sub> isoscalar identities connect neutrino and antineutrino Born triples for any PSD hadronic tensor <em>W</em><sub>&#956;&#957;</sub> (including arbitrary <em>W</em><sub>4</sub>, <em>W</em><sub>5</sub>), with explicit nuclear isospin slack proportional to (<em>N</em> &#8722; <em>Z</em>)/<em>A</em> (0.00 on &#185;&#178;C and &#185;&#8310;O; 0.10 on &#8308;&#8304;Ar):</p>
+              <ul class="theory-identities num">
+                <li>1. C<sup>(&#957;)</sup> &#8722; C<sup>(&#957;&#772;)</sup> = 0</li>
+                <li>2. (A<sup>(&#957;)</sup> &#8722; A<sup>(&#957;&#772;)</sup>) + [&#969;(Q&#178; + m<sub>l</sub>&#178;) / (2Q&#178;)] &#183; (B<sup>(&#957;)</sup> &#8722; B<sup>(&#957;&#772;)</sup>) = 0</li>
+                <li>3. |B<sup>(&#957;)</sup> &#8722; B<sup>(&#957;&#772;)</sup>| &#8804; 2|q| &#183; (C<sup>(&#957;)</sup> + C<sup>(&#957;&#772;)</sup>) / 2</li>
+              </ul>
+              <p>One-boson exchange also forbids hadronic azimuthal harmonics <em>n</em> &#8805; 3 around <strong>q&#770;</strong>&#8202;; NUTMEG's multi-channel prior library includes soft Huberized suppression of unphysical cos(<em>n</em>&#966;) and sin(<em>n</em>&#966;) moments for <em>n</em> = 3, 4.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="theory-summary">
+          <dl class="kv-list">
+            <div>
+              <dt>T1 training default</dt>
+              <dd>0.0% to 0.7% overhead, 65&#215; to 112&#215; lower out-of-hull rate blowup</dd>
+            </div>
+            <div>
+              <dt>R10_full symmetry reduction</dt>
+              <dd>89% to 94% reduction (Born 12.7&#963; &#8594; 0.73&#963;, LFU 17.3&#963; &#8594; 1.54&#963;, CS 4.5&#963; &#8594; 0.49&#963;)</dd>
+            </div>
+            <div>
+              <dt>Blind MicroBooNE holdout</dt>
+              <dd>+14% &#967;&#178;/ndf gain (3.91 &#8594; 3.38 across 55 LoRA bins)</dd>
+            </div>
+            <div>
+              <dt>Cross-energy MINERvA to T2K</dt>
+              <dd>+32% transfer gain (3.76 &#8594; 2.56 from 3 GeV to 0.6 GeV)</dd>
+            </div>
+          </dl>
+
+          <div class="theory-summary-foot">
+            <span>Training overhead verified with 0.0000 nat validation cost and 0 / 12,000 positivity-cone false positives.</span>
+            <div class="manifold-links">
+              <button type="button" class="text-action-btn" data-lightbox-src="assets/showcase/08_theory_constrained_adaptation.png" data-lightbox-title="Theory-guided adaptation with weak-scattering constraints (Slide 8)" data-lightbox-caption="Differentiable Born scaling, exact finite-lepton-mass response-tensor positivity cone (0 / 12,000 false positives), lepton-flavor universality, and charge-symmetry penalties (R10_full) cut symmetry violations by 89% to 94%, improve blind MicroBooNE holdout chi2/ndf by 14%, and improve MINERvA to T2K transfer by 32%.">Inspect full Slide 8: Theory constraints</button>
+              <a class="inline-link" href="benchmarks.html#gallery">Browse validation gallery &#8594;</a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="uq-framework" aria-labelledby="uq-heading">
+      <div class="frame split-editorial split-editorial-top">
+        <div>
+          <h2 id="uq-heading">Propagate experimental and nuclear uncertainties without retraining</h2>
+          <p class="uq-lead">Purely data-driven near-detector fits severely under-cover oscillation parameters when the true nuclear physics lies outside the parametric model family. NUTMEG separates and jointly propagates both structural nuclear-model uncertainty and experimental fit uncertainty in one unified covariance.</p>
+
+          <div class="uq-pillars">
+            <div class="uq-pillar">
+              <h3>Structural nuclear-model uncertainty (T1)</h3>
+              <p>Quantifies epistemic spread across the multi-generator ensemble using GL(<em>d</em>)-invariant <strong><code>rank_aware_neff</code></strong> shrinkage and exposure-invariant frozen-reference out-of-distribution gating <strong><code>P_prof</code></strong>, verified with zero drift across <strong>0.1&#215; to 100&#215;</strong> detector exposure.</p>
+            </div>
+
+            <div class="uq-pillar">
+              <h3>Experimental data and fit uncertainty (T2)</h3>
+              <p>Propagates published experimental covariance matrices, unfolding regularization, and shared-beamline flux correlations through low-rank <strong>Woodbury covariance profiling</strong> directly in the model's tangent space.</p>
+            </div>
+          </div>
+
+          <p class="uq-scope-note"><strong>Channel scope and CH normalization:</strong> The v1 unified checkpoint spans <strong>22 channels</strong> (18 neutrino + 4 electron across &#8308;&#8304;Ar, &#185;&#178;C, &#185;&#8310;O, p, n; &#957;<sub>&#964;</sub> and &#8309;&#8310;Fe are not in the v1 registry) with energy contracts of <strong>0.11 to 50 GeV</strong> (<code>nutmeg-m2-50gev</code>) and <strong>0.11 to 9.0 GeV</strong> (Stream A v2). Hydrocarbon CH CC0&#960; cross sections normalize per nucleon by <code>1/13</code> because free-proton CC0&#960; vanishes identically (&#963;<sub>p</sub><sup>CC0&#960;</sup> = 0 by electric charge conservation).</p>
+
+          <div class="uq-links">
+            <a class="inline-link" href="benchmarks.html#oscillations">See oscillation coverage benchmarks &#8594;</a>
+            <a class="inline-link" href="tools.html#releases">Inspect UQReleaseBundle tools &#8594;</a>
+            <a class="inline-link" href="tools.html#channels">Browse 22-channel matrix &#8594;</a>
+          </div>
+        </div>
+
+        <div class="basis-panel">
+          <h3>Propagate uncertainties in 112D without PyTorch</h3>
+          <p>NUTMEG compresses Jacobian-vector products across the entire M2 network into a portable <strong>112-dimensional universal basis</strong> shipped as standalone <code>.npz</code> <strong><code>UQReleaseBundle</code></strong> packs. Including composition and kinematics trunk directions closes the <strong>2.0&#215; to 2.6&#215;</strong> quasielastic blind spot found in legacy 80D bases.</p>
+
+          <div class="uq-equation equation-card" aria-label="112D JVP contraction and strictly PSD joint covariance equations">
+            <div class="uq-equation-line num">J<sub>obs</sub> = I<sup>T</sup> w &#968; &nbsp;&nbsp; (&#968;(x<sub>i</sub>) &#8712; &#8477;&#185;&#185;&#178;, arbitrary bin indicators I<sub>ib</sub>)</div>
+            <div class="uq-equation-line num">C<sub>tot</sub> = C<sub>T2</sub>(Woodbury) + C<sub>T1</sub>(V2.5) &nbsp;&nbsp; (strictly PSD, pure NumPy &lt; 0.2 s)</div>
+            <div class="uq-equation-note">Precomputed orthonormal scores &#968; contract with any user binning without PyTorch; exact inverse shifts &#916;&#945; &#8594; &#916;&#952; verify extreme universes via direct generation.</div>
+          </div>
+
+          <div class="basis-bar" role="img" aria-label="112D universal basis split: 16 z-prime latent manifold, 32 composition C trunk, 64 kinematics K cascade">
+            <div class="basis-seg-z"></div>
+            <div class="basis-seg-c"></div>
+            <div class="basis-seg-k"></div>
+          </div>
+
+          <div class="basis-legend">
+            <div class="basis-legend-item">
+              <span class="basis-swatch basis-swatch-z"></span>
+              <div><strong>16 z&#8242;</strong>Continuous generator manifold coordinates</div>
+            </div>
+            <div class="basis-legend-item">
+              <span class="basis-swatch basis-swatch-c"></span>
+              <div><strong>32 C</strong>Stage 1 composition and rate trunk directions</div>
+            </div>
+            <div class="basis-legend-item">
+              <span class="basis-swatch basis-swatch-k"></span>
+              <div><strong>64 K</strong>Stage 2 BRC kinematics cascade directions</div>
+            </div>
+          </div>
+
+          <dl class="kv-list">
+            <div>
+              <dt>Portable runtime</dt>
+              <dd>&lt; 0.2 s on pure CPU (NumPy only, zero PyTorch)</dd>
+            </div>
+            <div>
+              <dt>Release artifacts</dt>
+              <dd class="mono">jvp_release_112d.npz</dd>
+            </div>
+            <div>
+              <dt>DUNE-like coverage (1300 km)</dt>
+              <dd>70.1% (68% CL) / 92.0% (90% CL) across 8 truth models</dd>
+            </div>
+            <div>
+              <dt>T2K-like coverage (295 km)</dt>
+              <dd>71.7% / 93.2% (15.4&#215; better Winkler90 vs T2-only)</dd>
+            </div>
+          </dl>
+        </div>
+      </div>
+    </section>
   </main>
+
+  <footer class="site-footer">
+    <div class="frame">
+      <div class="footer-grid">
+        <div>
+          <a class="brand" href="index.html">
+            <img class="brand-mark" src="assets/tumble-blue.png" width="28" height="31" alt="">
+            <span>NUTMEG</span>
+          </a>
+          <p class="footer-brand-desc">Neural neutrino event generation with exact physical conservation, differentiable per-event likelihoods, experimental adaptation, and calibrated uncertainties.</p>
+        </div>
+
+        <div class="footer-col">
+          <h3>Explore</h3>
+          <ul class="footer-links">
+            <li><a href="index.html">Home</a></li>
+            <li><a href="physics.html">Physics and architecture</a></li>
+            <li><a href="benchmarks.html">Benchmarks and scorecard</a></li>
+            <li><a href="tools.html">CLI tools and HDF5 schema</a></li>
+            <li><a href="community.html">Community and citation</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h3>Interactive and models</h3>
+          <ul class="footer-links">
+            <li><a href="nutmeg-explorer/">Event-Flow Explorer <span aria-hidden="true">&#8599;</span></a></li>
+            <li><a href="https://huggingface.co/NUTMEG-Generator" target="_blank" rel="noopener">Hugging Face Hub <span aria-hidden="true">&#8599;</span></a></li>
+            <li><a href="https://huggingface.co/NUTMEG-Generator/nutmeg-m2-50gev" target="_blank" rel="noopener">nutmeg-m2-50gev <span aria-hidden="true">&#8599;</span></a></li>
+            <li><a href="https://huggingface.co/NUTMEG-Generator/nutmeg-m2-microboone-tune" target="_blank" rel="noopener">nutmeg-m2-microboone-tune <span aria-hidden="true">&#8599;</span></a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h3>Project</h3>
+          <ul class="footer-links">
+            <li><a href="https://github.com/NUTMEG-Generator/nutmeg" target="_blank" rel="noopener">GitHub repository <span aria-hidden="true">&#8599;</span></a></li>
+            <li><a href="community.html#citation">Cite NUTMEG</a></li>
+            <li><a href="community.html#brand-kit">Brand kit and logos</a></li>
+            <li><a href="https://github.com/NUTMEG-Generator/nutmeg/blob/HEAD/LICENSE" target="_blank" rel="noopener">MIT License <span aria-hidden="true">&#8599;</span></a></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="footer-bottom">
+        <span>MIT License. Pablo Barham Alz&#225;s and the NUTMEG Contributors (2026).</span>
+        <span class="mono">nutmeg-generator v0.1.0</span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="js/site-common.js" defer></script>
+  <script src="js/physics-lab.js" defer></script>
 </body>
 </html>

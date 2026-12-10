@@ -1,0 +1,687 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ffc83d">
+  <meta name="description" content="Quantitative benchmarks comparing NUTMEG against Monte Carlo generators, real MicroBooNE, MINERvA, and T2K data releases, unseen nuclear models, and long-baseline oscillation fits.">
+  <title>Benchmarks and validation: NUTMEG</title>
+  <link rel="icon" href="assets/tumble-blue.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="site.css">
+  <link rel="stylesheet" href="css/benchmarks.css">
+</head>
+<body class="page-sub">
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="site-header" data-scrolled="false">
+    <div class="frame header-inner">
+      <a class="brand" href="index.html" aria-label="NUTMEG home">
+        <img class="brand-mark" src="assets/tumble-blue.png" width="28" height="31" alt="">
+        <span>NUTMEG</span>
+      </a>
+      <nav class="site-nav" aria-label="Primary navigation">
+        <a href="physics.html">Physics</a>
+        <a href="benchmarks.html" aria-current="page">Benchmarks</a>
+        <a href="tools.html">Tools</a>
+        <a href="community.html">Community</a>
+        <a href="nutmeg-explorer/">Explorer <span aria-hidden="true">&#8599;</span></a>
+        <a href="https://github.com/NUTMEG-Generator/nutmeg" target="_blank" rel="noopener">GitHub <span aria-hidden="true">&#8599;</span></a>
+      </nav>
+      <button type="button" class="nav-toggle" aria-expanded="false" aria-controls="mobile-nav-drawer">
+        <span data-nav-label>Menu</span>
+      </button>
+    </div>
+    <nav class="nav-drawer" id="mobile-nav-drawer" aria-label="Mobile navigation" hidden>
+      <div class="frame nav-drawer-list">
+        <a href="index.html">Home</a>
+        <a href="physics.html">Physics</a>
+        <a href="benchmarks.html" aria-current="page">Benchmarks</a>
+        <a href="tools.html">Tools</a>
+        <a href="community.html">Community</a>
+        <a href="nutmeg-explorer/">Explorer <span aria-hidden="true">&#8599;</span></a>
+        <a href="https://github.com/NUTMEG-Generator/nutmeg" target="_blank" rel="noopener">GitHub <span aria-hidden="true">&#8599;</span></a>
+      </div>
+    </nav>
+  </header>
+
+  <main id="main">
+    <section class="page-header" aria-labelledby="benchmarks-title">
+      <div class="frame">
+        <h1 id="benchmarks-title">Physics validation, experimental benchmarks, and oscillation coverage</h1>
+        <p>Quantitative benchmarks comparing NUTMEG against Monte Carlo generators, real MicroBooNE, MINERvA, and T2K data releases, unseen nuclear models, and long-baseline oscillation fits.</p>
+      </div>
+    </section>
+
+    <section class="section" id="gallery" aria-labelledby="gallery-heading">
+      <div class="frame">
+        <div class="section-head">
+          <div>
+            <h2 id="gallery-heading">Inspect every verified benchmark figure at full resolution</h2>
+            <p>Filter the eight publication figures by topic or click any plot to open the zoomable full-resolution lightbox with keyboard navigation.</p>
+          </div>
+        </div>
+
+        <div class="gallery-toolbar">
+          <div class="segmented" role="group" aria-label="Filter benchmark figures by category" id="gallery-filter">
+            <button type="button" class="is-active" data-filter="all" aria-pressed="true">All eight</button>
+            <button type="button" data-filter="fidelity" aria-pressed="false">Event fidelity</button>
+            <button type="button" data-filter="latent" aria-pressed="false">Latent space</button>
+            <button type="button" data-filter="experimental" aria-pressed="false">Experimental data</button>
+            <button type="button" data-filter="oscillations" aria-pressed="false">Oscillations &amp; theory</button>
+          </div>
+          <div class="gallery-count num" id="gallery-count" aria-live="polite">Showing 8 of 8 figures</div>
+        </div>
+
+        <div class="benchmark-grid" id="benchmark-grid">
+          <figure class="benchmark-item" data-category="fidelity">
+            <div class="benchmark-media">
+              <img src="assets/showcase/01_multichannel_kinematics.png" width="3082" height="1737" alt="Figure 1: Multi-channel exclusive kinematics across Ar40, C12, and O16 plus the narrow 0.25 MeV pi0 to gamma gamma decay line" data-zoomable data-lightbox-group="benchmarks" data-lightbox-title="Figure 1: Multi-channel exclusive kinematics and narrow decay lines" data-lightbox-caption="Single unified NUTMEG model reproducing charged-lepton energy (KS = 0.010), hadronic mass W with the Delta(1232) peak (KS = 0.014 on Ar40, 0.008 on C12), transverse imbalance (KS = 0.015), positron momentum on O16 (KS = 0.008), and the 0.25 MeV pi0 to gamma gamma decay line (400x above continuum, yield ratio 1.02, N = 262,144) with max |Delta P| < 10^-13 GeV.">
+            </div>
+            <figcaption class="benchmark-caption">
+              <div>
+                <h3>Reproduce exclusive kinematics and narrow decay features</h3>
+                <div class="benchmark-metric num">Figure 1 &middot; KS 0.008 to 0.015 &middot; &#960;&#8304; &#8594; &#947;&#947; 0.25 MeV line (400&#215; continuum)</div>
+                <p class="benchmark-summary">One unified model matches held-out GENIE, NuWro, NEUT, and GiBUU truth across &#8308;&#8304;Ar, &#185;&#178;C, and &#185;&#8310;O, resolving the &#916;(1232) peak and narrow &#960;&#8304; &#8594; &#947;&#947; line (yield ratio 1.02, N = 262,144) at exact conservation.</p>
+              </div>
+              <div class="benchmark-actions">
+                <button type="button" class="text-action-btn" data-lightbox-src="assets/showcase/01_multichannel_kinematics.png" data-lightbox-group="benchmarks" data-lightbox-title="Figure 1: Multi-channel exclusive kinematics and narrow decay lines" data-lightbox-caption="Single unified NUTMEG model reproducing charged-lepton energy (KS = 0.010), hadronic mass W with the Delta(1232) peak (KS = 0.014 on Ar40, 0.008 on C12), transverse imbalance (KS = 0.015), positron momentum on O16 (KS = 0.008), and the 0.25 MeV pi0 to gamma gamma decay line (400x above continuum, yield ratio 1.02, N = 262,144) with max |Delta P| < 10^-13 GeV.">Inspect full resolution</button>
+              </div>
+            </figcaption>
+          </figure>
+
+          <figure class="benchmark-item" data-category="fidelity">
+            <div class="benchmark-media">
+              <img src="assets/showcase/02_multigenerator_fidelity.png" width="3120" height="2338" loading="lazy" alt="Figure 2: Single shared 21.5M-parameter NUTMEG model reproducing eight GENIE, NEUT, and NuWro models on Ar40 delta pT and C12 leading pion momentum" data-zoomable data-lightbox-group="benchmarks" data-lightbox-title="Figure 2: Single shared model across diverse generators" data-lightbox-caption="One shared 21.5M-parameter model evaluated at each generator's 16D z' coordinate reproduces GENIE (hA, hN, INCL++, CRPA21), NEUT (5.8, DCC), and NuWro (25.3, LFG+RPA) across nu_mu on Ar40 delta pT and anti-nu_mu on C12 leading pion momentum with KS = 0.0032 to 0.0141 (131,072 held-out events per generator).">
+            </div>
+            <figcaption class="benchmark-caption">
+              <div>
+                <h3>Match eight interaction models from one shared checkpoint</h3>
+                <div class="benchmark-metric num">Figure 2 &middot; KS 0.0032 to 0.0141 &middot; 131,072 held-out events/generator</div>
+                <p class="benchmark-summary">Conditioning one 21.5M-parameter checkpoint on each generator's 16D z&#8242; coordinate reproduces GENIE, NEUT, and NuWro tunes across &#957;&#956; on &#8308;&#8304;Ar &#948;pT and &#957;&#772;&#956; on &#185;&#178;C leading pion momentum.</p>
+              </div>
+              <div class="benchmark-actions">
+                <button type="button" class="text-action-btn" data-lightbox-src="assets/showcase/02_multigenerator_fidelity.png" data-lightbox-group="benchmarks" data-lightbox-title="Figure 2: Single shared model across diverse generators" data-lightbox-caption="One shared 21.5M-parameter model evaluated at each generator's 16D z' coordinate reproduces GENIE (hA, hN, INCL++, CRPA21), NEUT (5.8, DCC), and NuWro (25.3, LFG+RPA) across nu_mu on Ar40 delta pT and anti-nu_mu on C12 leading pion momentum with KS = 0.0032 to 0.0141 (131,072 held-out events per generator).">Inspect full resolution</button>
+              </div>
+            </figcaption>
+          </figure>
+
+          <figure class="benchmark-item benchmark-item-wide" data-category="latent">
+            <div class="benchmark-media">
+              <img src="assets/showcase/03_generator_latent_manifold.png" width="2909" height="1200" loading="lazy" alt="Figure 3: Continuous 16D multi-generator latent space organizing 11 GENIE, NuWro, NEUT, and GiBUU interaction models with metric distance calibration" data-zoomable data-lightbox-group="benchmarks" data-lightbox-title="Figure 3: Metric-calibrated multi-generator latent manifold" data-lightbox-caption="Eleven core interaction models across GENIE, NuWro, NEUT, and GiBUU embedded in a smooth 16D manifold whose squared Euclidean distances track physical observable divergences across all 55 generator pairs (Pearson r = 0.967, Spearman rho = 0.944).">
+            </div>
+            <figcaption class="benchmark-caption">
+              <div>
+                <h3>Organize eleven nuclear models on a calibrated manifold</h3>
+                <div class="benchmark-metric num">Figure 3 &middot; 11 models (55 pairs) &middot; Pearson r = 0.967 &middot; Spearman &#961; = 0.944</div>
+                <p class="benchmark-summary">Squared Euclidean distances in NUTMEG's 16D z&#8242; space align directly with physical observable divergences across all 45 GENIE, NEUT, and NuWro pairs plus 10 cross-family pairs with GiBUU 2025.</p>
+              </div>
+              <div class="benchmark-actions">
+                <button type="button" class="text-action-btn" data-lightbox-src="assets/showcase/03_generator_latent_manifold.png" data-lightbox-group="benchmarks" data-lightbox-title="Figure 3: Metric-calibrated multi-generator latent manifold" data-lightbox-caption="Eleven core interaction models across GENIE, NuWro, NEUT, and GiBUU embedded in a smooth 16D manifold whose squared Euclidean distances track physical observable divergences across all 55 generator pairs (Pearson r = 0.967, Spearman rho = 0.944).">Inspect full resolution</button>
+              </div>
+            </figcaption>
+          </figure>
+
+          <figure class="benchmark-item" data-category="latent">
+            <div class="benchmark-media">
+              <img src="assets/showcase/04_latent_space_navigation.png" width="3070" height="1812" loading="lazy" alt="Figure 4: Four latent-space operations showing smooth interpolation, zero-shot held-out GiBUU transfer, geodesic extrapolation, and 112D Chimera FSI surgery" data-zoomable data-lightbox-group="benchmarks" data-lightbox-title="Figure 4: Navigating continuous latent physics space" data-lightbox-caption="Four verified latent operations: smooth convex interpolation within +/- 0.15 nats/event, zero-shot transfer to held-out GiBUU fitted on 384 nu_mu on Ar40 events, Riemannian geodesic extrapolation to +173 MeV QE binding peak past all 17 training worlds at 100.0% validity (1.31M draws/curve), and 112D Chimera surgery grafting GiBUU FSI onto GENIE G18_10a.">
+            </div>
+            <figcaption class="benchmark-caption">
+              <div>
+                <h3>Interpolate, transfer, extrapolate, and graft nuclear physics</h3>
+                <div class="benchmark-metric num">Figure 4 &middot; &#177;0.15 nats mixture tracking &middot; +173 MeV geodesic (100% valid)</div>
+                <p class="benchmark-summary">Moves continuously between generators with no dead valleys, fits held-out GiBUU from 384 events, extrapolates past all 17 training worlds (1.31M draws/curve), and grafts GiBUU FSI onto GENIE G18_10a (&lt;Tp&gt; 218 &#8594; 192 MeV).</p>
+              </div>
+              <div class="benchmark-actions">
+                <button type="button" class="text-action-btn" data-lightbox-src="assets/showcase/04_latent_space_navigation.png" data-lightbox-group="benchmarks" data-lightbox-title="Figure 4: Navigating continuous latent physics space" data-lightbox-caption="Four verified latent operations: smooth convex interpolation within +/- 0.15 nats/event, zero-shot transfer to held-out GiBUU fitted on 384 nu_mu on Ar40 events, Riemannian geodesic extrapolation to +173 MeV QE binding peak past all 17 training worlds at 100.0% validity (1.31M draws/curve), and 112D Chimera surgery grafting GiBUU FSI onto GENIE G18_10a.">Inspect full resolution</button>
+              </div>
+            </figcaption>
+          </figure>
+
+          <figure class="benchmark-item" data-category="experimental">
+            <div class="benchmark-media">
+              <img src="assets/showcase/05_experimental_adaptation_microboone.png" width="3192" height="1826" loading="lazy" alt="Figure 5: Direct experimental adaptation on MicroBooNE BNB liquid argon and blind 520-DoF multi-differential evaluation" data-zoomable data-lightbox-group="benchmarks" data-lightbox-title="Figure 5: Direct experimental adaptation on MicroBooNE BNB data" data-lightbox-caption="Jointly adapted on 238 DoF of MicroBooNE CC0pi Np and 1D CC-inclusive data (Born-constrained) and evaluated blindly on 520 DoF of energy-transfer and 2D/3D releases: blind chi2 drops from 985.7/520 (GENIE uB) to 501.4/520 (0.96/ndf, 75.2% / 90.8% empirical coverage), and full 14-block 621-DoF chi2 drops from 1652.8 to 628.5 (90.7% coverage at 90% CL).">
+            </div>
+            <figcaption class="benchmark-caption">
+              <div>
+                <h3>Adapt directly to MicroBooNE argon and predict blind 2D/3D blocks</h3>
+                <div class="benchmark-metric num">Figure 5 &middot; Blind 520 DoF: 985.7 &#8594; 501.4 (0.96/ndf) &middot; 75.2% / 90.8% cov</div>
+                <p class="benchmark-summary">Jointly fitted on 238 DoF with weak-scattering constraints, cutting full 14-block correlated &#967;&#178; across 621 DoF from 1652.8 (GENIE &#956;B tune) to 628.5 (1.01/ndf, 90.7% coverage at 90% CL).</p>
+              </div>
+              <div class="benchmark-actions">
+                <button type="button" class="text-action-btn" data-lightbox-src="assets/showcase/05_experimental_adaptation_microboone.png" data-lightbox-group="benchmarks" data-lightbox-title="Figure 5: Direct experimental adaptation on MicroBooNE BNB data" data-lightbox-caption="Jointly adapted on 238 DoF of MicroBooNE CC0pi Np and 1D CC-inclusive data (Born-constrained) and evaluated blindly on 520 DoF of energy-transfer and 2D/3D releases: blind chi2 drops from 985.7/520 (GENIE uB) to 501.4/520 (0.96/ndf, 75.2% / 90.8% empirical coverage), and full 14-block 621-DoF chi2 drops from 1652.8 to 628.5 (90.7% coverage at 90% CL).">Inspect full resolution</button>
+              </div>
+            </figcaption>
+          </figure>
+
+          <figure class="benchmark-item" data-category="experimental">
+            <div class="benchmark-media">
+              <img src="assets/showcase/06_cross_experiment_transfer.png" width="2887" height="1660" loading="lazy" alt="Figure 6: Zero-shot Ar40 to hydrocarbon transfer onto MINERvA LE and T2K ND280 plus frequentist coverage under three unseen generators" data-zoomable data-lightbox-group="benchmarks" data-lightbox-title="Figure 6: Zero-shot argon-to-hydrocarbon transfer and unseen OOD calibration" data-lightbox-caption="MicroBooNE 40Ar tune evaluated zero-shot on CH data (zero hydrocarbon bins in fit): mean chi2/ndf = 0.94 on MINERvA LE (69.7% / 91.6% cov) and 0.93 on T2K ND280 (75.0% / 91.7% cov) with 0.94 to 1.00 rate ratios, plus calibrated 68%/90% coverage on unseen GENIE HF-QEL (66.5% / 89.0%), NEUT 5.9.2 (70.1% / 91.9%), and NuWro 25.11.1 (61.5% / 91.0%).">
+            </div>
+            <figcaption class="benchmark-caption">
+              <div>
+                <h3>Generalize zero-shot from argon to hydrocarbon and unseen models</h3>
+                <div class="benchmark-metric num">Figure 6 &middot; MINERvA 0.94/ndf &middot; T2K 0.93/ndf &middot; Unseen OOD 89.0% to 91.9%</div>
+                <p class="benchmark-summary">With zero CH data in the fit, the &#8308;&#8304;Ar tune predicts MINERvA LE and T2K ND280 STV releases at 0.94 to 1.00 absolute rate ratios and maintains calibrated 68%/90% coverage on three unseen OOD generators.</p>
+              </div>
+              <div class="benchmark-actions">
+                <button type="button" class="text-action-btn" data-lightbox-src="assets/showcase/06_cross_experiment_transfer.png" data-lightbox-group="benchmarks" data-lightbox-title="Figure 6: Zero-shot argon-to-hydrocarbon transfer and unseen OOD calibration" data-lightbox-caption="MicroBooNE 40Ar tune evaluated zero-shot on CH data (zero hydrocarbon bins in fit): mean chi2/ndf = 0.94 on MINERvA LE (69.7% / 91.6% cov) and 0.93 on T2K ND280 (75.0% / 91.7% cov) with 0.94 to 1.00 rate ratios, plus calibrated 68%/90% coverage on unseen GENIE HF-QEL (66.5% / 89.0%), NEUT 5.9.2 (70.1% / 91.9%), and NuWro 25.11.1 (61.5% / 91.0%).">Inspect full resolution</button>
+              </div>
+            </figcaption>
+          </figure>
+
+          <figure class="benchmark-item" data-category="oscillations">
+            <div class="benchmark-media">
+              <img src="assets/showcase/07_oscillation_uncertainty_coverage.png" width="2946" height="1758" loading="lazy" alt="Figure 7: DUNE-like 1300 km exact 2D profile-likelihood oscillation contours and frequentist coverage across eight held-out truth generators" data-zoomable data-lightbox-group="benchmarks" data-lightbox-title="Figure 7: Long-baseline oscillation coverage (DUNE-like, L = 1300 km)" data-lightbox-caption="Exact 2D profile-likelihood contours in (sin^2 theta_23, Delta m^2_32) across 8 held-out truth generators: near-detector data-only fits achieve only 8.4% / 22.9% coverage under nuclear-model mismatch, whereas NUTMEG combined experimental and nuclear uncertainty achieves calibrated 70.1% / 92.0% frequentist coverage.">
+            </div>
+            <figcaption class="benchmark-caption">
+              <div>
+                <h3>Calibrate long-baseline oscillation contours under model mismatch</h3>
+                <div class="benchmark-metric num">Figure 7 &middot; DUNE-like 1300 km &middot; Data-only 8.4%/22.9% &#8594; NUTMEG 70.1%/92.0%</div>
+                <p class="benchmark-summary">Exact 2D profile-likelihood fits across 8 held-out truth generators show near-detector data-only fits severely under-covering, while NUTMEG combined uncertainty restores nominal 68% and 90% coverage.</p>
+              </div>
+              <div class="benchmark-actions">
+                <button type="button" class="text-action-btn" data-lightbox-src="assets/showcase/07_oscillation_uncertainty_coverage.png" data-lightbox-group="benchmarks" data-lightbox-title="Figure 7: Long-baseline oscillation coverage (DUNE-like, L = 1300 km)" data-lightbox-caption="Exact 2D profile-likelihood contours in (sin^2 theta_23, Delta m^2_32) across 8 held-out truth generators: near-detector data-only fits achieve only 8.4% / 22.9% coverage under nuclear-model mismatch, whereas NUTMEG combined experimental and nuclear uncertainty achieves calibrated 70.1% / 92.0% frequentist coverage.">Inspect full resolution</button>
+              </div>
+            </figcaption>
+          </figure>
+
+          <figure class="benchmark-item benchmark-item-wide" data-category="oscillations">
+            <div class="benchmark-media">
+              <img src="assets/showcase/08_theory_constrained_adaptation.png" width="3226" height="1130" loading="lazy" alt="Figure 8: Weak-scattering theory constraints during adaptation enforcing Born scaling, response-tensor positivity, lepton-flavor universality, and charge symmetry" data-zoomable data-lightbox-group="benchmarks" data-lightbox-title="Figure 8: Weak-scattering theory constraints during adaptation (R10_full)" data-lightbox-caption="Differentiable Born scaling, exact finite-lepton-mass response-tensor positivity cone (0 / 12,000 false positives), lepton-flavor universality, and charge-symmetry constraints (R10_full) cut violation significance by 89% to 94% (Born 12.7 to 0.73 sigma, LFU 17.3 to 1.54 sigma, charge symmetry 4.5 to 0.49 sigma), improve blind MicroBooNE holdout by 14%, and improve MINERvA to T2K transfer by 32%.">
+            </div>
+            <figcaption class="benchmark-caption">
+              <div>
+                <h3>Enforce weak-scattering symmetries and positivity during adaptation</h3>
+                <div class="benchmark-metric num">Figure 8 &middot; Violations cut 89% to 94% &middot; 0 / 12,000 positivity false positives</div>
+                <p class="benchmark-summary">Differentiable <code>R10_full</code> penalties bring Born, LFU, and charge-symmetry residuals inside <code>|z| &le; 2&#963;</code> while cutting blind MicroBooNE holdout &#967;&#178;/ndf by 14% and MINERvA to T2K transfer error by 32%.</p>
+              </div>
+              <div class="benchmark-actions">
+                <button type="button" class="text-action-btn" data-lightbox-src="assets/showcase/08_theory_constrained_adaptation.png" data-lightbox-group="benchmarks" data-lightbox-title="Figure 8: Weak-scattering theory constraints during adaptation (R10_full)" data-lightbox-caption="Differentiable Born scaling, exact finite-lepton-mass response-tensor positivity cone (0 / 12,000 false positives), lepton-flavor universality, and charge-symmetry constraints (R10_full) cut violation significance by 89% to 94% (Born 12.7 to 0.73 sigma, LFU 17.3 to 1.54 sigma, charge symmetry 4.5 to 0.49 sigma), improve blind MicroBooNE holdout by 14%, and improve MINERvA to T2K transfer by 32%.">Inspect full resolution</button>
+              </div>
+            </figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-alt" id="experimental-scorecard" aria-labelledby="scorecard-heading">
+      <div class="frame">
+        <div class="section-head">
+          <div>
+            <h2 id="scorecard-heading">Improve blind multi-differential predictions across nuclei and beamlines</h2>
+          </div>
+        </div>
+
+        <div class="scorecard-intro">
+          <p>NUTMEG is adapted jointly on 238 degrees of freedom from MicroBooNE BNB liquid-argon data (CC0&#960; Np <code>arXiv:2609.40237</code>, 145 DoF, and 1D CC-inclusive <code>arXiv:2402.19216</code>, 93 DoF) under Born weak-scattering constraints. The resulting model is evaluated blindly on 520 DoF of held-out MicroBooNE energy-transfer and 2D/3D releases, transferred zero-shot onto hydrocarbon (CH) MINERvA LE and T2K ND280 data without fitting a single carbon bin, and stress-tested against three strictly unseen generators.</p>
+          <p>In the summary scorecard below, NUTMEG reduced &#967;&#178;/ndf metrics (<span class="num">501.4/520</span>, <span class="num">628.5/621</span>, <span class="num">0.94/ndf</span>, and <span class="num">0.93/ndf</span>) evaluate total predictive covariance (<code>C_exp + C_T1+T2</code>), whereas GENIE &#956;B and exp-only reference baselines use <code>C_exp</code> alone. Near-nominal empirical 68% and 90% coverage confirms calibrated total uncertainties without variance inflation.</p>
+        </div>
+
+        <div class="data-table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th scope="col">Benchmark</th>
+                <th scope="col">Target and beam</th>
+                <th scope="col">Evaluation scope</th>
+                <th scope="col">Reference baseline (<code>C_exp</code>)</th>
+                <th scope="col">NUTMEG adapted (<code>C_exp + C_T1+T2</code>)</th>
+                <th scope="col">Empirical coverage (68% / 90%)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="scorecard-strong">MicroBooNE blind energy-transfer &amp; 2D/3D</td>
+                <td>&#8308;&#8304;Ar (BNB)</td>
+                <td class="num">520 blind DoF (581 bins)</td>
+                <td class="num">GENIE &#956;B: 985.7 / 520 (1.90/ndf)</td>
+                <td class="scorecard-strong num">501.4 / 520 (0.96/ndf)</td>
+                <td class="scorecard-accent num">75.2% / 90.8%</td>
+              </tr>
+              <tr>
+                <td class="scorecard-strong">MicroBooNE full 14-block correlated</td>
+                <td>&#8308;&#8304;Ar (BNB)</td>
+                <td class="num">621 DoF (14 blocks, 704 bins)</td>
+                <td class="num">GENIE &#956;B: 1652.8 / 621 (2.66/ndf)</td>
+                <td class="scorecard-strong num">628.5 / 621 (1.01/ndf)</td>
+                <td class="scorecard-accent num">90.7% at 90% CL</td>
+              </tr>
+              <tr>
+                <td class="scorecard-strong">MINERvA LE CC0&#960; STV (zero-shot)</td>
+                <td>CH (NuMI LE)</td>
+                <td>4 headline STV (&#948;pT, &#948;&#945;T, &#948;&#966;T, pn), zero CH data</td>
+                <td class="num">Exp-only &#967;&#178;/ndf 1.8 to 4.1</td>
+                <td class="scorecard-strong num">Mean 0.94 / ndf across 4 headline STV (rate ratio 0.94 to 1.00)</td>
+                <td class="scorecard-accent num">69.7% / 91.6%</td>
+              </tr>
+              <tr>
+                <td class="scorecard-strong">T2K ND280 CC0&#960; STV (zero-shot)</td>
+                <td>CH (T2K 250 kA)</td>
+                <td class="num">24 bins (zero CH data)</td>
+                <td class="num">Exp-only &#967;&#178;/ndf up to 2.2</td>
+                <td class="scorecard-strong num">Mean 0.93 / ndf (rate ratio 0.94 to 1.00)</td>
+                <td class="scorecard-accent num">75.0% / 91.7%</td>
+              </tr>
+              <tr>
+                <td class="scorecard-strong">Unseen OOD: GENIE HF-QEL</td>
+                <td>&#8308;&#8304;Ar</td>
+                <td>Strictly held-out generator</td>
+                <td class="num">Data-fit only: 55.0% / 78.0%</td>
+                <td class="scorecard-strong">NUTMEG T1+T2 combined</td>
+                <td class="scorecard-accent num">66.5% / 89.0%</td>
+              </tr>
+              <tr>
+                <td class="scorecard-strong">Unseen OOD: NEUT 5.9.2</td>
+                <td>CH</td>
+                <td>Strictly held-out generator</td>
+                <td class="num">Data-fit only: 51.3% / 75.3%</td>
+                <td class="scorecard-strong">NUTMEG T1+T2 combined</td>
+                <td class="scorecard-accent num">70.1% / 91.9%</td>
+              </tr>
+              <tr>
+                <td class="scorecard-strong">Unseen OOD: NuWro 25.11.1</td>
+                <td>CH</td>
+                <td>Strictly held-out generator</td>
+                <td class="num">Data-fit only: 49.1% / 72.6%</td>
+                <td class="scorecard-strong">NUTMEG T1+T2 combined</td>
+                <td class="scorecard-accent num">61.5% / 91.0%</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="breakdown-block" data-tabs>
+          <div class="breakdown-header">
+            <h3>Inspect observable-level zero-shot and blind breakdowns</h3>
+            <div class="segmented" role="tablist" aria-label="Observable breakdown tables">
+              <button type="button" role="tab" id="tab-stv-minerva" aria-controls="panel-stv-minerva" aria-selected="true" class="is-active">MINERvA zero-shot STV (5 of 6 wins)</button>
+              <button type="button" role="tab" id="tab-ub-blocks" aria-controls="panel-ub-blocks" aria-selected="false">MicroBooNE calibrated and blind splits</button>
+            </div>
+          </div>
+
+          <div class="breakdown-panel" id="panel-stv-minerva" role="tabpanel" aria-labelledby="tab-stv-minerva">
+            <p class="breakdown-note">Evaluated zero-shot on hydrocarbon (CH) without fitting a single MINERvA or &#185;&#178;C bin, the MicroBooNE-adapted <code>p2_bma_full</code> native &#185;&#178;C arm (under experimental covariance <code>C_exp</code> only) outperforms every published generator and tune in PRD 101, 092001 (including MnvGENIE-v1.0.1 and GiBUU 2019) on 5 of 6 single-transverse-variable observables. The 6th observable, <code>dpt</code> (24 DoF, MnvGENIE-v1.0.1 baseline <span class="num">30.0 / 24</span>), reaches ~0.8/ndf under NUTMEG total uncertainty (<code>C_exp + C_T1+T2</code>) in Figure 6A.</p>
+            <div class="data-table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th scope="col">MINERvA LE observable</th>
+                    <th scope="col">Symbol</th>
+                    <th scope="col"><code>p2_bma_full</code> native &#185;&#178;C &#967;&#178;/DoF (<code>C_exp</code> only)</th>
+                    <th scope="col">&#967;&#178;/ndf (<code>C_exp</code> only)</th>
+                    <th scope="col">PRD 101 baseline (<code>C_exp</code>)</th>
+                    <th scope="col">Outcome</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td class="scorecard-strong">Longitudinal transverse projection</td>
+                    <td class="mono">dpTy</td>
+                    <td class="scorecard-strong num">21.3 / 28</td>
+                    <td class="num">0.76</td>
+                    <td class="num">GiBUU: 45.0/28 (MnvGENIE: 72.5/28)</td>
+                    <td><span class="status-cell status-pass">Beats PRD 101</span></td>
+                  </tr>
+                  <tr>
+                    <td class="scorecard-strong">Orthogonal transverse projection</td>
+                    <td class="mono">dpTx</td>
+                    <td class="scorecard-strong num">29.5 / 28 (LoRA carried: 26.3 / 28)</td>
+                    <td class="num">1.05</td>
+                    <td class="num">GiBUU: 45.0/28 (MnvGENIE: 67.2/28)</td>
+                    <td><span class="status-cell status-pass">Beats PRD 101</span></td>
+                  </tr>
+                  <tr>
+                    <td class="scorecard-strong">Transverse boosting angle</td>
+                    <td class="mono">dalphat (&#948;&#945;T)</td>
+                    <td class="scorecard-strong num">12.4 / 12</td>
+                    <td class="num">1.03</td>
+                    <td class="num">MnvGENIE: 26.4 / 12</td>
+                    <td><span class="status-cell status-pass">Beats PRD 101</span></td>
+                  </tr>
+                  <tr>
+                    <td class="scorecard-strong">Transverse opening angle</td>
+                    <td class="mono">dphit (&#948;&#966;T)</td>
+                    <td class="scorecard-strong num">30.4 / 23</td>
+                    <td class="num">1.32</td>
+                    <td class="num">MnvGENIE: 77.1 / 23</td>
+                    <td><span class="status-cell status-pass">Beats PRD 101</span></td>
+                  </tr>
+                  <tr>
+                    <td class="scorecard-strong">Emulated initial neutron momentum</td>
+                    <td class="mono">pn</td>
+                    <td class="scorecard-strong num">66.7 / 24 (LoRA carried: 56.9 / 24)</td>
+                    <td class="num">2.78</td>
+                    <td class="num">MnvGENIE: 96.8 / 24</td>
+                    <td><span class="status-cell status-pass">Beats PRD 101</span></td>
+                  </tr>
+                  <tr>
+                    <td class="scorecard-strong">Transverse momentum imbalance</td>
+                    <td class="mono">dpt (&#948;pT)</td>
+                    <td class="num">~0.8 / ndf under total cov (Figure 6A)</td>
+                    <td class="num">~0.8 (total cov)</td>
+                    <td class="num">MnvGENIE: 30.0 / 24</td>
+                    <td><span class="status-cell status-info">6th obs. (Fig. 6A)</span></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="breakdown-panel" id="panel-ub-blocks" role="tabpanel" aria-labelledby="tab-ub-blocks" hidden>
+            <p class="breakdown-note">Per-observable comparison from Figure 5 contrasting the MicroBooNE GENIE &#956;B tune (<code>C_exp</code> alone) against NUTMEG (total predictive covariance <code>C_exp + C_T1+T2</code>) after joint adaptation on 1D calibrated blocks and blind evaluation on energy-transfer and 2D/3D releases.</p>
+            <div class="data-table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th scope="col">MicroBooNE observable block</th>
+                    <th scope="col">Split role</th>
+                    <th scope="col">GENIE &#956;B &#967;&#178; (<code>C_exp</code>)</th>
+                    <th scope="col">NUTMEG &#967;&#178; / DoF (<code>C_exp + C_T1+T2</code>)</th>
+                    <th scope="col">Outcome</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td class="scorecard-strong">0p/Np muon energy E&#956;</td>
+                    <td>Calibrated 1D</td>
+                    <td class="num">50.8</td>
+                    <td class="scorecard-strong num">10.2 / 22</td>
+                    <td><span class="status-cell status-info">Fit block</span></td>
+                  </tr>
+                  <tr>
+                    <td class="scorecard-strong">0p/Np muon angle cos &#952;&#956;</td>
+                    <td>Calibrated 1D</td>
+                    <td class="num">64.3</td>
+                    <td class="scorecard-strong num">17.1 / 34</td>
+                    <td><span class="status-cell status-info">Fit block</span></td>
+                  </tr>
+                  <tr>
+                    <td class="scorecard-strong">Proton multiplicity Np</td>
+                    <td>Calibrated 1D</td>
+                    <td class="num">7.1</td>
+                    <td class="scorecard-strong num">0.9 / 4</td>
+                    <td><span class="status-cell status-info">Fit block</span></td>
+                  </tr>
+                  <tr>
+                    <td class="scorecard-strong">0p/Np neutrino energy E&#957;</td>
+                    <td>Blind prediction</td>
+                    <td class="num">29.6</td>
+                    <td class="scorecard-strong num">4.9 / 20</td>
+                    <td><span class="status-cell status-pass">Blind improvement</span></td>
+                  </tr>
+                  <tr>
+                    <td class="scorecard-strong">0p/Np available energy Eavail</td>
+                    <td>Blind prediction</td>
+                    <td class="num">43.3</td>
+                    <td class="scorecard-strong num">5.0 / 14</td>
+                    <td><span class="status-cell status-pass">Blind improvement</span></td>
+                  </tr>
+                  <tr>
+                    <td class="scorecard-strong">All blind 2D/3D and E-transfer blocks</td>
+                    <td>Blind prediction</td>
+                    <td class="num">985.7 / 520</td>
+                    <td class="scorecard-strong num">501.4 / 520 (0.96/ndf)</td>
+                    <td><span class="status-cell status-pass">75.2% / 90.8% cov</span></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="oscillations" aria-labelledby="oscillations-heading">
+      <div class="frame">
+        <div class="section-head">
+          <div>
+            <h2 id="oscillations-heading">Maintain nominal oscillation coverage under nuclear-model mismatch</h2>
+            <p>Switch between oscillation coverage, weak-scattering theory constraints, and single-checkpoint cross-generator fidelity. Hover, tap, or focus any bar to read exact verified values.</p>
+          </div>
+        </div>
+
+        <div class="chart-workbench" id="benchmarks-chart-app">
+          <div class="chart-toolbar">
+            <div class="segmented" role="tablist" aria-label="Interactive benchmark visualization views" id="chart-view-tabs">
+              <button type="button" role="tab" id="chart-tab-oscillation" aria-controls="benchmarks-chart-panel" class="is-active" data-chart-view="oscillation" aria-selected="true">Oscillation 2D coverage</button>
+              <button type="button" role="tab" id="chart-tab-theory" aria-controls="benchmarks-chart-panel" data-chart-view="theory" aria-selected="false">Theory constraints (R10_full)</button>
+              <button type="button" role="tab" id="chart-tab-ks" aria-controls="benchmarks-chart-panel" data-chart-view="ks" aria-selected="false">Cross-generator fidelity (KS)</button>
+            </div>
+            <div class="chart-subcontrols" id="chart-subcontrols"></div>
+          </div>
+
+          <div class="chart-canvas-wrap" role="tabpanel" id="benchmarks-chart-panel" aria-labelledby="chart-tab-oscillation">
+            <div class="chart-head-row">
+              <h3 class="chart-title" id="chart-title">DUNE-like 2D profile-likelihood contour coverage (L = 1300 km, 8 held-out truth models, Figure 7)</h3>
+              <div class="chart-legend" id="chart-legend" aria-label="Chart legend"></div>
+            </div>
+            <div class="chart-svg-host" id="chart-svg-host"></div>
+          </div>
+
+          <div class="chart-readout" id="chart-readout" aria-live="polite">
+            <span class="chart-readout-label" id="chart-readout-label">NUTMEG combined uncertainty (T1 + T2)</span>
+            <span class="chart-readout-value num" id="chart-readout-value">70.1% (68% CL) / 92.0% (90% CL)</span>
+            <span class="chart-readout-detail" id="chart-readout-detail">Select or focus any bar above to inspect verified frequentist coverage, residual significance, or KS distance.</span>
+          </div>
+
+          <div class="chart-facts">
+            <dl class="kv-list" id="chart-facts-list"></dl>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-alt" id="benchmark-releases" aria-labelledby="releases-data-heading">
+      <div class="frame">
+        <div class="section-head">
+          <div>
+            <h2 id="releases-data-heading">Trace every benchmark to published experimental data releases</h2>
+            <p>The first four rows are built-in <code>nutmeg adapt --release</code> identifiers; the remaining five rows are bundled evaluation archives under <code>data/experimental/</code> used for electron-scattering and NuSTEC global tension validation.</p>
+          </div>
+        </div>
+
+        <div class="data-table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th scope="col">Release or archive identifier</th>
+                <th scope="col">Experiment and citation</th>
+                <th scope="col">Target and channel</th>
+                <th scope="col">Observables and DoF</th>
+                <th scope="col">Scope and packaging</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="mono">microboone_cc0pi_np</td>
+                <td>MicroBooNE BNB CC0&#960; Np (<code>arXiv:2609.40237</code>, 2026)</td>
+                <td>&#8308;&#8304;Ar (<code>nu14_Ar40</code>)</td>
+                <td class="num">11 double-diff blocks, 183 bins (rank 145 DoF)</td>
+                <td>Built-in <code>nutmeg adapt --release</code>; operator + flux bundled (add <code>DataRelease.root</code>)</td>
+              </tr>
+              <tr>
+                <td class="mono">microboone_cc_incl</td>
+                <td>MicroBooNE Wire-Cell CC-inclusive 0p/Np (PRD 110, 013006; <code>arXiv:2402.19216</code>)</td>
+                <td>&#8308;&#8304;Ar (<code>nu14_Ar40</code>)</td>
+                <td class="num">14 blocks, 704 bins / 621 DoF (95 bins / 93 DoF 1D fit + 581 bins / 520 DoF blind)</td>
+                <td>Built-in <code>nutmeg adapt --release</code>; flux + 1D bins bundled (add <code>cov.txt</code> and <code>Ac.txt</code>)</td>
+              </tr>
+              <tr>
+                <td class="mono">minerva_le_cc0pi_stv</td>
+                <td>MINERvA LE CC0&#960;+&ge;1p STV (PRL 121, 022504; PRD 101, 092001; <code>arXiv:1910.08658</code>)</td>
+                <td>CH (<code>nu14_C12</code>)</td>
+                <td class="num">6 STV observables: dpt (24), dalphat (12), dphit (23), pn (24), dpTx (32 bins, 28 in window), dpTy (33 bins, 28 in window)</td>
+                <td><span class="status-cell status-pass">Built-in, bundled in full</span></td>
+              </tr>
+              <tr>
+                <td class="mono">t2k_nd280_cc0pi_stv</td>
+                <td>T2K ND280 CC0&#960;+&ge;1p STV (PRD 98, 032003; <code>arXiv:1802.05078</code>)</td>
+                <td>CH (<code>nu14_C12</code>)</td>
+                <td class="num">24 bins across dpt (8), dat (8), and dphit (8)</td>
+                <td><span class="status-cell status-pass">Built-in, bundled in full</span></td>
+              </tr>
+              <tr>
+                <td class="mono">electron_inclusive</td>
+                <td>Inclusive electron scattering (<code>arXiv:2009.07228</code>, HEPData 4669)</td>
+                <td>&#8308;&#8304;Ar, &#185;&#178;C, &#8309;&#8310;Fe, d, p</td>
+                <td class="num">3,149 points across 25 spectra (Ee 0.24 to 9.993 GeV)</td>
+                <td><span class="status-cell status-info">Bundled archive</span> (<code>data/experimental/</code>)</td>
+              </tr>
+              <tr>
+                <td class="mono">microboone_gki_2310</td>
+                <td>MicroBooNE BNB GKI (PRD 109, 092007; <code>arXiv:2310.06082</code>)</td>
+                <td>&#8308;&#8304;Ar (<code>nu14_Ar40</code>)</td>
+                <td>Generalized kinematic imbalance (GKI) differential cross sections (Phase B tension suite)</td>
+                <td><span class="status-cell status-info">Bundled archive</span> (<code>data/experimental/</code>)</td>
+              </tr>
+              <tr>
+                <td class="mono">t2k_nd280_cc1pi_1909</td>
+                <td>T2K ND280 CC1&#960; (PRD 101, 012007; <code>arXiv:1909.03936</code>)</td>
+                <td>CH (<code>nu14_C12</code>)</td>
+                <td>Charged-current single-pion production (CC1&#960;) cross sections (Phase B tension suite)</td>
+                <td><span class="status-cell status-info">Bundled archive</span> (<code>data/experimental/</code>)</td>
+              </tr>
+              <tr>
+                <td class="mono">minerva_cc1pi_2017update</td>
+                <td>MINERvA CC1&#960; updated release (PRD 92, 092008; PRD 94, 052005)</td>
+                <td>CH (<code>nu14_C12</code>)</td>
+                <td>Charged-current single-pion updated differential cross sections (Phase B tension suite)</td>
+                <td><span class="status-cell status-info">Bundled archive</span> (<code>data/experimental/</code>)</td>
+              </tr>
+              <tr>
+                <td class="mono">minerva_ccinc_q3_eavail_1511</td>
+                <td>MINERvA CC-inclusive (PRL 116 / PRL 121; <code>arXiv:1511.05944v4</code>; NuSTEC PRD 105, 092004)</td>
+                <td>CH (<code>nu14_C12</code>)</td>
+                <td class="num">Double-differential (q3, Eavail), 67 bins (Phase B tension suite)</td>
+                <td><span class="status-cell status-info">Bundled archive</span> (<code>data/experimental/</code>)</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="performance" aria-labelledby="performance-heading">
+      <div class="frame">
+        <div class="section-head">
+          <div>
+            <h2 id="performance-heading">Verify conservation precision and hardware throughput</h2>
+            <p>Analytic float64 conservation holds across all broadband energies and particle multiplicities alongside high-throughput GPU generation and sub-second CPU uncertainty propagation.</p>
+          </div>
+        </div>
+
+        <div class="data-table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th scope="col">Benchmark</th>
+                <th scope="col">Test configuration</th>
+                <th scope="col">Verified metric</th>
+                <th scope="col">Precision or speedup</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="scorecard-strong">Broadband 50 GeV conservation</td>
+                <td class="num">66,388 events across 6 channels (<code>slot_cap=120</code>, <code>QMAX=60.0 GeV</code>)</td>
+                <td class="mono num">valid_frac = 1.0000, ledger_exact_frac = 1.0000</td>
+                <td class="scorecard-accent num">max |&#916;P_lab| = 8.53e-14 GeV (5.33e-15 GeV on <code>nu14_p</code>)</td>
+              </tr>
+              <tr>
+                <td class="scorecard-strong">Narrow decay line fidelity (&#960;&#8304; &#8594; &#947;&#947;)</td>
+                <td class="num">GENIE G18_10a reference, &#957;&#956; on &#8308;&#8304;Ar (N = 262,144)</td>
+                <td class="num">0.25 MeV line width, 400&#215; above continuum</td>
+                <td class="scorecard-strong num">Yield ratio = 1.02</td>
+              </tr>
+              <tr>
+                <td class="scorecard-strong">Latent manifold metric calibration</td>
+                <td class="num">11 models, 55 generator pairs (observable-only MDS v3)</td>
+                <td class="scorecard-strong num">Pearson r = 0.967, Spearman &#961; = 0.944</td>
+                <td>Smooth metric alignment across 4 generator families</td>
+              </tr>
+              <tr>
+                <td class="scorecard-strong">GPU inference throughput</td>
+                <td class="num">NVIDIA A100-40GB, 50 GeV cap120 EMA checkpoint</td>
+                <td class="scorecard-strong num">1,591.3 events/s (11.06 GB VRAM, 0 failures)</td>
+                <td class="scorecard-accent num">18.5&#215; speedup vs legacy 85.9 ev/s</td>
+              </tr>
+              <tr>
+                <td class="scorecard-strong">Training throughput (lossless)</td>
+                <td><code>M2_FAST_TIER=exact</code> on 1&#215;A100-40GB and 8&#215;A100-80GB DDP</td>
+                <td class="scorecard-strong num">5,997 rows/s (1&#215;A100); 20,120 rows/s (8&#215;A100 Perlmutter)</td>
+                <td class="scorecard-accent num">2.01&#215; speedup, 26.7% lower VRAM on single A100</td>
+              </tr>
+              <tr>
+                <td class="scorecard-strong">Pure-CPU zero-PyTorch UQ propagation</td>
+                <td class="num">112D universal JVP <code>UQReleaseBundle</code> (NumPy only)</td>
+                <td class="scorecard-strong num">&lt; 0.2 s per custom observable or shifted flux</td>
+                <td>Strictly PSD covariance matrix</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="section-cta">
+          <a class="btn-primary" href="tools.html">Configure CLI commands and inspect releases</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="frame">
+      <div class="footer-grid">
+        <div>
+          <a class="brand" href="index.html">
+            <img class="brand-mark" src="assets/tumble-blue.png" width="28" height="31" alt="">
+            <span>NUTMEG</span>
+          </a>
+          <p class="footer-brand-desc">Neural neutrino event generation with exact physical conservation, differentiable per-event likelihoods, experimental adaptation, and calibrated uncertainties.</p>
+        </div>
+
+        <div class="footer-col">
+          <h3>Explore</h3>
+          <ul class="footer-links">
+            <li><a href="index.html">Home</a></li>
+            <li><a href="physics.html">Physics and architecture</a></li>
+            <li><a href="benchmarks.html">Benchmarks and scorecard</a></li>
+            <li><a href="tools.html">CLI tools and HDF5 schema</a></li>
+            <li><a href="community.html">Community and citation</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h3>Interactive and models</h3>
+          <ul class="footer-links">
+            <li><a href="nutmeg-explorer/">Event-Flow Explorer <span aria-hidden="true">&#8599;</span></a></li>
+            <li><a href="https://huggingface.co/NUTMEG-Generator" target="_blank" rel="noopener">Hugging Face Hub <span aria-hidden="true">&#8599;</span></a></li>
+            <li><a href="https://huggingface.co/NUTMEG-Generator/nutmeg-m2-50gev" target="_blank" rel="noopener">nutmeg-m2-50gev <span aria-hidden="true">&#8599;</span></a></li>
+            <li><a href="https://huggingface.co/NUTMEG-Generator/nutmeg-m2-microboone-tune" target="_blank" rel="noopener">nutmeg-m2-microboone-tune <span aria-hidden="true">&#8599;</span></a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h3>Project</h3>
+          <ul class="footer-links">
+            <li><a href="https://github.com/NUTMEG-Generator/nutmeg" target="_blank" rel="noopener">GitHub repository <span aria-hidden="true">&#8599;</span></a></li>
+            <li><a href="community.html#citation">Cite NUTMEG</a></li>
+            <li><a href="community.html#brand-kit">Brand kit and logos</a></li>
+            <li><a href="https://github.com/NUTMEG-Generator/nutmeg/blob/HEAD/LICENSE" target="_blank" rel="noopener">MIT License <span aria-hidden="true">&#8599;</span></a></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="footer-bottom">
+        <span>MIT License. Pablo Barham Alz&#225;s and the NUTMEG Contributors (2026).</span>
+        <span class="mono">nutmeg-generator v0.1.0</span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="js/site-common.js" defer></script>
+  <script src="js/benchmarks-charts.js" defer></script>
+</body>
+</html>

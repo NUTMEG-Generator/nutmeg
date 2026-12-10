@@ -4,167 +4,630 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#ffc83d">
-  <meta name="description" content="NUTMEG is a neural neutrino event generator with exact physical conservation, an exact differentiable per-event likelihood, multi-channel coverage, experimental data adaptation, and calibrated experimental + nuclear-model uncertainties.">
-  <title>NUTMEG · A neural neutrino event generator</title>
+  <meta name="description" content="NUTMEG is a neural neutrino event generator with exact four-momentum and quantum-number conservation, exact differentiable per-event likelihoods, direct experimental adaptation, and calibrated nuclear uncertainties.">
+  <title>NUTMEG: Neural Neutrino Event Generator</title>
   <link rel="icon" href="assets/tumble-blue.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="site.css">
 </head>
-<body>
+<body class="page-home">
   <a class="skip" href="#main">Skip to content</a>
-  <header class="masthead">
-    <div class="mast frame">
-      <a class="brand" href="index.html" aria-label="NUTMEG home" aria-current="page">NUTMEG</a>
-      <nav aria-label="Project">
-        <a href="#showcase">Showcase</a>
+
+  <header class="site-header" data-scrolled="false">
+    <div class="frame header-inner">
+      <a class="brand" href="index.html" aria-label="NUTMEG home" aria-current="page">
+        <img class="brand-mark" src="assets/tumble-blue.png" width="28" height="31" alt="">
+        <span>NUTMEG</span>
+      </a>
+      <nav class="site-nav" aria-label="Primary navigation">
         <a href="physics.html">Physics</a>
-        <a href="#model-releases">Model releases</a>
-        <a href="https://huggingface.co/NUTMEG-Generator">Models <span aria-hidden="true">↗</span></a>
-        <a href="https://github.com/NUTMEG-Generator/nutmeg">GitHub <span aria-hidden="true">↗</span></a>
+        <a href="benchmarks.html">Benchmarks</a>
+        <a href="tools.html">Tools</a>
+        <a href="community.html">Community</a>
+        <a href="nutmeg-explorer/">Explorer <span aria-hidden="true">&#8599;</span></a>
+        <a href="https://github.com/NUTMEG-Generator/nutmeg" target="_blank" rel="noopener">GitHub <span aria-hidden="true">&#8599;</span></a>
       </nav>
+      <button type="button" class="nav-toggle" aria-expanded="false" aria-controls="mobile-nav-drawer">
+        <span data-nav-label>Menu</span>
+      </button>
     </div>
+    <nav class="nav-drawer" id="mobile-nav-drawer" aria-label="Mobile navigation" hidden>
+      <div class="frame nav-drawer-list">
+        <a href="index.html" aria-current="page">Home</a>
+        <a href="physics.html">Physics</a>
+        <a href="benchmarks.html">Benchmarks</a>
+        <a href="tools.html">Tools</a>
+        <a href="community.html">Community</a>
+        <a href="nutmeg-explorer/">Explorer <span aria-hidden="true">&#8599;</span></a>
+        <a href="https://github.com/NUTMEG-Generator/nutmeg" target="_blank" rel="noopener">GitHub <span aria-hidden="true">&#8599;</span></a>
+      </div>
+    </nav>
   </header>
+
   <main id="main">
-    <section class="cover" aria-labelledby="project-title">
-      <div class="cover-grid frame">
+    <section class="hero-surface" aria-labelledby="project-title">
+      <div class="frame hero-center">
+        <div class="hero-lockup">
+          <img class="hero-emblem" src="assets/tumble-blue.png" width="999" height="1122" alt="NUTMEG Ouroboros Chipmunk emblem">
+          <h1 class="hero-title" id="project-title">NUTMEG</h1>
+        </div>
+        <p class="hero-summary">Neural neutrino event generation with exact four-momentum conservation, differentiable per-event likelihoods, direct experimental adaptation, and calibrated nuclear uncertainties.</p>
+        <div class="hero-action">
+          <a class="btn-primary" href="#quick-start">Start with quick setup</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="stage-band" id="event-stage" aria-label="Interactive neutrino-nucleus collision stage">
+      <div class="frame">
+        <div class="stage-shell">
+          <div class="stage-controls">
+            <div class="control-field">
+              <label for="stage-channel">Reaction channel</label>
+              <select id="stage-channel" name="channel">
+                <option value="nu14_Ar40" selected>&#957;&#956; + &#8308;&#8304;Ar (nu14_Ar40)</option>
+                <option value="nu-14_Ar40">&#957;&#772;&#956; + &#8308;&#8304;Ar (nu-14_Ar40)</option>
+                <option value="nu12_Ar40">&#957;e + &#8308;&#8304;Ar (nu12_Ar40)</option>
+                <option value="nu-14_C12">&#957;&#772;&#956; + &#185;&#178;C (nu-14_C12)</option>
+                <option value="nu12_O16">&#957;e + &#185;&#8310;O (nu12_O16)</option>
+                <option value="nu14_p">&#957;&#956; + p (nu14_p)</option>
+              </select>
+            </div>
+
+            <div class="control-field control-field-energy">
+              <div class="energy-label-row">
+                <label for="stage-energy">Neutrino energy E&#957;</label>
+                <span class="energy-readout num" id="stage-energy-readout">1.50 GeV</span>
+              </div>
+              <input class="range-input" id="stage-energy" type="range" min="0" max="1000" value="365" aria-label="Neutrino energy from 0.2 to 50 GeV">
+            </div>
+
+            <div class="control-field">
+              <label for="stage-world">Physics world (z&#8242;)</label>
+              <select id="stage-world" name="world">
+                <option value="genie_ha" selected>GENIE G18_10a (hA)</option>
+                <option value="genie_incl">GENIE G18_10c (INCL++)</option>
+                <option value="nuwro_253">NuWro 25.3</option>
+                <option value="neut_58">NEUT 5.8</option>
+                <option value="gibuu_2025">GiBUU 2025</option>
+                <option value="microboone_r10">MicroBooNE adapted</option>
+              </select>
+            </div>
+
+            <div class="stage-action-group">
+              <div class="segmented" role="group" aria-label="Reference frame">
+                <button type="button" class="is-active" data-frame-mode="lab" aria-pressed="true">Lab frame</button>
+                <button type="button" data-frame-mode="cm" aria-pressed="false">CM frame</button>
+              </div>
+              <button type="button" class="btn-secondary" id="stage-sample-btn">Sample event</button>
+            </div>
+          </div>
+
+          <div class="stage-body">
+            <div class="canvas-column">
+              <div class="canvas-viewport">
+                <canvas id="hero-collision-canvas" aria-label="Interactive particle trajectories from a neutrino-nucleus interaction"></canvas>
+              </div>
+              <div class="canvas-footer">
+                <div class="particle-legend" aria-label="Particle track legend">
+                  <span class="legend-item"><span class="legend-swatch legend-swatch-dashed swatch-nu"></span>&#957;</span>
+                  <span class="legend-item"><span class="legend-swatch swatch-lep"></span>&#956; / e</span>
+                  <span class="legend-item"><span class="legend-swatch swatch-proton"></span>p</span>
+                  <span class="legend-item"><span class="legend-swatch swatch-pion"></span>&#960;&#177;</span>
+                  <span class="legend-item"><span class="legend-swatch swatch-gamma"></span>&#947;</span>
+                  <span class="legend-item"><span class="legend-swatch legend-swatch-dashed swatch-neutron"></span>n</span>
+                  <span class="legend-item"><span class="legend-swatch swatch-remnant"></span>Remnant</span>
+                </div>
+                <div class="particle-inspect num" id="particle-inspect" aria-live="polite">Hover or tap any particle track to inspect its exact 4-momentum (Lab frame)</div>
+              </div>
+            </div>
+
+            <aside class="ledger-panel" aria-label="Live conservation and likelihood ledger">
+              <div>
+                <div class="ledger-reaction">
+                  <div class="ledger-reaction-label" id="ledger-mode">CC RES (5 final particles)</div>
+                  <div class="ledger-reaction-eq" id="ledger-reaction">&#957;&#956; + &#8308;&#8304;Ar &#8594; &#956;&#8315; + p + &#947; + &#947; + &#179;&#8313;Ar</div>
+                </div>
+
+                <dl class="ledger-grid">
+                  <div class="ledger-metric ledger-metric-wide">
+                    <dt>Quantum-number residuals</dt>
+                    <dd class="ledger-exact" id="ledger-quantum">&#916;Q=0  &#916;B=0  &#916;L&#956;=0  &#916;Le=0</dd>
+                  </div>
+                  <div class="ledger-metric">
+                    <dt>Lab 4-momentum closure</dt>
+                    <dd class="ledger-exact" id="ledger-dp">9.71e-17 GeV</dd>
+                  </div>
+                  <div class="ledger-metric">
+                    <dt>Total cross section &#963;tot(E&#957;)</dt>
+                    <dd id="ledger-sigma">55.87 &#215; 10&#8315;&#179;&#8312; cm&#178;</dd>
+                  </div>
+                  <div class="ledger-metric">
+                    <dt>Composition log pC</dt>
+                    <dd id="ledger-logpc">-3.01</dd>
+                  </div>
+                  <div class="ledger-metric">
+                    <dt>Kinematics log pK</dt>
+                    <dd id="ledger-logpk">-2.65</dd>
+                  </div>
+                  <div class="ledger-metric ledger-metric-wide">
+                    <dt>Analytic phase-space Jacobian log |det J|</dt>
+                    <dd id="ledger-logdetj">-13.97</dd>
+                  </div>
+                </dl>
+              </div>
+
+              <details class="ledger-audit" id="ledger-audit">
+                <summary>Conservation verification details</summary>
+                <div class="ledger-audit-body mono num" id="ledger-audit-body">
+                  <div>P_init = (38.716, 0.000, 0.000, 1.501) GeV</div>
+                  <div>&#931;p_f   = (38.716, 0.000, 0.000, 1.501) GeV</div>
+                  <div>max |m_lab &#8722; m_PDG| = 6.94e-16 GeV</div>
+                  <div>Remnant recoil |p_rem| = 0.233 GeV/c</div>
+                  <div>&#960;&#8304; &#8594; &#947;&#947; m_&#947;&#947; = 0.134977 GeV</div>
+                </div>
+              </details>
+
+              <p class="ledger-footnote">Client-side relativistic BRC preview illustrating NUTMEG's float64 conservation closure. To trace real 21.65M-parameter checkpoint weights step by step, open the <a class="inline-link" href="nutmeg-explorer/">Event-Flow Explorer</a>.</p>
+            </aside>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-hairline" id="capabilities" aria-labelledby="capabilities-heading">
+      <div class="frame">
+        <div class="section-head">
+          <div>
+            <h2 id="capabilities-heading">What NUTMEG changes in neutrino simulation</h2>
+            <p>One unified generative model spans 18 neutrino-nucleus channels from 0.11 to 50.0 GeV across GENIE, NuWro, NEUT, and GiBUU.</p>
+          </div>
+          <a class="inline-link" href="physics.html">Explore the physics formulation &#8594;</a>
+        </div>
+
+        <div class="editorial-rows">
+          <div class="editorial-row">
+            <div class="editorial-row-lead">
+              <h3>Exact physical conservation on every event</h3>
+              <div class="editorial-row-meta num">max |&#916;P_lab| &lt; 10&#8315;&#185;&#179; GeV, ledger_exact_frac = 1.000</div>
+            </div>
+            <div class="editorial-row-body">
+              <p>Stage 1 uses a dynamic-programming conservation mask over a 545-particle PDG v2 registry and AME2020 nuclear ground-state masses so electric charge, baryon number, lepton flavor, and kinematic thresholds hold up to <strong>120 final-state particles</strong> with zero truncated events up to 50 GeV. Stage 2 solves nuclear-remnant closure analytically in <code>float64</code> via a recursive Binary-Recoil Cascade (verified <code>8.53e-14 GeV</code> across 66,388 events).</p>
+            </div>
+          </div>
+
+          <div class="editorial-row">
+            <div class="editorial-row-lead">
+              <h3>Closed-form differentiable per-event likelihoods</h3>
+              <div class="editorial-row-meta">log p&#952;(event) = log pC + log pK + log |det J|</div>
+            </div>
+            <div class="editorial-row-body">
+              <p>Unlike implicit generators or variational approximations, NUTMEG evaluates an exact, closed-form, differentiable joint log-likelihood covering both discrete particle composition and continuous four-momenta alongside a native 16-knot B-spline cross-section head. Every sampled event supports exact likelihood-ratio reweighting, analytic Fisher uncertainty propagation, and gradient-based adaptation directly to published experimental cross sections.</p>
+            </div>
+          </div>
+
+          <div class="editorial-row">
+            <div class="editorial-row-lead">
+              <h3>Continuous generator space and calibrated uncertainties</h3>
+              <div class="editorial-row-meta num">Pearson r = 0.967 across 55 pairs, &lt; 0.2 s CPU UQ</div>
+            </div>
+            <div class="editorial-row-body">
+              <p>Embedding diverse GENIE, NuWro, NEUT, and GiBUU models into a calibrated 16D latent space enables smooth interpolation, zero-shot adaptation to unseen generators, and weak-scattering theory regularization (<code>R10_full</code>) that cuts symmetry violations by <strong>89% to 94%</strong>. Compact 112D <code>UQReleaseBundle</code> packs propagate combined experimental and nuclear-model uncertainties on CPU in under 0.2 seconds without PyTorch.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-alt" id="showcase" aria-labelledby="showcase-heading">
+      <div class="frame" data-tabs>
+        <div class="section-head">
+          <div>
+            <h2 id="showcase-heading">Verified across eight physics benchmarks</h2>
+            <p>Click any figure to open the full-resolution viewer with keyboard navigation and pan-zoom inspection.</p>
+          </div>
+          <div class="showcase-stepper" aria-label="Showcase navigation">
+            <button type="button" class="btn-secondary" data-tabs-prev aria-label="Previous benchmark figure">&#8592; Prev</button>
+            <span class="showcase-counter num" data-tabs-counter>1 / 8</span>
+            <button type="button" class="btn-secondary" data-tabs-next aria-label="Next benchmark figure">Next &#8594;</button>
+          </div>
+        </div>
+
+        <div class="showcase-toolbar">
+          <div class="segmented-wrap" role="tablist" aria-label="Physics benchmark figures">
+            <button type="button" role="tab" id="tab-fig-1" aria-controls="panel-fig-1" aria-selected="true" class="is-active">Exclusive kinematics</button>
+            <button type="button" role="tab" id="tab-fig-2" aria-controls="panel-fig-2" aria-selected="false">Cross-generator fidelity</button>
+            <button type="button" role="tab" id="tab-fig-3" aria-controls="panel-fig-3" aria-selected="false">Generator manifold</button>
+            <button type="button" role="tab" id="tab-fig-4" aria-controls="panel-fig-4" aria-selected="false">Latent navigation</button>
+            <button type="button" role="tab" id="tab-fig-5" aria-controls="panel-fig-5" aria-selected="false">MicroBooNE adaptation</button>
+            <button type="button" role="tab" id="tab-fig-6" aria-controls="panel-fig-6" aria-selected="false">Cross-nucleus transfer</button>
+            <button type="button" role="tab" id="tab-fig-7" aria-controls="panel-fig-7" aria-selected="false">Oscillation coverage</button>
+            <button type="button" role="tab" id="tab-fig-8" aria-controls="panel-fig-8" aria-selected="false">Theory constraints</button>
+          </div>
+        </div>
+
+        <div class="figure-frame">
+          <figure class="figure-panel" id="panel-fig-1" role="tabpanel" aria-labelledby="tab-fig-1">
+            <div class="figure-media">
+              <img src="assets/showcase/01_multichannel_kinematics.png" width="3082" height="1737" alt="Multi-channel exclusive neutrino-nucleus kinematics across Ar40, C12, and O16 plus narrow pi0 decay line" data-zoomable data-lightbox-group="showcase" data-lightbox-title="Multi-channel exclusive kinematics and narrow decay features" data-lightbox-caption="Single unified NUTMEG model reproducing lepton, hadronic, Delta(1232) resonance, transverse kinematic imbalance, and the 0.25 MeV pi0 to gamma gamma decay line (400x above continuum) across Ar40, C12, and O16.">
+            </div>
+            <figcaption class="figure-meta">
+              <div class="figure-caption-block">
+                <h3>Multi-channel exclusive kinematics and narrow decay lines</h3>
+                <p>Compared against held-out GENIE, NuWro, NEUT, and GiBUU truth across &#8308;&#8304;Ar, &#185;&#178;C, and &#185;&#8310;O, one unified checkpoint reproduces inclusive spectra, &#916;(1232) peaks, transverse kinematic imbalance, and the sharp 0.25 MeV &#960;&#8304; &#8594; &#947;&#947; line (400&#215; above continuum) with exact conservation.</p>
+              </div>
+              <div class="figure-actions">
+                <button type="button" class="btn-secondary" data-lightbox-src="assets/showcase/01_multichannel_kinematics.png" data-lightbox-group="showcase" data-lightbox-title="Multi-channel exclusive kinematics and narrow decay features" data-lightbox-caption="Single unified NUTMEG model reproducing lepton, hadronic, Delta(1232) resonance, transverse kinematic imbalance, and the 0.25 MeV pi0 to gamma gamma decay line (400x above continuum) across Ar40, C12, and O16.">Inspect full resolution</button>
+                <a class="inline-link" href="benchmarks.html">Full scorecard &#8594;</a>
+              </div>
+            </figcaption>
+          </figure>
+
+          <figure class="figure-panel" id="panel-fig-2" role="tabpanel" aria-labelledby="tab-fig-2" hidden>
+            <div class="figure-media">
+              <img src="assets/showcase/02_multigenerator_fidelity.png" width="3120" height="2338" loading="lazy" alt="Single shared NUTMEG model reproducing GENIE, NEUT, and NuWro models on Ar40 and C12" data-zoomable data-lightbox-group="showcase" data-lightbox-title="Single shared model across diverse generators" data-lightbox-caption="One 21.5M-parameter checkpoint evaluated at each generator's 16D z' embedding reproduces GENIE (hA, hN, INCL++, CRPA21), NEUT (5.8, DCC), and NuWro (25.3, LFG+RPA) with KS = 0.003 to 0.014 across 131,072 held-out events per generator.">
+            </div>
+            <figcaption class="figure-meta">
+              <div class="figure-caption-block">
+                <h3>One shared checkpoint across diverse generators</h3>
+                <p>Evaluating the same 21.5M-parameter model at each generator's 16D z&#8242; coordinate matches GENIE (hA, hN, INCL++, CRPA21), NEUT (5.8, DCC), and NuWro (25.3, LFG+RPA) across &#957;&#956; on &#8308;&#8304;Ar &#948;pT and &#957;&#772;&#956; on &#185;&#178;C leading pion momentum with KS = 0.003 to 0.014 (131,072 held-out events per generator).</p>
+              </div>
+              <div class="figure-actions">
+                <button type="button" class="btn-secondary" data-lightbox-src="assets/showcase/02_multigenerator_fidelity.png" data-lightbox-group="showcase" data-lightbox-title="Single shared model across diverse generators" data-lightbox-caption="One 21.5M-parameter checkpoint evaluated at each generator's 16D z' embedding reproduces GENIE (hA, hN, INCL++, CRPA21), NEUT (5.8, DCC), and NuWro (25.3, LFG+RPA) with KS = 0.003 to 0.014 across 131,072 held-out events per generator.">Inspect full resolution</button>
+                <a class="inline-link" href="benchmarks.html">Full scorecard &#8594;</a>
+              </div>
+            </figcaption>
+          </figure>
+
+          <figure class="figure-panel" id="panel-fig-3" role="tabpanel" aria-labelledby="tab-fig-3" hidden>
+            <div class="figure-media">
+              <img src="assets/showcase/03_generator_latent_manifold.png" width="2909" height="1200" loading="lazy" alt="Continuous 16D latent manifold organizing 11 GENIE, NEUT, NuWro, and GiBUU interaction models" data-zoomable data-lightbox-group="showcase" data-lightbox-title="Continuous multi-generator physics latent manifold" data-lightbox-caption="Metric-calibrated 16D z' latent manifold organizing 11 interaction models across GENIE, NEUT, NuWro, and GiBUU whose pairwise squared Euclidean distances ||z_i - z_j||^2 track observable physics divergences with Pearson r = 0.967 and Spearman rho = 0.944 across all 55 generator pairs.">
+            </div>
+            <figcaption class="figure-meta">
+              <div class="figure-caption-block">
+                <h3>Metric-calibrated continuous generator manifold</h3>
+                <p>NUTMEG embeds 11 core interaction models across GENIE, NEUT, NuWro, and GiBUU into a smooth 16D latent manifold whose pairwise squared Euclidean distances <code>||z<sub>i</sub> &#8722; z<sub>j</sub>||<sup>2</sup></code> track observable physics divergences across all 55 generator pairs (Pearson r = 0.967, Spearman &#961; = 0.944).</p>
+              </div>
+              <div class="figure-actions">
+                <button type="button" class="btn-secondary" data-lightbox-src="assets/showcase/03_generator_latent_manifold.png" data-lightbox-group="showcase" data-lightbox-title="Continuous multi-generator physics latent manifold" data-lightbox-caption="Metric-calibrated 16D z' latent manifold organizing 11 interaction models across GENIE, NEUT, NuWro, and GiBUU whose pairwise squared Euclidean distances ||z_i - z_j||^2 track observable physics divergences with Pearson r = 0.967 and Spearman rho = 0.944 across all 55 generator pairs.">Inspect full resolution</button>
+                <a class="inline-link" href="benchmarks.html">Full scorecard &#8594;</a>
+              </div>
+            </figcaption>
+          </figure>
+
+          <figure class="figure-panel" id="panel-fig-4" role="tabpanel" aria-labelledby="tab-fig-4" hidden>
+            <div class="figure-media">
+              <img src="assets/showcase/04_latent_space_navigation.png" width="3070" height="1812" loading="lazy" alt="Four latent-space operations: interpolation, zero-shot unseen-generator transfer, geodesic extrapolation, and modular physics surgery" data-zoomable data-lightbox-group="showcase" data-lightbox-title="Navigating continuous latent physics space" data-lightbox-caption="Four verified latent operations: smooth convex interpolation within +/- 0.15 nats/event, zero-shot transfer to held-out GiBUU from 384 events, Riemannian geodesic extrapolation to +173 MeV QE binding at 100% validity, and 112D Chimera surgery grafting GiBUU FSI onto GENIE G18_10a.">
+            </div>
+            <figcaption class="figure-meta">
+              <div class="figure-caption-block">
+                <h3>Interpolation, zero-shot transfer, extrapolation, and surgery</h3>
+                <p>Moving in latent space unlocks smooth generator mixing within &#177;0.15 nats/event, zero-shot transfer to held-out GiBUU fitted from 384 &#957;&#956; on &#8308;&#8304;Ar events, Riemannian geodesic extrapolation pushing the QE peak to +173 MeV at 100% validity, and modular 112D Chimera surgery grafting GiBUU FSI onto GENIE G18_10a.</p>
+              </div>
+              <div class="figure-actions">
+                <button type="button" class="btn-secondary" data-lightbox-src="assets/showcase/04_latent_space_navigation.png" data-lightbox-group="showcase" data-lightbox-title="Navigating continuous latent physics space" data-lightbox-caption="Four verified latent operations: smooth convex interpolation within +/- 0.15 nats/event, zero-shot transfer to held-out GiBUU from 384 events, Riemannian geodesic extrapolation to +173 MeV QE binding at 100% validity, and 112D Chimera surgery grafting GiBUU FSI onto GENIE G18_10a.">Inspect full resolution</button>
+                <a class="inline-link" href="benchmarks.html">Full scorecard &#8594;</a>
+              </div>
+            </figcaption>
+          </figure>
+
+          <figure class="figure-panel" id="panel-fig-5" role="tabpanel" aria-labelledby="tab-fig-5" hidden>
+            <div class="figure-media">
+              <img src="assets/showcase/05_experimental_adaptation_microboone.png" width="3192" height="1826" loading="lazy" alt="Direct experimental adaptation and blind 520-DoF multi-differential evaluation on MicroBooNE BNB argon data" data-zoomable data-lightbox-group="showcase" data-lightbox-title="Direct experimental adaptation on MicroBooNE BNB data" data-lightbox-caption="Adapted on MicroBooNE CC0pi Np and 1D CC-inclusive data (238 DoF) with R10_full constraints and evaluated blindly on 520 DoF of energy-transfer and 2D/3D releases: blind chi2/ndf drops from 985.7/520 (GENIE uB) to 501.4/520 (0.96/ndf, 90.8% coverage at 90% CL).">
+            </div>
+            <figcaption class="figure-meta">
+              <div class="figure-caption-block">
+                <h3>Direct experimental adaptation on MicroBooNE liquid argon</h3>
+                <p>Adapted jointly to MicroBooNE CC0&#960; Np and 1D CC-inclusive releases (238 DoF) and tested blindly on 520 DoF of energy-transfer and 2D/3D observables, NUTMEG reduces blind &#967;&#178;/ndf from 985.7/520 (GENIE &#956;B tune) to 501.4/520 (0.96/ndf, 75.2% / 90.8% empirical coverage) and full 621-DoF &#967;&#178; from 1652.8 to 628.5.</p>
+              </div>
+              <div class="figure-actions">
+                <button type="button" class="btn-secondary" data-lightbox-src="assets/showcase/05_experimental_adaptation_microboone.png" data-lightbox-group="showcase" data-lightbox-title="Direct experimental adaptation on MicroBooNE BNB data" data-lightbox-caption="Adapted on MicroBooNE CC0pi Np and 1D CC-inclusive data (238 DoF) with R10_full constraints and evaluated blindly on 520 DoF of energy-transfer and 2D/3D releases: blind chi2/ndf drops from 985.7/520 (GENIE uB) to 501.4/520 (0.96/ndf, 90.8% coverage at 90% CL).">Inspect full resolution</button>
+                <a class="inline-link" href="benchmarks.html">Full scorecard &#8594;</a>
+              </div>
+            </figcaption>
+          </figure>
+
+          <figure class="figure-panel" id="panel-fig-6" role="tabpanel" aria-labelledby="tab-fig-6" hidden>
+            <div class="figure-media">
+              <img src="assets/showcase/06_cross_experiment_transfer.png" width="2887" height="1660" loading="lazy" alt="Zero-shot argon-to-hydrocarbon transfer onto MINERvA LE and T2K ND280 plus unseen OOD generator coverage" data-zoomable data-lightbox-group="showcase" data-lightbox-title="Zero-shot argon-to-hydrocarbon transfer and unseen-generator coverage" data-lightbox-caption="MicroBooNE 40Ar tune evaluated zero-shot on CH data (zero CH fit bins): mean chi2/ndf = 0.94 on MINERvA LE (91.6% cov) and 0.93 on T2K ND280 (91.7% cov) with 0.94 to 1.00 rate ratios, plus calibrated 68%/90% coverage on held-out GENIE HF-QEL, NEUT 5.9.2, and NuWro 25.11.1.">
+            </div>
+            <figcaption class="figure-meta">
+              <div class="figure-caption-block">
+                <h3>Zero-shot transfer from argon to hydrocarbon and unseen models</h3>
+                <p>With zero hydrocarbon data in the fit, the MicroBooNE &#8308;&#8304;Ar tune transfers directly to MINERvA LE (mean &#967;&#178;/ndf = 0.94, 91.6% coverage) and T2K ND280 (0.93, 91.7% coverage, rate ratio 0.94 to 1.00), while maintaining nominal 68% / 90% coverage under unseen GENIE HF-QEL, NEUT 5.9.2, and NuWro 25.11.1 truth.</p>
+              </div>
+              <div class="figure-actions">
+                <button type="button" class="btn-secondary" data-lightbox-src="assets/showcase/06_cross_experiment_transfer.png" data-lightbox-group="showcase" data-lightbox-title="Zero-shot argon-to-hydrocarbon transfer and unseen-generator coverage" data-lightbox-caption="MicroBooNE 40Ar tune evaluated zero-shot on CH data (zero CH fit bins): mean chi2/ndf = 0.94 on MINERvA LE (91.6% cov) and 0.93 on T2K ND280 (91.7% cov) with 0.94 to 1.00 rate ratios, plus calibrated 68%/90% coverage on held-out GENIE HF-QEL, NEUT 5.9.2, and NuWro 25.11.1.">Inspect full resolution</button>
+                <a class="inline-link" href="benchmarks.html">Full scorecard &#8594;</a>
+              </div>
+            </figcaption>
+          </figure>
+
+          <figure class="figure-panel" id="panel-fig-7" role="tabpanel" aria-labelledby="tab-fig-7" hidden>
+            <div class="figure-media">
+              <img src="assets/showcase/07_oscillation_uncertainty_coverage.png" width="2946" height="1758" loading="lazy" alt="DUNE-like 1300 km exact 2D profile-likelihood oscillation contours and frequentist coverage across 8 held-out truth generators" data-zoomable data-lightbox-group="showcase" data-lightbox-title="Calibrated long-baseline oscillation coverage (DUNE-like, L = 1300 km)" data-lightbox-caption="Exact 2D profile-likelihood contours across 8 held-out truth generators: data-only near-detector fits achieve only 8.4% / 22.9% coverage under nuclear-model mismatch, while NUTMEG combined experimental and nuclear uncertainty achieves 70.1% / 92.0% frequentist coverage.">
+            </div>
+            <figcaption class="figure-meta">
+              <div class="figure-caption-block">
+                <h3>Calibrated long-baseline oscillation contours</h3>
+                <p>In a DUNE-like (L = 1300 km, &#8308;&#8304;Ar) benchmark across 8 held-out truth generators with exact 2D profile likelihoods, data-only near-detector fits under-cover severely (8.4% at 68% CL, 22.9% at 90% CL), whereas NUTMEG combined uncertainty achieves calibrated 70.1% / 92.0% coverage (and 71.7% / 93.2% in T2K-like 100-toy studies).</p>
+              </div>
+              <div class="figure-actions">
+                <button type="button" class="btn-secondary" data-lightbox-src="assets/showcase/07_oscillation_uncertainty_coverage.png" data-lightbox-group="showcase" data-lightbox-title="Calibrated long-baseline oscillation coverage (DUNE-like, L = 1300 km)" data-lightbox-caption="Exact 2D profile-likelihood contours across 8 held-out truth generators: data-only near-detector fits achieve only 8.4% / 22.9% coverage under nuclear-model mismatch, while NUTMEG combined experimental and nuclear uncertainty achieves 70.1% / 92.0% frequentist coverage.">Inspect full resolution</button>
+                <a class="inline-link" href="benchmarks.html">Full scorecard &#8594;</a>
+              </div>
+            </figcaption>
+          </figure>
+
+          <figure class="figure-panel" id="panel-fig-8" role="tabpanel" aria-labelledby="tab-fig-8" hidden>
+            <div class="figure-media">
+              <img src="assets/showcase/08_theory_constrained_adaptation.png" width="3226" height="1130" loading="lazy" alt="Weak-scattering theory constraints during adaptation enforcing Born scaling, response-tensor positivity, LFU, and charge symmetry" data-zoomable data-lightbox-group="showcase" data-lightbox-title="Theory-guided adaptation with weak-scattering constraints" data-lightbox-caption="Differentiable Born scaling, exact finite-lepton-mass response-tensor positivity cone (0 / 12,000 false positives), lepton-flavor universality, and charge-symmetry penalties (R10_full) cut symmetry violations by 89% to 94%, improve blind MicroBooNE holdout chi2/ndf by 14%, and improve MINERvA to T2K transfer by 32%.">
+            </div>
+            <figcaption class="figure-meta">
+              <div class="figure-caption-block">
+                <h3>Weak-scattering theory guardrails during adaptation</h3>
+                <p>Enforcing differentiable Born scaling, exact finite-lepton-mass response-tensor positivity (0 / 12,000 false positives), lepton-flavor universality, and charge symmetry (<code>R10_full</code>) cuts symmetry violations by 89% to 94% while improving blind MicroBooNE holdout &#967;&#178;/ndf by 14% and MINERvA (3 GeV) to T2K (0.6 GeV) transfer by 32%.</p>
+              </div>
+              <div class="figure-actions">
+                <button type="button" class="btn-secondary" data-lightbox-src="assets/showcase/08_theory_constrained_adaptation.png" data-lightbox-group="showcase" data-lightbox-title="Theory-guided adaptation with weak-scattering constraints" data-lightbox-caption="Differentiable Born scaling, exact finite-lepton-mass response-tensor positivity cone (0 / 12,000 false positives), lepton-flavor universality, and charge-symmetry penalties (R10_full) cut symmetry violations by 89% to 94%, improve blind MicroBooNE holdout chi2/ndf by 14%, and improve MINERvA to T2K transfer by 32%.">Inspect full resolution</button>
+                <a class="inline-link" href="benchmarks.html">Full scorecard &#8594;</a>
+              </div>
+            </figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="explorer" aria-labelledby="explorer-heading">
+      <div class="frame split-editorial">
         <div>
-          <h1 id="project-title">NUTMEG</h1>
-          <p class="subtitle">A neural neutrino<br>event generator.</p>
+          <h2 id="explorer-heading">Trace real checkpoint internals live</h2>
+          <p class="mt-2 text-muted">Open the browser-based Event-Flow Explorer to step through 8 real neutrino-nucleus events drawn from the 21.65M-parameter NUTMEG M2 checkpoint. Inspect live causal attention weights inside composition stage C, watch the dynamic-programming mask prune illegal states, follow every two-body BRC split in stage K, and orbit the final four-momenta in interactive 3D.</p>
+          <div class="mt-3">
+            <a class="btn-primary btn-primary-cobalt" href="nutmeg-explorer/">Open Event-Flow Explorer <span aria-hidden="true">&#8599;</span></a>
+          </div>
         </div>
-        <img class="emblem" src="assets/tumble-blue.png" width="757" height="850" alt="Ouroboros Chipmunk curled around the blue NUTMEG lettering">
-      </div>
-    </section>
-    <section class="intro split frame" aria-labelledby="generator">
-      <h2 id="generator">The generator</h2>
-      <p>From an incoming neutrino and a target nucleus, NUTMEG samples complete final-state particles, momenta, nuclear remnants, and total cross sections with exact four-momentum and quantum-number conservation, while evaluating an <strong>exact, differentiable likelihood</strong> for every exclusive event — enabling latent-space navigation, direct adaptation to experimental data releases, and calibrated experimental and nuclear-model uncertainties.</p>
-    </section>
-
-    <section class="showcase frame" id="showcase" aria-labelledby="showcase-heading">
-      <div class="showcase-head">
-        <div>
-          <h2 id="showcase-heading">At a glance</h2>
-          <p class="showcase-sub">Eight verified physics capabilities across generation, cross-generator fidelity, latent navigation, experimental adaptation, cross-nucleus transfer, oscillation analyses, and theory-guided constraints.</p>
-        </div>
-        <div class="carousel-controls" aria-label="Carousel controls">
-          <button type="button" class="carousel-btn" id="carousel-prev" aria-label="Previous slide">← Prev</button>
-          <span class="carousel-counter" id="carousel-counter">1 / 8</span>
-          <button type="button" class="carousel-btn" id="carousel-next" aria-label="Next slide">Next →</button>
+        <div class="media-frame-dark">
+          <img src="assets/brand/nutmeg-banner-dark.png" width="2400" height="800" loading="lazy" alt="NUTMEG dark detector chamber illustration showing pixel-art neutrino-nucleus particle tracks around the Ouroboros Chipmunk emblem">
         </div>
       </div>
+    </section>
 
-      <div class="carousel-tabs" role="tablist" aria-label="Showcase slides">
-        <button type="button" role="tab" class="carousel-tab is-active" data-index="0" aria-selected="true">1. Exclusive Kinematics</button>
-        <button type="button" role="tab" class="carousel-tab" data-index="1" aria-selected="false">2. Cross-Generator Fidelity</button>
-        <button type="button" role="tab" class="carousel-tab" data-index="2" aria-selected="false">3. Generator Manifold</button>
-        <button type="button" role="tab" class="carousel-tab" data-index="3" aria-selected="false">4. Latent Navigation</button>
-        <button type="button" role="tab" class="carousel-tab" data-index="4" aria-selected="false">5. MicroBooNE Adaptation</button>
-        <button type="button" role="tab" class="carousel-tab" data-index="5" aria-selected="false">6. Cross-Nucleus Transfer</button>
-        <button type="button" role="tab" class="carousel-tab" data-index="6" aria-selected="false">7. Oscillation Coverage</button>
-        <button type="button" role="tab" class="carousel-tab" data-index="7" aria-selected="false">8. Theory-Guided Adaptation</button>
-      </div>
+    <section class="section section-alt" id="quick-start" aria-labelledby="quickstart-heading">
+      <div class="frame" data-tabs>
+        <div class="section-head">
+          <div>
+            <h2 id="quickstart-heading">Run NUTMEG in minutes</h2>
+            <p>Pure-Python standalone package for Python 3.11 and 3.12 on macOS (CPU) and Linux (CPU or CUDA 12.x).</p>
+          </div>
+          <a class="inline-link" href="tools.html">Interactive CLI command builder &#8594;</a>
+        </div>
 
-      <div class="carousel-track" id="carousel-track" tabindex="0">
-        <figure class="carousel-slide">
-          <img src="assets/showcase/01_multichannel_kinematics.png" alt="Multi-channel exclusive neutrino-nucleus kinematics across Ar40, C12, and O16 plus narrow pi0 decay line">
-          <figcaption><strong>1. Multi-Channel Exclusive Event Fidelity &amp; Narrow Decay Features.</strong> Compared against held-out GENIE, NuWro, NEUT, and GiBUU Monte Carlo truth, a single unified model reproduces inclusive kinematics, resonance peaks, and razor-sharp 0.25 MeV π⁰ → γγ decay lines with exact 4-momentum conservation.</figcaption>
-        </figure>
-        <figure class="carousel-slide">
-          <img src="assets/showcase/02_multigenerator_fidelity.png" alt="Single shared NUTMEG model reproducing diverse neutrino event generators across Ar40 and C12">
-          <figcaption><strong>2. Single Shared Model Across Diverse Generators.</strong> Evaluating one 21.5M-parameter NUTMEG checkpoint at each generator's 16D z′ embedding reproduces a broad ensemble of neutrino interaction models — showcased here across representative GENIE (hA, hN, INCL++, CRPA21), NEUT (5.8, DCC), and NuWro (25.3, LFG+RPA) models on both νμ–⁴⁰Ar δpT and ν̄μ–¹²C leading pion momentum (KS = 0.003–0.014).</figcaption>
-        </figure>
-        <figure class="carousel-slide">
-          <img src="assets/showcase/03_generator_latent_manifold.png" alt="Continuous multi-generator latent manifold across GENIE, NEUT, NuWro, and GiBUU">
-          <figcaption><strong>3. Continuous Multi-Generator Physics Latent Space.</strong> Embeds 11 interaction models across GENIE, NEUT, NuWro, and GiBUU into a smooth, physically metric-calibrated manifold (Pearson r = 0.967).</figcaption>
-        </figure>
-        <figure class="carousel-slide">
-          <img src="assets/showcase/04_latent_space_navigation.png" alt="Moving in latent physics space: smooth interpolation, zero-shot transfer, geodesic extrapolation, and modular surgery">
-          <figcaption><strong>4. Moving in Latent Physics Space.</strong> Smoothly interpolates between generators with no dead valleys, transfers zero-shot to unseen generators (held-out GiBUU), extrapolates geodesically past all 17 training worlds, and performs modular physics surgery (GENIE + GiBUU FSI).</figcaption>
-        </figure>
-        <figure class="carousel-slide">
-          <img src="assets/showcase/05_experimental_adaptation_microboone.png" alt="Direct experimental adaptation and blind multi-differential prediction on MicroBooNE liquid argon data">
-          <figcaption><strong>5. Direct Experimental Adaptation (MicroBooNE).</strong> Jointly adapted on CC0π Np + 1D CC-inclusive data (238 DoF, Born-constrained) and evaluated blindly on 520 DoF of energy-transfer and 2D/3D releases, cutting blind χ²/ndf from 985.7/520 (GENIE μB tune) to 501.4/520 (0.96/ndf, 90.8% coverage at 90% CL; all 621 DoF: 628.5/621, 90.7%).</figcaption>
-        </figure>
-        <figure class="carousel-slide">
-          <img src="assets/showcase/06_cross_experiment_transfer.png" alt="Zero-shot cross-nucleus transfer from argon to hydrocarbon and out-of-distribution coverage">
-          <figcaption><strong>6. Cross-Nucleus Generalization (Ar → CH) &amp; Unseen-Generator Coverage.</strong> Evaluated zero-shot from the MicroBooNE (⁴⁰Ar) tune onto MINERvA LE and T2K ND280 CH data (mean χ²/ndf = 0.94 and 0.93, 91.6–91.7% coverage at 90% CL, rate ratio 0.94–1.00) while maintaining nominal 68% / 90% coverage under unseen generators.</figcaption>
-        </figure>
-        <figure class="carousel-slide">
-          <img src="assets/showcase/07_oscillation_uncertainty_coverage.png" alt="DUNE-like exact 2D profile-likelihood oscillation contours and frequentist coverage across held-out generators">
-          <figcaption><strong>7. Downstream Oscillation Impact (DUNE-like, L = 1300 km).</strong> Exact 2D profile-likelihood contours show data-only near-detector fits severely under-cover oscillation parameters under nuclear-model mismatch (8.4% / 22.9%), while NUTMEG achieves calibrated 70.1% / 92.0% frequentist 2D coverage.</figcaption>
-        </figure>
-        <figure class="carousel-slide">
-          <img src="assets/showcase/08_theory_constrained_adaptation.png" alt="Theory-guided adaptation enforcing weak-scattering Born, positivity-cone, LFU, and charge-symmetry constraints">
-          <figcaption><strong>8. Theory-Guided Adaptation (Weak-Scattering Constraints).</strong> Differentiable Born scaling, response-tensor positivity, lepton-flavor universality, and charge-symmetry penalties cut symmetry violations by 89–94% while improving blind MicroBooNE holdout χ²/ndf by 14% and cross-energy MINERvA → T2K transfer by 32%.</figcaption>
-        </figure>
+        <div class="segmented-wrap" role="tablist" aria-label="Quick start workflows">
+          <button type="button" role="tab" id="qs-tab-install" aria-controls="qs-panel-install" aria-selected="true" class="is-active">Install</button>
+          <button type="button" role="tab" id="qs-tab-sample" aria-controls="qs-panel-sample" aria-selected="false">Sample CLI</button>
+          <button type="button" role="tab" id="qs-tab-python" aria-controls="qs-panel-python" aria-selected="false">Python API</button>
+          <button type="button" role="tab" id="qs-tab-adapt" aria-controls="qs-panel-adapt" aria-selected="false">Adapt to data</button>
+          <button type="button" role="tab" id="qs-tab-uq" aria-controls="qs-panel-uq" aria-selected="false">Zero-PyTorch UQ</button>
+        </div>
+
+        <div class="code-tab-panel" id="qs-panel-install" role="tabpanel" aria-labelledby="qs-tab-install">
+          <div class="install-switch-row">
+            <div class="segmented" role="group" aria-label="Package installer" data-panel-toggle-group>
+              <button type="button" class="is-active" aria-pressed="true" aria-controls="install-uv-panel">uv (recommended)</button>
+              <button type="button" aria-pressed="false" aria-controls="install-pip-panel">Standard pip</button>
+            </div>
+            <span class="install-switch-note">Includes 60-second offline verification with zero checkpoint downloads.</span>
+          </div>
+
+          <div class="code-panel" id="install-uv-panel">
+            <div class="code-panel-bar">
+              <span class="code-panel-title">bash (uv + 60s offline verification, Python 3.11 or 3.12)</span>
+              <button type="button" class="copy-btn" data-copy-target="code-install-uv">Copy</button>
+            </div>
+            <pre><code id="code-install-uv">git clone https://github.com/NUTMEG-Generator/nutmeg.git
+cd nutmeg
+uv venv --python 3.12 &amp;&amp; source .venv/bin/activate
+uv pip install -e ".[dev]"
+
+# 60-second offline verification (no checkpoint download required)
+nutmeg info &amp;&amp; python examples/smoke_synthetic_m2.py &amp;&amp; nutmeg adapt demo</code></pre>
+          </div>
+
+          <div class="code-panel" id="install-pip-panel" hidden>
+            <div class="code-panel-bar">
+              <span class="code-panel-title">bash (standard pip + venv for clusters without uv)</span>
+              <button type="button" class="copy-btn" data-copy-target="code-install-pip">Copy</button>
+            </div>
+            <pre><code id="code-install-pip">git clone https://github.com/NUTMEG-Generator/nutmeg.git
+cd nutmeg
+python3.12 -m venv .venv &amp;&amp; source .venv/bin/activate
+pip install --upgrade pip &amp;&amp; pip install -e .
+
+# 60-second offline verification (no checkpoint download required)
+nutmeg info &amp;&amp; python examples/smoke_synthetic_m2.py &amp;&amp; nutmeg adapt demo</code></pre>
+          </div>
+
+          <p class="code-panel-light-note">Tip: export <code>HF_TOKEN</code> before downloading checkpoints on shared clusters to avoid anonymous Hugging Face Hub rate limits.</p>
+        </div>
+
+        <div class="code-tab-panel" id="qs-panel-sample" role="tabpanel" aria-labelledby="qs-tab-sample" hidden>
+          <div class="code-panel">
+            <div class="code-panel-bar">
+              <span class="code-panel-title">bash (download and generate validated HDF5 events)</span>
+              <button type="button" class="copy-btn" data-copy-target="code-sample">Copy</button>
+            </div>
+            <pre><code id="code-sample">nutmeg download NUTMEG-Generator/nutmeg-m2-50gev --sha256
+
+nutmeg sample \
+  --model NUTMEG-Generator/nutmeg-m2-50gev \
+  --channel nu14_Ar40 \
+  --energy-min 0.2 --energy-max 5.0 \
+  --events 5000 \
+  --out numu_ar40_events.h5</code></pre>
+          </div>
+        </div>
+
+        <div class="code-tab-panel" id="qs-panel-python" role="tabpanel" aria-labelledby="qs-tab-python" hidden>
+          <div class="code-panel">
+            <div class="code-panel-bar">
+              <span class="code-panel-title">python (quickstart_sample.py)</span>
+              <button type="button" class="copy-btn" data-copy-target="code-python">Copy</button>
+            </div>
+            <pre><code id="code-python">from nutmeg.cli.sample import load_m2_generator, sample_events
+
+gen = load_m2_generator("NUTMEG-Generator/nutmeg-m2-50gev")
+events = sample_events(gen, channel="nu14_Ar40", n_events=2000, energy_gev=1.5)
+print(f"Valid: {events['valid_frac']:.4%}, max |dP_lab| = {events['max_dp_lab_gev']:.2e} GeV")</code></pre>
+          </div>
+        </div>
+
+        <div class="code-tab-panel" id="qs-panel-adapt" role="tabpanel" aria-labelledby="qs-tab-adapt" hidden>
+          <div class="code-panel">
+            <div class="code-panel-bar">
+              <span class="code-panel-title">bash (LoRA adaptation on bundled T2K ND280 with MINERvA holdout)</span>
+              <button type="button" class="copy-btn" data-copy-target="code-adapt">Copy</button>
+            </div>
+            <pre><code id="code-adapt">nutmeg adapt list-releases
+
+nutmeg adapt run \
+  --model NUTMEG-Generator/nutmeg-m2-50gev \
+  --release t2k_nd280_cc0pi_stv \
+  --holdout-release minerva_le_cc0pi_stv \
+  --mode lora \
+  --out-dir ./adapted_t2k</code></pre>
+          </div>
+        </div>
+
+        <div class="code-tab-panel" id="qs-panel-uq" role="tabpanel" aria-labelledby="qs-tab-uq" hidden>
+          <div class="code-panel">
+            <div class="code-panel-bar">
+              <span class="code-panel-title">python (pure-CPU NumPy 112D UQ propagation in &lt; 0.2 s)</span>
+              <button type="button" class="copy-btn" data-copy-target="code-uq">Copy</button>
+            </div>
+            <pre><code id="code-uq">import numpy as np
+from nutmeg.uq.jvp_release import UQReleaseBundle
+
+bundle = UQReleaseBundle.load("jvp_release_112d.npz")
+ev = np.load("uq_central_events_lora.npz")
+cc_mu = (ev["final_pdg"][:, 0] == 13) &amp; ev["final_mask"][:, 0]
+p_mu = np.linalg.norm(ev["final_p4"][:, 0, 1:4], axis=-1)
+edges = np.array([0.1, 0.4, 0.7, 1.0, 1.5, 2.5])
+bin_indicators = (
+    (p_mu[:, None] &gt;= edges[:-1]) &amp; (p_mu[:, None] &lt; edges[1:]) &amp; cc_mu[:, None]
+).astype(np.float64)
+
+res = bundle.evaluate_custom_observable(bin_indicators, level=0.90)
+print("Central:", res.central, "90% bounds:", res.tot_lo, res.tot_hi)
+print("Joint SPD covariance shape:", res.cov_tot.shape)</code></pre>
+          </div>
+        </div>
       </div>
     </section>
 
-    <section class="reading split frame" aria-labelledby="contents">
-      <h2 id="contents">Contents</h2>
-      <div class="entries">
-        <a href="physics.html">
-          <strong>The physics <span aria-hidden="true">→</span></strong>
-          <span>Follow a neutrino into the nucleus.</span>
-        </a>
-        <a href="https://github.com/NUTMEG-Generator/nutmeg/blob/HEAD/docs/experimental_adaptation.md">
-          <strong>Experimental adaptation <span aria-hidden="true">↗</span></strong>
-          <span>Adapt NUTMEG directly to published or custom cross-section data releases.</span>
-        </a>
-        <a href="https://github.com/NUTMEG-Generator/nutmeg#quick-start">
-          <strong>Quick start <span aria-hidden="true">↗</span></strong>
-          <span>Install NUTMEG on macOS or Linux and sample events.</span>
-        </a>
+    <section class="section" id="model-releases" aria-labelledby="releases-heading">
+      <div class="frame">
+        <div class="section-head">
+          <div>
+            <h2 id="releases-heading">Pretrained model releases</h2>
+            <p>Versioned EMA weights, SHA-256 checksums, channel registries, and pure-CPU 112D UQ packs on Hugging Face Hub.</p>
+          </div>
+        </div>
+
+        <div class="data-table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th scope="col">Model release</th>
+                <th scope="col">Energy support</th>
+                <th scope="col">Parameters and coverage</th>
+                <th scope="col">Calibration and UQ artifacts</th>
+                <th scope="col">Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>
+                  <a class="inline-link mono" href="https://huggingface.co/NUTMEG-Generator/nutmeg-m2-50gev" target="_blank" rel="noopener">NUTMEG-Generator/nutmeg-m2-50gev <span aria-hidden="true">&#8599;</span></a>
+                </td>
+                <td class="num">0.11 to 50.0 GeV</td>
+                <td>~21.5M params (<code>k_backbone=base</code>), 18 channels, <code>slot_cap=120</code>, <code>QMAX=60.0 GeV</code>, 16-world z&#8242; manifold, 16-knot <code>RateHeadM2</code>, Born <code>T1</code></td>
+                <td>EMA weights + SHA-256, <code>worlds.json</code>, <code>uq/zmap_fisher.npz</code>, <code>uq/world_rates_bnb.npz</code></td>
+                <td><span class="status-cell status-pass">Published</span></td>
+              </tr>
+              <tr>
+                <td>
+                  <a class="inline-link mono" href="https://huggingface.co/NUTMEG-Generator/nutmeg-m2-microboone-tune" target="_blank" rel="noopener">NUTMEG-Generator/nutmeg-m2-microboone-tune <span aria-hidden="true">&#8599;</span></a>
+                </td>
+                <td class="num">0.11 to 50.0 GeV</td>
+                <td>MicroBooNE BNB <code>R10_full</code> tune: <code>p2_bma_lora</code> (688,693-param adapter + merged EMA) and <code>p2_bma_full</code> (full-weight EMA)</td>
+                <td>112D universal JVP <code>jvp_release_112d.npz</code>, <code>jvp_release_112d_full.npz</code>, and paired <code>uq_central_events_{lora,full}.npz</code> for pure-CPU zero-PyTorch UQ</td>
+                <td><span class="status-cell status-pass">Published</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="mt-3">
+          <a class="btn-primary" href="https://huggingface.co/NUTMEG-Generator" target="_blank" rel="noopener">Browse all releases on Hugging Face <span aria-hidden="true">&#8599;</span></a>
+        </div>
       </div>
-    </section>
-    <section class="release split frame" aria-labelledby="model-releases">
-      <h2 id="model-releases">Model releases</h2>
-      <p>Pretrained multi-channel checkpoints (starting with the 0.11–50 GeV foundation model and MicroBooNE experimental tunes with compact uncertainty-propagation bundles) are published on <a href="https://huggingface.co/NUTMEG-Generator">Hugging Face Hub</a>.</p>
     </section>
   </main>
 
-  <script>
-    (() => {
-      const track = document.getElementById("carousel-track");
-      const slides = Array.from(track.querySelectorAll(".carousel-slide"));
-      const tabs = Array.from(document.querySelectorAll(".carousel-tab"));
-      const counter = document.getElementById("carousel-counter");
-      const prevBtn = document.getElementById("carousel-prev");
-      const nextBtn = document.getElementById("carousel-next");
-      let current = 0;
+  <footer class="site-footer">
+    <div class="frame">
+      <div class="footer-grid">
+        <div>
+          <a class="brand" href="index.html">
+            <img class="brand-mark" src="assets/tumble-blue.png" width="28" height="31" alt="">
+            <span>NUTMEG</span>
+          </a>
+          <p class="footer-brand-desc">Neural neutrino event generation with exact physical conservation, differentiable per-event likelihoods, experimental adaptation, and calibrated uncertainties.</p>
+        </div>
 
-      function goTo(index) {
-        current = (index + slides.length) % slides.length;
-        slides[current].scrollIntoView({ behavior: "smooth", inline: "start", block: "nearest" });
-        updateUI();
-      }
+        <div class="footer-col">
+          <h3>Explore</h3>
+          <ul class="footer-links">
+            <li><a href="index.html">Home</a></li>
+            <li><a href="physics.html">Physics and architecture</a></li>
+            <li><a href="benchmarks.html">Benchmarks and scorecard</a></li>
+            <li><a href="tools.html">CLI tools and HDF5 schema</a></li>
+            <li><a href="community.html">Community and citation</a></li>
+          </ul>
+        </div>
 
-      function updateUI() {
-        counter.textContent = `${current + 1} / ${slides.length}`;
-        tabs.forEach((tab, i) => {
-          const active = i === current;
-          tab.classList.toggle("is-active", active);
-          tab.setAttribute("aria-selected", String(active));
-        });
-      }
+        <div class="footer-col">
+          <h3>Interactive and models</h3>
+          <ul class="footer-links">
+            <li><a href="nutmeg-explorer/">Event-Flow Explorer <span aria-hidden="true">&#8599;</span></a></li>
+            <li><a href="https://huggingface.co/NUTMEG-Generator" target="_blank" rel="noopener">Hugging Face Hub <span aria-hidden="true">&#8599;</span></a></li>
+            <li><a href="https://huggingface.co/NUTMEG-Generator/nutmeg-m2-50gev" target="_blank" rel="noopener">nutmeg-m2-50gev <span aria-hidden="true">&#8599;</span></a></li>
+            <li><a href="https://huggingface.co/NUTMEG-Generator/nutmeg-m2-microboone-tune" target="_blank" rel="noopener">nutmeg-m2-microboone-tune <span aria-hidden="true">&#8599;</span></a></li>
+          </ul>
+        </div>
 
-      prevBtn.addEventListener("click", () => goTo(current - 1));
-      nextBtn.addEventListener("click", () => goTo(current + 1));
-      tabs.forEach((tab) => tab.addEventListener("click", () => goTo(Number(tab.dataset.index))));
+        <div class="footer-col">
+          <h3>Project</h3>
+          <ul class="footer-links">
+            <li><a href="https://github.com/NUTMEG-Generator/nutmeg" target="_blank" rel="noopener">GitHub repository <span aria-hidden="true">&#8599;</span></a></li>
+            <li><a href="community.html#citation">Cite NUTMEG</a></li>
+            <li><a href="community.html#brand-kit">Brand kit and logos</a></li>
+            <li><a href="https://github.com/NUTMEG-Generator/nutmeg/blob/HEAD/LICENSE" target="_blank" rel="noopener">MIT License <span aria-hidden="true">&#8599;</span></a></li>
+          </ul>
+        </div>
+      </div>
 
-      track.addEventListener("keydown", (e) => {
-        if (e.key === "ArrowRight") { e.preventDefault(); goTo(current + 1); }
-        if (e.key === "ArrowLeft") { e.preventDefault(); goTo(current - 1); }
-      });
+      <div class="footer-bottom">
+        <span>MIT License. Pablo Barham Alz&#225;s and the NUTMEG Contributors (2026).</span>
+        <span class="mono">nutmeg-generator v0.1.0</span>
+      </div>
+    </div>
+  </footer>
 
-      let scrollTimer;
-      track.addEventListener("scroll", () => {
-        clearTimeout(scrollTimer);
-        scrollTimer = setTimeout(() => {
-          const w = track.clientWidth || 1;
-          current = Math.round(track.scrollLeft / w);
-          updateUI();
-        }, 80);
-      });
-    })();
-  </script>
+  <script src="js/site-common.js" defer></script>
+  <script src="js/hero-collision.js" defer></script>
 </body>
 </html>

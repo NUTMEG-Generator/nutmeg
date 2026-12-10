@@ -1,0 +1,657 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ffc83d">
+  <meta name="description" content="Browse NUTMEG experimental data releases, generate reproducible citations with model provenance, download official logos and banners, and contribute to open neutrino simulation.">
+  <title>Community, data releases, citation, and brand kit: NUTMEG</title>
+  <link rel="icon" href="assets/tumble-blue.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="site.css">
+  <link rel="stylesheet" href="css/tools-community.css">
+</head>
+<body class="page-sub">
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="site-header" data-scrolled="false">
+    <div class="frame header-inner">
+      <a class="brand" href="index.html" aria-label="NUTMEG home">
+        <img class="brand-mark" src="assets/tumble-blue.png" width="28" height="31" alt="">
+        <span>NUTMEG</span>
+      </a>
+      <nav class="site-nav" aria-label="Primary navigation">
+        <a href="physics.html">Physics</a>
+        <a href="benchmarks.html">Benchmarks</a>
+        <a href="tools.html">Tools</a>
+        <a href="community.html" aria-current="page">Community</a>
+        <a href="nutmeg-explorer/">Explorer <span aria-hidden="true">&#8599;</span></a>
+        <a href="https://github.com/NUTMEG-Generator/nutmeg" target="_blank" rel="noopener">GitHub <span aria-hidden="true">&#8599;</span></a>
+      </nav>
+      <button type="button" class="nav-toggle" aria-expanded="false" aria-controls="mobile-nav-drawer">
+        <span data-nav-label>Menu</span>
+      </button>
+    </div>
+    <nav class="nav-drawer" id="mobile-nav-drawer" aria-label="Mobile navigation" hidden>
+      <div class="frame nav-drawer-list">
+        <a href="index.html">Home</a>
+        <a href="physics.html">Physics</a>
+        <a href="benchmarks.html">Benchmarks</a>
+        <a href="tools.html">Tools</a>
+        <a href="community.html" aria-current="page">Community</a>
+        <a href="nutmeg-explorer/">Explorer <span aria-hidden="true">&#8599;</span></a>
+        <a href="https://github.com/NUTMEG-Generator/nutmeg" target="_blank" rel="noopener">GitHub <span aria-hidden="true">&#8599;</span></a>
+      </div>
+    </nav>
+  </header>
+
+  <main id="main">
+    <section class="page-header" aria-labelledby="community-page-title">
+      <div class="frame">
+        <h1 id="community-page-title">Experimental releases, citations, brand assets, and contributing</h1>
+        <p>Everything collaborators and experiment working groups need to integrate new data releases, cite NUTMEG reproducibly, prepare talks and posters, and contribute upstream.</p>
+      </div>
+    </section>
+
+    <section class="section" id="data-releases" aria-labelledby="data-releases-heading">
+      <div class="frame">
+        <div class="section-head">
+          <div>
+            <h2 id="data-releases-heading">Browse supported experimental data releases</h2>
+            <p>Four built-in adaptation loaders work directly with <code>nutmeg adapt run --release</code>, alongside five bundled evaluation archives covering the NuSTEC global tension suite and inclusive electron scattering.</p>
+          </div>
+          <a class="inline-link" href="tools.html?workflow=adapt#cli-builder">Build adapt command <span aria-hidden="true">&#8594;</span></a>
+        </div>
+
+        <div class="registry-toolbar">
+          <div class="segmented-wrap" role="group" aria-label="Filter experimental data releases">
+            <button type="button" class="is-active" data-release-filter="all" aria-pressed="true">All releases</button>
+            <button type="button" data-release-filter="builtin" aria-pressed="false">Built-in adaptation</button>
+            <button type="button" data-release-filter="tension" aria-pressed="false">Global tension and electron</button>
+          </div>
+          <span class="registry-count" id="release-filter-count" aria-live="polite">Showing 9 of 9 releases</span>
+        </div>
+
+        <div class="data-table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th scope="col">Release</th>
+                <th scope="col">Experiment and target</th>
+                <th scope="col">Observables and DoF</th>
+                <th scope="col">Reference</th>
+                <th scope="col">Status</th>
+              </tr>
+            </thead>
+            <tbody id="release-registry-body">
+              <tr data-release-category="builtin">
+                <td>
+                  <div class="mono release-id">t2k_nd280_cc0pi_stv</div>
+                  <a class="inline-link release-action" href="tools.html?workflow=adapt&amp;release=t2k_nd280_cc0pi_stv#cli-builder">Build adapt command <span aria-hidden="true">&#8594;</span></a>
+                </td>
+                <td>T2K ND280 (CH, <code>nu14_C12</code>)</td>
+                <td>CC0&#960;+&#8805;1p STV: <code>dpt</code> (8), <code>dat</code> (8), <code>dphit</code> (8), 24 bins total</td>
+                <td>PRD 98, 032003 (2018), <a class="inline-link mono" href="https://arxiv.org/abs/1802.05078" target="_blank" rel="noopener">arXiv:1802.05078 <span aria-hidden="true">&#8599;</span></a></td>
+                <td><span class="status-cell status-pass">Bundled in full</span></td>
+              </tr>
+
+              <tr data-release-category="builtin">
+                <td>
+                  <div class="mono release-id">minerva_le_cc0pi_stv</div>
+                  <a class="inline-link release-action" href="tools.html?workflow=adapt&amp;release=minerva_le_cc0pi_stv#cli-builder">Build adapt command <span aria-hidden="true">&#8594;</span></a>
+                </td>
+                <td>MINERvA LE (CH, <code>nu14_C12</code>)</td>
+                <td>CC0&#960;+&#8805;1p STV: 6 observables (<code>dpt</code> 24, <code>dalphat</code> 12, <code>dphit</code> 23, <code>pn</code> 24, <code>dpTx</code> 32 bins / 28 in window, <code>dpTy</code> 33 bins / 28 in window)</td>
+                <td>PRL 121 (2018) / PRD 101 (2020), <a class="inline-link mono" href="https://arxiv.org/abs/1910.08658" target="_blank" rel="noopener">arXiv:1910.08658 <span aria-hidden="true">&#8599;</span></a></td>
+                <td><span class="status-cell status-pass">Bundled in full</span></td>
+              </tr>
+
+              <tr data-release-category="builtin">
+                <td>
+                  <div class="mono release-id">microboone_cc0pi_np</div>
+                  <a class="inline-link release-action" href="tools.html?workflow=adapt&amp;release=microboone_cc0pi_np#cli-builder">Build adapt command <span aria-hidden="true">&#8594;</span></a>
+                </td>
+                <td>MicroBooNE BNB (&#8308;&#8304;Ar, <code>nu14_Ar40</code>)</td>
+                <td>CC0&#960; Np: 11 double-differential blocks, 183 bins (rank 145 DoF)</td>
+                <td><a class="inline-link mono" href="https://arxiv.org/abs/2609.40237" target="_blank" rel="noopener">arXiv:2609.40237 <span aria-hidden="true">&#8599;</span></a> (2026)</td>
+                <td>
+                  <div><span class="status-cell status-warn">Add DataRelease.root</span></div>
+                  <a class="inline-link release-setup-link" href="https://github.com/NUTMEG-Generator/nutmeg/blob/HEAD/data/experimental/microboone_2609_40237/README.md" target="_blank" rel="noopener">Setup README <span aria-hidden="true">&#8599;</span></a>
+                </td>
+              </tr>
+
+              <tr data-release-category="builtin">
+                <td>
+                  <div class="mono release-id">microboone_cc_incl</div>
+                  <a class="inline-link release-action" href="tools.html?workflow=adapt&amp;release=microboone_cc_incl#cli-builder">Build adapt command <span aria-hidden="true">&#8594;</span></a>
+                </td>
+                <td>MicroBooNE BNB Wire-Cell (&#8308;&#8304;Ar, <code>nu14_Ar40</code>)</td>
+                <td>CC-inclusive 0p/Np: 14 blocks, 704 bins / 621 correlated DoF (95 bins / 93 DoF 1D fit + 581 bins / 520 DoF blind)</td>
+                <td>PRD 110, 013006 (2024), <a class="inline-link mono" href="https://arxiv.org/abs/2402.19216" target="_blank" rel="noopener">arXiv:2402.19216 <span aria-hidden="true">&#8599;</span></a></td>
+                <td>
+                  <div><span class="status-cell status-warn">Add cov.txt and Ac.txt</span></div>
+                  <a class="inline-link release-setup-link" href="https://github.com/NUTMEG-Generator/nutmeg/blob/HEAD/data/experimental/microboone_2402_19216/readme.txt" target="_blank" rel="noopener">Setup readme.txt <span aria-hidden="true">&#8599;</span></a>
+                </td>
+              </tr>
+
+              <tr data-release-category="tension">
+                <td>
+                  <div class="mono release-id">microboone_gki_2310</div>
+                  <div class="release-archive-note">Evaluation archive</div>
+                </td>
+                <td>MicroBooNE BNB (&#8308;&#8304;Ar)</td>
+                <td>Generalized kinematic imbalance (GKI) differential cross sections (Phase B tension suite)</td>
+                <td>PRD 109, 092007 (2024), <a class="inline-link mono" href="https://arxiv.org/abs/2310.06082" target="_blank" rel="noopener">arXiv:2310.06082 <span aria-hidden="true">&#8599;</span></a></td>
+                <td><span class="status-cell status-info">Bundled archive</span></td>
+              </tr>
+
+              <tr data-release-category="tension">
+                <td>
+                  <div class="mono release-id">t2k_nd280_cc1pi_1909</div>
+                  <div class="release-archive-note">Evaluation archive</div>
+                </td>
+                <td>T2K ND280 (CH)</td>
+                <td>Charged-current single-pion production (CC1&#960;) cross sections (Phase B tension suite)</td>
+                <td>PRD 101, 012007 (2020), <a class="inline-link mono" href="https://arxiv.org/abs/1909.03936" target="_blank" rel="noopener">arXiv:1909.03936 <span aria-hidden="true">&#8599;</span></a></td>
+                <td><span class="status-cell status-info">Bundled archive</span></td>
+              </tr>
+
+              <tr data-release-category="tension">
+                <td>
+                  <div class="mono release-id">minerva_cc1pi_2017update</div>
+                  <div class="release-archive-note">Evaluation archive</div>
+                </td>
+                <td>MINERvA (CH)</td>
+                <td>Charged-current single-pion production updated differential cross sections (Phase B tension suite)</td>
+                <td>PRD 92, 092008 / PRD 94, 052005</td>
+                <td><span class="status-cell status-info">Bundled archive</span></td>
+              </tr>
+
+              <tr data-release-category="tension">
+                <td>
+                  <div class="mono release-id">minerva_ccinc_q3_eavail_1511</div>
+                  <div class="release-archive-note">Evaluation archive</div>
+                </td>
+                <td>MINERvA (CH)</td>
+                <td>CC-inclusive double-differential (q3, E_avail), 67 bins (Phase B tension suite, NuSTEC PRD 105)</td>
+                <td>PRL 116 / PRL 121, <a class="inline-link mono" href="https://arxiv.org/abs/1511.05944" target="_blank" rel="noopener">arXiv:1511.05944v4 <span aria-hidden="true">&#8599;</span></a></td>
+                <td><span class="status-cell status-info">Bundled archive</span></td>
+              </tr>
+
+              <tr data-release-category="tension">
+                <td>
+                  <div class="mono release-id">electron_inclusive</div>
+                  <div class="release-archive-note">Evaluation archive</div>
+                </td>
+                <td>Inclusive electron scattering (&#8308;&#8304;Ar, &#185;&#178;C, &#8309;&#8310;Fe, d, p)</td>
+                <td>3,149 points across 25 spectra, incoming electron energy 0.24 to 9.993 GeV</td>
+                <td><a class="inline-link" href="https://www.hepdata.net/record/4669" target="_blank" rel="noopener">HEPData 4669 <span aria-hidden="true">&#8599;</span></a>, <a class="inline-link mono" href="https://arxiv.org/abs/2009.07228" target="_blank" rel="noopener">arXiv:2009.07228 <span aria-hidden="true">&#8599;</span></a></td>
+                <td><span class="status-cell status-pass">Bundled archive</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p class="registry-footnote">Inspect bin counts, flux bounds, and covariance files for any built-in release locally with <code>nutmeg adapt list-releases</code> and <code>nutmeg adapt inspect-release &lt;id&gt;</code>. Evaluation archives live under <code>data/experimental/</code>.</p>
+
+        <div class="custom-release-block">
+          <div class="custom-release-head">
+            <div>
+              <h3>Wrap your own collaboration measurement with CustomExperimentalRelease</h3>
+              <p>Experiment working groups (SBND, ICARUS, DUNE ND, NOvA, Hyper-K) can adapt NUTMEG to internal or newly published cross sections without editing library code.</p>
+            </div>
+            <a class="inline-link" href="https://github.com/NUTMEG-Generator/nutmeg/blob/HEAD/docs/experimental_adaptation.md" target="_blank" rel="noopener">Read docs/experimental_adaptation.md <span aria-hidden="true">&#8599;</span></a>
+          </div>
+
+          <div class="code-panel">
+            <div class="code-panel-bar">
+              <span class="code-panel-title">python (CustomExperimentalRelease adaptation recipe)</span>
+              <button type="button" class="copy-btn" data-copy-target="code-custom-release">Copy</button>
+            </div>
+            <pre><code id="code-custom-release">import numpy as np
+from nutmeg.adapt import (
+    AdaptationConfig,
+    CustomExperimentalRelease,
+    adapt_to_experimental_release,
+)
+
+def my_observable_fn(events, weights=None):
+    # Filter CC mu- events (PDG 13 in leading lepton slot 0) so NC neutrinos are excluded.
+    is_cc = (events["final_pdg"][:, 0] == 13) &amp; events["final_mask"][:, 0]
+    mu_p = np.linalg.norm(events["final_p4"][is_cc, 0, 1:4], axis=-1)
+    w = None if weights is None else weights[is_cc]
+    hist, _ = np.histogram(mu_p, bins=[0.2, 0.5, 1.0, 2.0, 5.0], weights=w)
+    return hist.astype(np.float64) / max(len(is_cc), 1)
+
+my_release = CustomExperimentalRelease(
+    name="my_experiment_cc0pi",
+    channel="nu14_Ar40",
+    beamline="my_beamline",
+    data=np.array([0.42, 0.85, 0.61, 0.19]),
+    covariance=np.diag([0.04, 0.07, 0.05, 0.02]) ** 2,
+    flux_e_lo=np.array([0.2, 0.5, 1.0, 2.0]),
+    flux_e_hi=np.array([0.5, 1.0, 2.0, 5.0]),
+    flux_weights=np.array([0.20, 0.40, 0.30, 0.10]),
+    observable_fn=my_observable_fn,
+    units="10^-38 cm^2 / GeV / Ar40",
+)
+
+result = adapt_to_experimental_release(
+    "NUTMEG-Generator/nutmeg-m2-50gev",
+    my_release,
+    config=AdaptationConfig(mode="lora", n_events=16384, steps=8),
+    out_dir="./adapted_my_experiment",
+)
+print(result.summary_dict())</code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-alt" id="citation" aria-labelledby="citation-heading">
+      <div class="frame">
+        <div class="section-head">
+          <div>
+            <h2 id="citation-heading">Cite NUTMEG and record exact model provenance</h2>
+            <p>Cite both the software release and the specific Hugging Face model revision so analyses remain reproducible across checkpoint updates.</p>
+          </div>
+          <a class="inline-link" href="https://github.com/NUTMEG-Generator/nutmeg/blob/HEAD/CITATION.cff" target="_blank" rel="noopener">View CITATION.cff <span aria-hidden="true">&#8599;</span></a>
+        </div>
+
+        <div class="citation-toolbar">
+          <div class="control-field">
+            <span class="control-label" id="citation-format-label">Citation format</span>
+            <div class="segmented" role="group" aria-labelledby="citation-format-label">
+              <button type="button" class="is-active" data-citation-format="bibtex" aria-pressed="true">BibTeX</button>
+              <button type="button" data-citation-format="cff" aria-pressed="false">CITATION.cff</button>
+              <button type="button" data-citation-format="plain" aria-pressed="false">Plain text</button>
+            </div>
+          </div>
+
+          <div class="control-field citation-provenance">
+            <label for="citation-provenance">Model checkpoint provenance</label>
+            <select id="citation-provenance">
+              <option value="software" selected>Software only (v0.1.0)</option>
+              <option value="m2-50gev">nutmeg-m2-50gev (step 80k EMA)</option>
+              <option value="microboone-lora">nutmeg-m2-microboone-tune (p2_bma_lora)</option>
+              <option value="microboone-full">nutmeg-m2-microboone-tune (p2_bma_full)</option>
+            </select>
+          </div>
+
+          <div class="control-field citation-revision">
+            <label for="citation-revision">HF revision or SHA (optional)</label>
+            <input class="workbench-input" id="citation-revision" type="text" placeholder="e.g. main or 9f3c2a1" disabled>
+          </div>
+        </div>
+
+        <div class="citation-extra-row" id="citation-uboone-wrap" hidden>
+          <label class="check-field" for="citation-bundle-uboone">
+            <input id="citation-bundle-uboone" type="checkbox">
+            <span>Bundle MicroBooNE data-release citations (arXiv:2402.19216 and arXiv:2609.40237)</span>
+          </label>
+        </div>
+
+        <div class="code-panel">
+          <div class="code-panel-bar">
+            <span class="code-panel-title" id="citation-panel-title">BibTeX (nutmeg-generator v0.1.0)</span>
+            <div class="code-bar-actions">
+              <button type="button" class="copy-btn" id="citation-download-btn">Download .bib</button>
+              <button type="button" class="copy-btn" data-copy-target="citation-output">Copy</button>
+            </div>
+          </div>
+          <pre><code id="citation-output">@software{barham_alzas_2026_nutmeg,
+  author  = {Barham Alz{\'a}s, Pablo and {NUTMEG Contributors}},
+  title   = {NUTMEG: A Neural Neutrino Event Generator},
+  version = {0.1.0},
+  year    = {2026},
+  license = {MIT},
+  url     = {https://github.com/NUTMEG-Generator/nutmeg},
+  note    = {Pretrained models and UQ bundles: https://huggingface.co/NUTMEG-Generator}
+}</code></pre>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="brand-kit" aria-labelledby="brand-kit-heading">
+      <div class="frame">
+        <div class="section-head">
+          <div>
+            <h2 id="brand-kit-heading">Download official logos and event-display banners</h2>
+            <p>Preview transparent PNG logos, square avatars, and 2400 x 800 detector event-display banners against your slide or poster background before downloading.</p>
+          </div>
+          <a class="inline-link" href="https://github.com/NUTMEG-Generator/nutmeg/tree/HEAD/assets/logos" target="_blank" rel="noopener">All 24 lockups + 6 square avatars on GitHub <span aria-hidden="true">&#8599;</span></a>
+        </div>
+
+        <div class="brand-toolbar">
+          <div class="segmented" role="group" aria-label="Preview background theme">
+            <button type="button" class="is-active" data-brand-theme="light" aria-pressed="true">Light paper</button>
+            <button type="button" data-brand-theme="dark" aria-pressed="false">Dark chamber</button>
+            <button type="button" data-brand-theme="gold" aria-pressed="false">Signal gold</button>
+          </div>
+          <span class="brand-toolbar-note">Click any color swatch to copy its hex code for Keynote or Beamer; click any image to inspect full resolution.</span>
+        </div>
+
+        <div class="brand-swatches" role="group" aria-label="Copyable brand color hex codes">
+          <button type="button" class="swatch-btn" data-swatch-hex="#ffc83d" aria-label="Copy Signal gold hex #ffc83d">
+            <span class="swatch-chip swatch-chip-gold" aria-hidden="true"></span>
+            <span class="swatch-info">
+              <span class="swatch-name">Signal gold</span>
+              <span class="swatch-hex">#ffc83d</span>
+            </span>
+          </button>
+          <button type="button" class="swatch-btn" data-swatch-hex="#1d4ed8" aria-label="Copy Cherenkov cobalt hex #1d4ed8">
+            <span class="swatch-chip swatch-chip-cobalt" aria-hidden="true"></span>
+            <span class="swatch-info">
+              <span class="swatch-name">Cherenkov cobalt</span>
+              <span class="swatch-hex">#1d4ed8</span>
+            </span>
+          </button>
+          <button type="button" class="swatch-btn" data-swatch-hex="#0f172a" aria-label="Copy Detector night hex #0f172a">
+            <span class="swatch-chip swatch-chip-night" aria-hidden="true"></span>
+            <span class="swatch-info">
+              <span class="swatch-name">Detector night</span>
+              <span class="swatch-hex">#0f172a</span>
+            </span>
+          </button>
+          <button type="button" class="swatch-btn" data-swatch-hex="#fffcf2" aria-label="Copy Warm paper hex #fffcf2">
+            <span class="swatch-chip swatch-chip-paper" aria-hidden="true"></span>
+            <span class="swatch-info">
+              <span class="swatch-name">Warm paper</span>
+              <span class="swatch-hex">#fffcf2</span>
+            </span>
+          </button>
+          <button type="button" class="swatch-btn" data-swatch-hex="#191b16" aria-label="Copy Chamber ink hex #191b16">
+            <span class="swatch-chip swatch-chip-ink" aria-hidden="true"></span>
+            <span class="swatch-info">
+              <span class="swatch-name">Chamber ink</span>
+              <span class="swatch-hex">#191b16</span>
+            </span>
+          </button>
+        </div>
+
+        <div id="brand-showcase" data-brand-bg="light">
+          <h3 class="brand-group-title">Emblems and square avatars</h3>
+          <div class="brand-grid">
+            <article class="brand-item">
+              <div class="brand-stage">
+                <img src="assets/brand/nutmeg-tumble-blue.png" width="999" height="1122" decoding="async" alt="NUTMEG Tumble Blue emblem" data-zoomable data-lightbox-group="brand-kit" data-lightbox-title="Tumble (blue) emblem" data-lightbox-caption="Transparent PNG, 999 x 1122 px (assets/brand/nutmeg-tumble-blue.png).">
+              </div>
+              <div class="brand-meta">
+                <div>
+                  <div class="brand-name">Tumble (blue)</div>
+                  <div class="brand-dims">999 x 1122 px</div>
+                </div>
+                <a class="inline-link" href="assets/brand/nutmeg-tumble-blue.png" download="nutmeg-tumble-blue.png">Download PNG</a>
+              </div>
+            </article>
+
+            <article class="brand-item">
+              <div class="brand-stage">
+                <img src="assets/brand/nutmeg-tumble-gold.png" width="999" height="1122" decoding="async" alt="NUTMEG Tumble Gold emblem" data-zoomable data-lightbox-group="brand-kit" data-lightbox-title="Tumble (gold) emblem" data-lightbox-caption="Transparent PNG, 999 x 1122 px (assets/brand/nutmeg-tumble-gold.png).">
+              </div>
+              <div class="brand-meta">
+                <div>
+                  <div class="brand-name">Tumble (gold)</div>
+                  <div class="brand-dims">999 x 1122 px</div>
+                </div>
+                <a class="inline-link" href="assets/brand/nutmeg-tumble-gold.png" download="nutmeg-tumble-gold.png">Download PNG</a>
+              </div>
+            </article>
+
+            <article class="brand-item">
+              <div class="brand-stage">
+                <img src="assets/brand/nutmeg-hoard-blue.png" width="1012" height="1139" decoding="async" alt="NUTMEG Hoard Blue emblem" data-zoomable data-lightbox-group="brand-kit" data-lightbox-title="Hoard (blue) emblem" data-lightbox-caption="Transparent PNG, 1012 x 1139 px (assets/brand/nutmeg-hoard-blue.png).">
+              </div>
+              <div class="brand-meta">
+                <div>
+                  <div class="brand-name">Hoard (blue)</div>
+                  <div class="brand-dims">1012 x 1139 px</div>
+                </div>
+                <a class="inline-link" href="assets/brand/nutmeg-hoard-blue.png" download="nutmeg-hoard-blue.png">Download PNG</a>
+              </div>
+            </article>
+
+            <article class="brand-item">
+              <div class="brand-stage">
+                <img src="assets/brand/nutmeg-hoard-gold.png" width="1012" height="1139" decoding="async" alt="NUTMEG Hoard Gold emblem" data-zoomable data-lightbox-group="brand-kit" data-lightbox-title="Hoard (gold) emblem" data-lightbox-caption="Transparent PNG, 1012 x 1139 px (assets/brand/nutmeg-hoard-gold.png).">
+              </div>
+              <div class="brand-meta">
+                <div>
+                  <div class="brand-name">Hoard (gold)</div>
+                  <div class="brand-dims">1012 x 1139 px</div>
+                </div>
+                <a class="inline-link" href="assets/brand/nutmeg-hoard-gold.png" download="nutmeg-hoard-gold.png">Download PNG</a>
+              </div>
+            </article>
+
+            <article class="brand-item">
+              <div class="brand-stage">
+                <img src="assets/brand/nutmeg-tumble-blue-square.png" width="1234" height="1234" decoding="async" alt="NUTMEG Tumble Blue square avatar" data-zoomable data-lightbox-group="brand-kit" data-lightbox-title="Tumble square avatar (blue)" data-lightbox-caption="Transparent PNG, 1234 x 1234 px (assets/brand/nutmeg-tumble-blue-square.png).">
+              </div>
+              <div class="brand-meta">
+                <div>
+                  <div class="brand-name">Tumble square (blue)</div>
+                  <div class="brand-dims">1234 x 1234 px</div>
+                </div>
+                <a class="inline-link" href="assets/brand/nutmeg-tumble-blue-square.png" download="nutmeg-tumble-blue-square.png">Download PNG</a>
+              </div>
+            </article>
+
+            <article class="brand-item">
+              <div class="brand-stage">
+                <img src="assets/brand/nutmeg-hoard-gold-square.png" width="1253" height="1253" decoding="async" alt="NUTMEG Hoard Gold square avatar" data-zoomable data-lightbox-group="brand-kit" data-lightbox-title="Hoard square avatar (gold)" data-lightbox-caption="Transparent PNG, 1253 x 1253 px (assets/brand/nutmeg-hoard-gold-square.png).">
+              </div>
+              <div class="brand-meta">
+                <div>
+                  <div class="brand-name">Hoard square (gold)</div>
+                  <div class="brand-dims">1253 x 1253 px</div>
+                </div>
+                <a class="inline-link" href="assets/brand/nutmeg-hoard-gold-square.png" download="nutmeg-hoard-gold-square.png">Download PNG</a>
+              </div>
+            </article>
+          </div>
+
+          <h3 class="brand-group-title">Wide marquees</h3>
+          <div class="brand-grid brand-grid-wide">
+            <article class="brand-item">
+              <div class="brand-stage brand-stage-marquee">
+                <img src="assets/brand/nutmeg-marquee-blue.png" width="1944" height="548" decoding="async" alt="NUTMEG Marquee Blue horizontal logo" data-zoomable data-lightbox-group="brand-kit" data-lightbox-title="Marquee (blue)" data-lightbox-caption="Transparent PNG, 1944 x 548 px (assets/brand/nutmeg-marquee-blue.png).">
+              </div>
+              <div class="brand-meta">
+                <div>
+                  <div class="brand-name">Marquee (blue)</div>
+                  <div class="brand-dims">1944 x 548 px</div>
+                </div>
+                <a class="inline-link" href="assets/brand/nutmeg-marquee-blue.png" download="nutmeg-marquee-blue.png">Download PNG</a>
+              </div>
+            </article>
+
+            <article class="brand-item">
+              <div class="brand-stage brand-stage-marquee">
+                <img src="assets/brand/nutmeg-marquee-gold.png" width="1944" height="548" decoding="async" alt="NUTMEG Marquee Gold horizontal logo" data-zoomable data-lightbox-group="brand-kit" data-lightbox-title="Marquee (gold)" data-lightbox-caption="Transparent PNG, 1944 x 548 px (assets/brand/nutmeg-marquee-gold.png).">
+              </div>
+              <div class="brand-meta">
+                <div>
+                  <div class="brand-name">Marquee (gold)</div>
+                  <div class="brand-dims">1944 x 548 px</div>
+                </div>
+                <a class="inline-link" href="assets/brand/nutmeg-marquee-gold.png" download="nutmeg-marquee-gold.png">Download PNG</a>
+              </div>
+            </article>
+          </div>
+
+          <h3 class="brand-group-title">Event-display banners</h3>
+          <div class="brand-grid brand-grid-wide">
+            <article class="brand-item">
+              <div class="brand-stage brand-stage-banner">
+                <img src="assets/brand/nutmeg-banner-light.png" width="2400" height="800" decoding="async" alt="NUTMEG light theme event-display banner showing neutrino-nucleus tracks" data-zoomable data-lightbox-group="brand-kit" data-lightbox-title="Event-display banner (light)" data-lightbox-caption="PNG banner, 2400 x 800 px (assets/brand/nutmeg-banner-light.png).">
+              </div>
+              <div class="brand-meta">
+                <div>
+                  <div class="brand-name">Event-display banner (light)</div>
+                  <div class="brand-dims">2400 x 800 px</div>
+                </div>
+                <a class="inline-link" href="assets/brand/nutmeg-banner-light.png" download="nutmeg-banner-light.png">Download PNG</a>
+              </div>
+            </article>
+
+            <article class="brand-item">
+              <div class="brand-stage brand-stage-banner">
+                <img src="assets/brand/nutmeg-banner-dark.png" width="2400" height="800" decoding="async" alt="NUTMEG dark theme event-display banner showing neutrino-nucleus tracks" data-zoomable data-lightbox-group="brand-kit" data-lightbox-title="Event-display banner (dark)" data-lightbox-caption="PNG banner, 2400 x 800 px (assets/brand/nutmeg-banner-dark.png).">
+              </div>
+              <div class="brand-meta">
+                <div>
+                  <div class="brand-name">Event-display banner (dark)</div>
+                  <div class="brand-dims">2400 x 800 px</div>
+                </div>
+                <a class="inline-link" href="assets/brand/nutmeg-banner-dark.png" download="nutmeg-banner-dark.png">Download PNG</a>
+              </div>
+            </article>
+          </div>
+        </div>
+
+        <div class="brand-title-lockups">
+          <span><strong>Title-slide subtitle lockups (GitHub):</strong> ready-to-drop dark and light slide headers with full subtitle text.</span>
+          <div class="brand-lockup-links">
+            <a class="inline-link" href="https://github.com/NUTMEG-Generator/nutmeg/blob/HEAD/assets/logos/nutmeg-marquee-gold-subtitle-on-dark.png" target="_blank" rel="noopener">Marquee gold (subtitle-on-dark) <span aria-hidden="true">&#8599;</span></a>
+            <a class="inline-link" href="https://github.com/NUTMEG-Generator/nutmeg/blob/HEAD/assets/logos/nutmeg-marquee-blue-subtitle-on-light.png" target="_blank" rel="noopener">Marquee blue (subtitle-on-light) <span aria-hidden="true">&#8599;</span></a>
+            <a class="inline-link" href="https://github.com/NUTMEG-Generator/nutmeg/blob/HEAD/assets/logos/nutmeg-tumble-gold-subtitle-on-dark.png" target="_blank" rel="noopener">Tumble gold (subtitle-on-dark) <span aria-hidden="true">&#8599;</span></a>
+            <a class="inline-link" href="https://github.com/NUTMEG-Generator/nutmeg/blob/HEAD/assets/logos/nutmeg-tumble-blue-subtitle-on-light.png" target="_blank" rel="noopener">Tumble blue (subtitle-on-light) <span aria-hidden="true">&#8599;</span></a>
+          </div>
+        </div>
+
+        <p class="brand-archive-note">Browse the complete 30-PNG set (24 lockups + 6 square avatars) in <a class="inline-link" href="https://github.com/NUTMEG-Generator/nutmeg/tree/HEAD/assets/logos" target="_blank" rel="noopener">assets/logos/ on GitHub <span aria-hidden="true">&#8599;</span></a>.</p>
+      </div>
+    </section>
+
+    <section class="section section-alt" id="contributing" aria-labelledby="contributing-heading">
+      <div class="frame">
+        <div class="section-head">
+          <div>
+            <h2 id="contributing-heading">Contribute code, models, or experimental benchmarks</h2>
+            <p>NUTMEG is MIT-licensed open science. Every pull request preserves four core engineering invariants documented in <code>CONTRIBUTING.md</code>.</p>
+          </div>
+          <a class="inline-link" href="https://github.com/NUTMEG-Generator/nutmeg/blob/HEAD/CONTRIBUTING.md" target="_blank" rel="noopener">Read CONTRIBUTING.md <span aria-hidden="true">&#8599;</span></a>
+        </div>
+
+        <div class="editorial-rows">
+          <div class="editorial-row">
+            <div class="editorial-row-lead">
+              <h3>Preserve float64 physical conservation</h3>
+              <div class="editorial-row-meta num">Exact (Q, B, Le, L&#956;) and max |&#916;P_lab| &lt; 10&#8315;&#185;&#179; GeV</div>
+            </div>
+            <div class="editorial-row-body">
+              <p>Changes to event composition, kinematics, or sampling must maintain exact electric charge, baryon number, lepton flavor conservation, and <code>float64</code> machine-precision four-momentum lab closure across every generated event.</p>
+            </div>
+          </div>
+
+          <div class="editorial-row">
+            <div class="editorial-row-lead">
+              <h3>Validate with EMA weights</h3>
+              <div class="editorial-row-meta">Default path for checkpoint selection and sampling</div>
+            </div>
+            <div class="editorial-row-body">
+              <p>Checkpoint selection, physics validation, and event sampling default to exponential moving average (EMA) weights unless a caller explicitly passes <code>--use-raw</code> for diagnostics.</p>
+            </div>
+          </div>
+
+          <div class="editorial-row">
+            <div class="editorial-row-lead">
+              <h3>Keep large binaries out of Git</h3>
+              <div class="editorial-row-meta">Weights and HDF5 banks belong on Hugging Face Hub</div>
+            </div>
+            <div class="editorial-row-body">
+              <p>Never commit <code>.pt</code> checkpoints, HDF5 shard banks, or rendered PDF outputs into Git history. Released weights, registries, and UQ packs are published and checksummed on <a class="inline-link" href="https://huggingface.co/NUTMEG-Generator" target="_blank" rel="noopener">Hugging Face Hub <span aria-hidden="true">&#8599;</span></a>.</p>
+            </div>
+          </div>
+
+          <div class="editorial-row">
+            <div class="editorial-row-lead">
+              <h3>Pair changes with docs and tests</h3>
+              <div class="editorial-row-meta">ruff check and pytest -m "not slow"</div>
+            </div>
+            <div class="editorial-row-body">
+              <p>Update the relevant guide in <code>docs/</code> and add fast unit coverage under <code>tests/</code> for any user-visible CLI flag, HDF5 contract update, model layer, or uncertainty quantification pipeline change.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="contrib-dev-block">
+          <div class="code-panel">
+            <div class="code-panel-bar">
+              <span class="code-panel-title">bash (development setup and pre-PR checks)</span>
+              <button type="button" class="copy-btn" data-copy-target="code-contrib-checks">Copy</button>
+            </div>
+            <pre><code id="code-contrib-checks">git clone https://github.com/NUTMEG-Generator/nutmeg.git
+cd nutmeg
+uv venv --python 3.12
+uv pip install -e ".[dev]"
+
+uv run ruff check nutmeg scripts tests examples
+uv run pytest -m "not slow"</code></pre>
+          </div>
+
+          <div class="contrib-cta">
+            <a class="btn-primary" href="https://github.com/NUTMEG-Generator/nutmeg/issues" target="_blank" rel="noopener">Open an issue or PR on GitHub <span aria-hidden="true">&#8599;</span></a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="frame">
+      <div class="footer-grid">
+        <div>
+          <a class="brand" href="index.html">
+            <img class="brand-mark" src="assets/tumble-blue.png" width="28" height="31" alt="">
+            <span>NUTMEG</span>
+          </a>
+          <p class="footer-brand-desc">Neural neutrino event generation with exact physical conservation, differentiable per-event likelihoods, experimental adaptation, and calibrated uncertainties.</p>
+        </div>
+
+        <div class="footer-col">
+          <h3>Explore</h3>
+          <ul class="footer-links">
+            <li><a href="index.html">Home</a></li>
+            <li><a href="physics.html">Physics and architecture</a></li>
+            <li><a href="benchmarks.html">Benchmarks and scorecard</a></li>
+            <li><a href="tools.html">CLI tools and HDF5 schema</a></li>
+            <li><a href="community.html">Community and citation</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h3>Interactive and models</h3>
+          <ul class="footer-links">
+            <li><a href="nutmeg-explorer/">Event-Flow Explorer <span aria-hidden="true">&#8599;</span></a></li>
+            <li><a href="https://huggingface.co/NUTMEG-Generator" target="_blank" rel="noopener">Hugging Face Hub <span aria-hidden="true">&#8599;</span></a></li>
+            <li><a href="https://huggingface.co/NUTMEG-Generator/nutmeg-m2-50gev" target="_blank" rel="noopener">nutmeg-m2-50gev <span aria-hidden="true">&#8599;</span></a></li>
+            <li><a href="https://huggingface.co/NUTMEG-Generator/nutmeg-m2-microboone-tune" target="_blank" rel="noopener">nutmeg-m2-microboone-tune <span aria-hidden="true">&#8599;</span></a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h3>Project</h3>
+          <ul class="footer-links">
+            <li><a href="https://github.com/NUTMEG-Generator/nutmeg" target="_blank" rel="noopener">GitHub repository <span aria-hidden="true">&#8599;</span></a></li>
+            <li><a href="community.html#citation">Cite NUTMEG</a></li>
+            <li><a href="community.html#brand-kit">Brand kit and logos</a></li>
+            <li><a href="https://github.com/NUTMEG-Generator/nutmeg/blob/HEAD/LICENSE" target="_blank" rel="noopener">MIT License <span aria-hidden="true">&#8599;</span></a></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="footer-bottom">
+        <span>MIT License. Pablo Barham Alz&#225;s and the NUTMEG Contributors (2026).</span>
+        <span class="mono">nutmeg-generator v0.1.0</span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="js/site-common.js" defer></script>
+  <script src="js/community-workbench.js" defer></script>
+</body>
+</html>
