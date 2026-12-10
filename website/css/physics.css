@@ -1,0 +1,1086 @@
+/* Scoped layout and visualization styles for physics.html.
+ * Built strictly on site.css design tokens:
+ * 2 font families (DM Sans + JetBrains Mono), 3 body font sizes (--text-heading, --text-body, --text-sm).
+ */
+
+/* Prevent < 13px drops on subscripts and superscripts inside 14px UI labels */
+.page-sub sub,
+.page-sub sup {
+  font-size: max(13px, 0.8em);
+  line-height: 0;
+}
+
+/* Keep subpage masthead compact so interactive kinematics canvas sits visibly above the fold */
+.page-sub .page-header {
+  padding-block: clamp(18px, 2.2vw, 28px);
+}
+
+.page-sub .page-header h1 {
+  max-width: 28ch;
+}
+
+.page-sub .page-header p {
+  margin-top: 0.55rem;
+}
+
+#kinematics-sandbox.section-compact {
+  padding-top: clamp(22px, 2.5vw, 34px);
+}
+
+#kinematics-sandbox .section-head {
+  margin-bottom: clamp(16px, 2vw, 24px);
+}
+
+.page-sub .ledger-panel {
+  justify-content: flex-start;
+  gap: 0.95rem;
+}
+
+/* Swatch semantic classes (zero inline style attributes) */
+.swatch-nu {
+  color: var(--p-nu);
+  background: var(--p-nu);
+}
+
+.legend-swatch-dashed.swatch-nu {
+  background: transparent;
+}
+
+.swatch-lep {
+  background: var(--p-lep);
+}
+
+.swatch-boson {
+  background: var(--p-gamma);
+}
+
+.swatch-hadron {
+  background: var(--p-proton);
+}
+
+.swatch-pion {
+  background: var(--p-pion);
+}
+
+.swatch-remnant {
+  background: var(--p-remnant);
+}
+
+.swatch-dim {
+  color: #94a3b8;
+  background: transparent;
+}
+
+.swatch-genie {
+  background: #60a5fa;
+}
+
+.swatch-neut {
+  background: #f87171;
+}
+
+.swatch-nuwro {
+  background: #2dd4bf;
+}
+
+.swatch-gibuu {
+  background: #ffc83d;
+}
+
+/* Kinematics workbench controls & sliders */
+.kin-controls-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 0.85rem 1.25rem;
+  padding: 0.9rem 1.25rem;
+  background: var(--surface);
+  border-bottom: 1px solid var(--rule-soft);
+}
+
+.kin-select-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.85rem 1.15rem;
+}
+
+.kin-sliders {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.8rem 1.4rem;
+  padding: 0.8rem 1.25rem 0.9rem;
+  background: var(--surface);
+  border-bottom: 1px solid var(--rule);
+}
+
+.kin-cone-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1.25rem;
+  padding: 0.75rem 1.25rem;
+  background: var(--paper);
+  border-bottom: 1px solid var(--rule);
+}
+
+.kin-cone-bar[hidden] {
+  display: none;
+}
+
+.kin-cone-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem 1rem;
+}
+
+.kin-cone-note {
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+
+.slider-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+}
+
+.slider-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.slider-head label {
+  font-size: var(--text-sm);
+  font-weight: 640;
+  color: var(--muted);
+}
+
+.slider-val {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  font-weight: 700;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.slider-bounds {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--text-sm);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.physics-canvas-viewport {
+  position: relative;
+  width: 100%;
+  height: clamp(350px, 40vw, 460px);
+  background: radial-gradient(circle at 30% 48%, #172544 0%, #0f172a 70%, #0b1120 100%);
+}
+
+.physics-canvas-viewport canvas {
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.ledger-warn {
+  color: #92400e;
+}
+
+.ledger-alert {
+  color: #b91c1c;
+}
+
+.section-crosslinks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1.6rem;
+  margin-top: 1.25rem;
+  font-size: var(--text-sm);
+}
+
+/* Display equation blocks (M2 exact factorization, importance reweighting, 112D JVP) */
+.math-display,
+.equation-card {
+  margin-bottom: clamp(24px, 3vw, 36px);
+  padding: clamp(18px, 2.4vw, 26px) clamp(18px, 2.6vw, 30px);
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-left: 4px solid var(--accent);
+  border-radius: var(--radius-md);
+  overflow-y: visible;
+}
+
+.math-formula {
+  font-family: var(--font-sans);
+  font-size: var(--text-heading);
+  font-weight: 680;
+  letter-spacing: -0.02em;
+  line-height: 1.35;
+  color: var(--ink);
+  overflow-x: auto;
+  overflow-y: visible;
+}
+
+.math-formula var {
+  font-style: italic;
+  font-weight: 640;
+  padding-right: 0.08em;
+}
+
+.math-formula sub,
+.math-formula sup {
+  font-size: max(13px, 0.65em);
+  line-height: 0;
+}
+
+.math-terms {
+  margin-top: 0.9rem;
+  padding-top: 0.85rem;
+  border-top: 1px solid var(--rule-soft);
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem 1.5rem;
+}
+
+.math-term dt {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  font-weight: 680;
+  color: var(--accent-dark);
+}
+
+.math-term dd {
+  margin-top: 0.2rem;
+  font-size: var(--text-sm);
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.math-derived-grid {
+  margin-top: 0.95rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--rule-soft);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.85rem 1.75rem;
+}
+
+.math-derived-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.math-derived-label {
+  font-size: var(--text-sm);
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.math-derived-eq {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  font-weight: 620;
+  color: var(--accent-dark);
+  overflow-x: auto;
+  overflow-y: visible;
+  line-height: 1.55;
+}
+
+.math-derived-note {
+  font-size: var(--text-sm);
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+/* M2 4-stage interactive tab panels */
+.stage-tab-panel {
+  margin-top: 1.25rem;
+  padding: clamp(20px, 2.5vw, 32px);
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-md);
+}
+
+.stage-tab-panel[hidden] {
+  display: none;
+}
+
+.stage-panel-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: clamp(20px, 3vw, 40px);
+  align-items: start;
+}
+
+.stage-panel-copy h3 {
+  font-size: var(--text-body);
+  font-weight: 760;
+  margin-bottom: 0.65rem;
+}
+
+.stage-panel-copy p {
+  color: var(--muted);
+}
+
+.stage-panel-copy strong {
+  color: var(--ink);
+  font-weight: 660;
+}
+
+.stage-panel-cta {
+  margin-top: 1.35rem;
+}
+
+.stage-panel-kv {
+  margin-top: 1.5rem;
+}
+
+/* Interactive DP conservation mask stepper inside Stage 1 */
+.dp-stepper {
+  border-top: 1.5px solid var(--ink);
+  padding-top: 1rem;
+}
+
+.dp-stepper-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.9rem;
+}
+
+.dp-stepper-title {
+  font-size: var(--text-sm);
+  font-weight: 720;
+  color: var(--ink);
+}
+
+/* Flattened ledger line (zero nested card-in-card border) */
+.dp-ledger-line {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  color: var(--ink);
+  padding: 0.65rem 0.9rem;
+  background: var(--surface);
+  border: none;
+  border-left: 3px solid var(--accent);
+  border-radius: 0;
+  margin-bottom: 0.85rem;
+  line-height: 1.55;
+}
+
+.dp-mask-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.dp-mask-table th,
+.dp-mask-table td {
+  text-align: left;
+  padding: 0.5rem 0.6rem;
+  border-bottom: 1px solid var(--rule-soft);
+  font-size: var(--text-sm);
+}
+
+.dp-mask-table th {
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.dp-mask-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.dp-state-open {
+  color: #166534;
+  font-weight: 660;
+}
+
+.dp-state-pruned {
+  color: #b91c1c;
+  font-weight: 620;
+}
+
+/* Crisp responsive HTML/CSS architecture flow diagrams (14px minimum everywhere) */
+.arch-diagram {
+  width: 100%;
+  background: var(--night);
+  border: 1px solid var(--night-rule);
+  border-radius: var(--radius-sm);
+  padding: 1.1rem 1rem;
+  color: var(--night-ink);
+}
+
+.flow-pipeline {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.35fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.flow-node {
+  background: var(--night-elevated);
+  border: 1.5px solid var(--night-rule);
+  border-radius: var(--radius-sm);
+  padding: 0.65rem 0.7rem;
+  text-align: center;
+  min-width: 0;
+}
+
+.flow-node-cobalt {
+  border-color: #60a5fa;
+}
+
+.flow-node-gold {
+  border-color: #ffc83d;
+}
+
+.flow-node-green {
+  border-color: #4ade80;
+}
+
+.flow-node-slate {
+  border-color: #94a3b8;
+}
+
+.flow-node-coral {
+  border-color: #f87171;
+}
+
+.flow-node-teal {
+  background: var(--night-surface);
+  border-color: #2dd4bf;
+}
+
+.flow-node-title {
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  font-weight: 720;
+  color: var(--night-ink);
+  line-height: 1.3;
+}
+
+.flow-node-title-gold {
+  color: #ffc83d;
+}
+
+.flow-node-title-coral {
+  color: #f87171;
+}
+
+.flow-node-title-teal {
+  color: #2dd4bf;
+}
+
+.flow-node-meta {
+  margin-top: 0.2rem;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  color: var(--night-muted);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.flow-node-meta-gold {
+  color: #fde68a;
+}
+
+.flow-node-sub {
+  margin-top: 0.15rem;
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  color: var(--night-muted);
+  line-height: 1.3;
+}
+
+.flow-arrow {
+  font-family: var(--font-mono);
+  font-size: var(--text-body);
+  font-weight: 700;
+  line-height: 1;
+  text-align: center;
+  user-select: none;
+}
+
+.flow-arrow-gold {
+  color: #ffc83d;
+}
+
+.flow-arrow-green {
+  color: #4ade80;
+}
+
+.flow-gate-connector {
+  width: 2px;
+  height: 18px;
+  margin: 0.25rem auto;
+  border-left: 2px dashed #2dd4bf;
+}
+
+.flow-gate {
+  background: var(--night-surface);
+  border: 1.5px dashed #2dd4bf;
+  border-radius: var(--radius-sm);
+  padding: 0.65rem 0.9rem;
+  text-align: center;
+}
+
+.flow-gate-title {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  font-weight: 700;
+  color: #2dd4bf;
+  line-height: 1.35;
+}
+
+.flow-gate-desc {
+  margin-top: 0.2rem;
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  color: var(--night-muted);
+  line-height: 1.4;
+}
+
+/* Stage 2 BRC recursive two-body split tree */
+.brc-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.brc-root {
+  max-width: 240px;
+  width: 100%;
+  margin-inline: auto;
+}
+
+.brc-split-stem {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+  padding-inline: 18%;
+}
+
+.brc-stem-col {
+  height: 16px;
+  border-top: 2px solid #94a3b8;
+}
+
+.brc-stem-left {
+  border-left: 2px solid #ffc83d;
+  border-top-color: #ffc83d;
+}
+
+.brc-stem-right {
+  border-right: 2px solid #cbd5e1;
+  border-top-color: #cbd5e1;
+}
+
+.brc-stem-coral {
+  border-left: 2px solid #f87171;
+  border-top-color: #f87171;
+}
+
+.brc-stem-teal {
+  border-right: 2px solid #2dd4bf;
+  border-top-color: #2dd4bf;
+}
+
+.brc-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.brc-mobile-arrow {
+  display: none;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: var(--text-body);
+  font-weight: 700;
+  color: #94a3b8;
+  line-height: 1;
+}
+
+.arch-diagram-caption {
+  margin-top: 0.65rem;
+  font-size: var(--text-sm);
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+/* Section 3: Latent Manifold Explorer */
+.manifold-controls-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.85rem 1.25rem;
+  padding: 0.95rem 1.25rem;
+  background: var(--surface);
+  border-bottom: 1px solid var(--rule-soft);
+}
+
+.toggle-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.toggle-check input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
+  cursor: pointer;
+  margin: 0;
+  flex-shrink: 0;
+}
+
+.manifold-subbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.85rem 1.25rem;
+  padding: 0.85rem 1.25rem;
+  background: var(--paper);
+  border-bottom: 1px solid var(--rule);
+  min-height: 68px;
+}
+
+.manifold-subbar[hidden] {
+  display: none;
+}
+
+.manifold-subbar-note {
+  font-size: var(--text-sm);
+  color: var(--muted);
+  align-self: center;
+}
+
+.manifold-alpha-field {
+  flex: 1 1 220px;
+  max-width: 340px;
+}
+
+.manifold-canvas-viewport {
+  position: relative;
+  width: 100%;
+  height: clamp(380px, 44vw, 500px);
+  background: radial-gradient(circle at 50% 46%, #172544 0%, #0f172a 72%, #0b1120 100%);
+}
+
+.manifold-canvas-viewport canvas {
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.manifold-panel-desc {
+  margin-top: 0.75rem;
+  font-size: var(--text-body);
+  color: var(--muted);
+}
+
+.manifold-metric-list {
+  list-style: none;
+  padding: 0;
+  margin: 0.85rem 0 0;
+  border-top: 1px solid var(--rule-soft);
+}
+
+.manifold-metric-list li {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.75rem;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--rule-soft);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  margin-top: 0;
+}
+
+.manifold-metric-list li:last-child {
+  border-bottom: none;
+}
+
+.manifold-metric-key {
+  color: var(--muted);
+}
+
+.manifold-metric-val {
+  font-family: var(--font-mono);
+  font-weight: 660;
+  color: var(--ink);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.manifold-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem 1.25rem;
+  margin-top: 0.65rem;
+}
+
+.text-action-btn {
+  appearance: none;
+  background: none;
+  border: none;
+  padding: 0;
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  font-weight: 640;
+  color: var(--accent-dark);
+  text-decoration: underline;
+  text-underline-offset: 0.22em;
+  text-decoration-thickness: 1.5px;
+  cursor: pointer;
+  transition: color 160ms var(--ease);
+}
+
+.text-action-btn:hover {
+  color: var(--ink);
+}
+
+/* Section 4: Theory constraints identities & summary strip */
+.theory-identities {
+  list-style: none;
+  padding: 0.55rem 0 0.55rem 0.9rem;
+  margin: 0.75rem 0 0;
+  border-left: 3px solid var(--accent);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  color: var(--ink);
+  line-height: 1.65;
+}
+
+.theory-identities li {
+  font-size: var(--text-sm);
+  margin-top: 0;
+}
+
+.theory-identities li + li {
+  margin-top: 0.25rem;
+}
+
+.theory-summary {
+  margin-top: clamp(24px, 3vw, 36px);
+}
+
+.theory-summary-foot {
+  margin-top: 1.15rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1.5rem;
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+
+/* Section 5: Unified UQ 112D basis breakdown */
+.uq-lead {
+  margin-top: 0.9rem;
+  color: var(--muted);
+}
+
+.uq-pillars {
+  border-top: 1px solid var(--rule);
+  margin-top: 1.25rem;
+}
+
+.uq-pillar {
+  padding-block: 1.1rem;
+  border-bottom: 1px solid var(--rule-soft);
+}
+
+.uq-pillar h3 {
+  margin-bottom: 0.35rem;
+}
+
+.uq-pillar p {
+  color: var(--muted);
+}
+
+.uq-scope-note {
+  margin-top: 1.15rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--rule-soft);
+  font-size: var(--text-sm);
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.uq-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.6rem;
+  margin-top: 1.25rem;
+}
+
+.basis-panel {
+  border-top: 1.5px solid var(--ink);
+  padding-top: 1.25rem;
+}
+
+.basis-panel h3 {
+  font-size: var(--text-body);
+  font-weight: 760;
+  margin-bottom: 0.45rem;
+}
+
+.basis-panel p {
+  color: var(--muted);
+}
+
+.uq-equation {
+  margin: 1rem 0 0;
+  padding: 0.85rem 1rem;
+  background: var(--surface);
+  border: none;
+  border-left: 3px solid var(--accent);
+  border-radius: 0;
+  overflow-y: visible;
+}
+
+.uq-equation-line {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  font-weight: 640;
+  color: var(--ink);
+  line-height: 1.6;
+  overflow-x: auto;
+  overflow-y: visible;
+}
+
+.uq-equation-line + .uq-equation-line {
+  margin-top: 0.3rem;
+}
+
+.uq-equation-note {
+  margin-top: 0.4rem;
+  font-size: var(--text-sm);
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.basis-bar {
+  display: flex;
+  width: 100%;
+  height: 16px;
+  border-radius: 4px;
+  overflow: hidden;
+  border: 1px solid var(--rule);
+  margin: 1.2rem 0 0.75rem;
+}
+
+.basis-seg-z {
+  width: 14.285%;
+  background: var(--accent);
+}
+
+.basis-seg-c {
+  width: 28.571%;
+  background: var(--gold-deep);
+}
+
+.basis-seg-k {
+  width: 57.144%;
+  background: var(--ink);
+}
+
+.basis-legend {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem 1rem;
+  margin-bottom: 1.35rem;
+}
+
+.basis-legend-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  font-size: var(--text-sm);
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.basis-legend-item strong {
+  display: block;
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-weight: 700;
+}
+
+.basis-swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+  margin-top: 0.2rem;
+  flex-shrink: 0;
+}
+
+.basis-swatch-z {
+  background: var(--accent);
+}
+
+.basis-swatch-c {
+  background: var(--gold-deep);
+}
+
+.basis-swatch-k {
+  background: var(--ink);
+}
+
+.basis-panel .kv-list {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+/* Responsive adjustments */
+@media (max-width: 960px) {
+  .kin-sliders {
+    grid-template-columns: 1fr;
+    gap: 0.75rem;
+  }
+
+  .math-terms,
+  .math-derived-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .stage-panel-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .basis-legend {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  /* Wrap multi-button segmented bars cleanly into 2-col grids so ZERO labels clip mid-word */
+  .kin-controls-top .segmented,
+  .dp-stepper-head .segmented,
+  .manifold-controls-top .segmented,
+  .manifold-subbar .segmented {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+    overflow: hidden;
+  }
+
+  .kin-controls-top .segmented button,
+  .dp-stepper-head .segmented button,
+  .manifold-controls-top .segmented button,
+  .manifold-subbar .segmented button {
+    white-space: normal;
+    text-align: center;
+    line-height: 1.25;
+    padding: 0.5rem 0.65rem;
+    border-right: 1px solid var(--rule-soft);
+    border-bottom: 1px solid var(--rule-soft);
+  }
+
+  .kin-controls-top .segmented button:nth-child(even),
+  .dp-stepper-head .segmented button:nth-child(even),
+  .manifold-controls-top .segmented button:nth-child(even),
+  .manifold-subbar .segmented button:nth-child(even) {
+    border-right: none;
+  }
+
+  /* Odd 3rd button (e.g. "Positivity cone", "112D surgery only") spans full width cleanly */
+  .kin-controls-top .segmented button:last-child:nth-child(odd),
+  .manifold-subbar .segmented button:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+    border-right: none;
+    border-bottom: none;
+  }
+
+  .dp-stepper-head .segmented button:nth-last-child(-n + 2),
+  .manifold-controls-top .segmented button:nth-last-child(-n + 2) {
+    border-bottom: none;
+  }
+
+  .flow-pipeline {
+    grid-template-columns: 1fr;
+    gap: 0.45rem;
+  }
+
+  .flow-arrow {
+    transform: rotate(90deg);
+  }
+
+  .brc-split-stem {
+    padding-inline: 12%;
+  }
+
+  .brc-row {
+    grid-template-columns: 1fr;
+  }
+
+  .brc-split-stem {
+    display: none;
+  }
+
+  .brc-mobile-arrow {
+    display: block;
+  }
+}
+
+@media (max-width: 560px) {
+  .kin-controls-top,
+  .kin-sliders,
+  .kin-cone-bar,
+  .manifold-controls-top,
+  .manifold-subbar {
+    padding: 0.85rem 1rem;
+  }
+
+  .kin-select-group {
+    width: 100%;
+  }
+
+  .kin-select-group .control-field {
+    width: 100%;
+  }
+
+  .physics-canvas-viewport,
+  .manifold-canvas-viewport {
+    height: 320px;
+  }
+
+  .stage-tab-panel {
+    padding: 1rem;
+  }
+
+  .basis-panel .kv-list {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Explicit reduced-motion compliance */
+@media (prefers-reduced-motion: reduce) {
+  .text-action-btn {
+    transition: none;
+  }
+}

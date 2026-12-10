@@ -1,0 +1,1264 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ffc83d">
+  <meta name="description" content="Build verified NUTMEG CLI and Python commands, inspect all 22 neutrino and electron channels, explore pretrained models and the HDF5 v2 schema, and deploy on macOS, CUDA, LXPLUS, or Perlmutter.">
+  <title>CLI workbench, channels, and cluster tools: NUTMEG</title>
+  <link rel="icon" href="assets/tumble-blue.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="site.css">
+  <link rel="stylesheet" href="css/tools-community.css">
+</head>
+<body class="page-sub">
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="site-header" data-scrolled="false">
+    <div class="frame header-inner">
+      <a class="brand" href="index.html" aria-label="NUTMEG home">
+        <img class="brand-mark" src="assets/tumble-blue.png" width="28" height="31" alt="">
+        <span>NUTMEG</span>
+      </a>
+      <nav class="site-nav" aria-label="Primary navigation">
+        <a href="physics.html">Physics</a>
+        <a href="benchmarks.html">Benchmarks</a>
+        <a href="tools.html" aria-current="page">Tools</a>
+        <a href="community.html">Community</a>
+        <a href="nutmeg-explorer/">Explorer <span aria-hidden="true">&#8599;</span></a>
+        <a href="https://github.com/NUTMEG-Generator/nutmeg" target="_blank" rel="noopener">GitHub <span aria-hidden="true">&#8599;</span></a>
+      </nav>
+      <button type="button" class="nav-toggle" aria-expanded="false" aria-controls="mobile-nav-drawer">
+        <span data-nav-label>Menu</span>
+      </button>
+    </div>
+    <nav class="nav-drawer" id="mobile-nav-drawer" aria-label="Mobile navigation" hidden>
+      <div class="frame nav-drawer-list">
+        <a href="index.html">Home</a>
+        <a href="physics.html">Physics</a>
+        <a href="benchmarks.html">Benchmarks</a>
+        <a href="tools.html" aria-current="page">Tools</a>
+        <a href="community.html">Community</a>
+        <a href="nutmeg-explorer/">Explorer <span aria-hidden="true">&#8599;</span></a>
+        <a href="https://github.com/NUTMEG-Generator/nutmeg" target="_blank" rel="noopener">GitHub <span aria-hidden="true">&#8599;</span></a>
+      </div>
+    </nav>
+  </header>
+
+  <main id="main">
+    <section class="page-header" aria-labelledby="tools-page-title">
+      <div class="frame">
+        <h1 id="tools-page-title">CLI workbench, channels, model releases, and cluster workflows</h1>
+        <p>Build exact NUTMEG sampling, adaptation, and ROOT conversion commands, inspect all 22 reaction channels and HDF5 v2 contracts, and run on macOS, CUDA, LXPLUS, or Perlmutter.</p>
+      </div>
+    </section>
+
+    <section class="section" id="cli-builder" aria-labelledby="cli-builder-heading">
+      <div class="frame" data-tabs id="cli-tabs">
+        <div class="section-head">
+          <div>
+            <h2 id="cli-builder-heading">Configure verified CLI and Python commands</h2>
+            <p>Select a workflow and adjust options below to generate copy-ready terminal commands and matching Python API snippets using verified NUTMEG flags.</p>
+          </div>
+          <a class="inline-link" href="https://github.com/NUTMEG-Generator/nutmeg/blob/HEAD/docs/cli_guide.md" target="_blank" rel="noopener">Full CLI reference <span aria-hidden="true">&#8599;</span></a>
+        </div>
+
+        <div class="segmented-wrap" role="tablist" aria-label="NUTMEG CLI workflows">
+          <button type="button" role="tab" id="wf-tab-sample" aria-controls="wf-panel-sample" aria-selected="true" class="is-active" data-workflow="sample">Sample events</button>
+          <button type="button" role="tab" id="wf-tab-adapt" aria-controls="wf-panel-adapt" aria-selected="false" data-workflow="adapt">Adapt to data</button>
+          <button type="button" role="tab" id="wf-tab-download" aria-controls="wf-panel-download" aria-selected="false" data-workflow="download">Download models</button>
+          <button type="button" role="tab" id="wf-tab-convert" aria-controls="wf-panel-convert" aria-selected="false" data-workflow="convert">Convert ROOT to H5</button>
+          <button type="button" role="tab" id="wf-tab-uq" aria-controls="wf-panel-uq" aria-selected="false" data-workflow="uq">Zero-PyTorch UQ</button>
+        </div>
+
+        <div class="workbench-shell">
+          <div class="sync-banner" id="cli-channel-sync" role="status" aria-live="polite" hidden></div>
+
+          <!-- Workflow 1: Sample events -->
+          <div class="workbench-pane" id="wf-panel-sample" role="tabpanel" aria-labelledby="wf-tab-sample">
+            <div class="workbench-controls">
+              <div class="control-field">
+                <label for="sample-model">Model release</label>
+                <select id="sample-model">
+                  <option value="NUTMEG-Generator/nutmeg-m2-50gev" selected>nutmeg-m2-50gev</option>
+                  <option value="NUTMEG-Generator/nutmeg-m2-microboone-tune">nutmeg-m2-microboone-tune (LoRA)</option>
+                  <option value="NUTMEG-Generator/nutmeg-m2-microboone-tune::model_r10_bma_full.pt">nutmeg-m2-microboone-tune (Full)</option>
+                </select>
+              </div>
+
+              <div class="control-field">
+                <label for="sample-channel">Reaction channel</label>
+                <select id="sample-channel">
+                  <optgroup label="Default 18 neutrino channels">
+                    <option value="nu14_Ar40" selected>nu14_Ar40 (&#957;&#956; + &#8308;&#8304;Ar)</option>
+                    <option value="nu-14_Ar40">nu-14_Ar40 (&#957;&#772;&#956; + &#8308;&#8304;Ar)</option>
+                    <option value="nu12_Ar40">nu12_Ar40 (&#957;e + &#8308;&#8304;Ar)</option>
+                    <option value="nu-12_Ar40">nu-12_Ar40 (&#957;&#772;e + &#8308;&#8304;Ar)</option>
+                    <option value="nu14_C12">nu14_C12 (&#957;&#956; + &#185;&#178;C)</option>
+                    <option value="nu-14_C12">nu-14_C12 (&#957;&#772;&#956; + &#185;&#178;C)</option>
+                    <option value="nu12_C12">nu12_C12 (&#957;e + &#185;&#178;C)</option>
+                    <option value="nu-12_C12">nu-12_C12 (&#957;&#772;e + &#185;&#178;C)</option>
+                    <option value="nu14_O16">nu14_O16 (&#957;&#956; + &#185;&#8310;O)</option>
+                    <option value="nu-14_O16">nu-14_O16 (&#957;&#772;&#956; + &#185;&#8310;O)</option>
+                    <option value="nu12_O16">nu12_O16 (&#957;e + &#185;&#8310;O)</option>
+                    <option value="nu-12_O16">nu-12_O16 (&#957;&#772;e + &#185;&#8310;O)</option>
+                    <option value="nu14_p">nu14_p (&#957;&#956; + p)</option>
+                    <option value="nu-14_p">nu-14_p (&#957;&#772;&#956; + p)</option>
+                    <option value="nu12_p">nu12_p (&#957;e + p)</option>
+                    <option value="nu-12_p">nu-12_p (&#957;&#772;e + p)</option>
+                    <option value="nu14_n">nu14_n (&#957;&#956; + n)</option>
+                    <option value="nu-14_n">nu-14_n (&#957;&#772;&#956; + n)</option>
+                  </optgroup>
+                  <optgroup label="Electron scattering channels (4)">
+                    <option value="e11_Ar40">e11_Ar40 (e&#8315; + &#8308;&#8304;Ar)</option>
+                    <option value="e11_C12">e11_C12 (e&#8315; + &#185;&#178;C)</option>
+                    <option value="e11_O16">e11_O16 (e&#8315; + &#185;&#8310;O)</option>
+                    <option value="e11_p">e11_p (e&#8315; + p)</option>
+                  </optgroup>
+                </select>
+              </div>
+
+              <div class="control-field">
+                <label for="sample-world">Physics world (z&#8242;)</label>
+                <select id="sample-world">
+                  <option value="0" selected>0 (GENIE G18_10a)</option>
+                  <option value="adapted">adapted (experimental z&#8242;)</option>
+                  <option value="centroid">centroid (family-balanced)</option>
+                  <option value="centroid-uniform">centroid-uniform</option>
+                </select>
+              </div>
+
+              <div class="control-field">
+                <span class="control-label" id="sample-energy-mode-label">Energy mode</span>
+                <div class="segmented" role="group" aria-labelledby="sample-energy-mode-label">
+                  <button type="button" class="is-active" data-sample-energy-mode="uniform" aria-pressed="true">Uniform range</button>
+                  <button type="button" data-sample-energy-mode="mono" aria-pressed="false">Monoenergetic</button>
+                </div>
+              </div>
+
+              <div class="control-field" id="sample-energy-range-wrap">
+                <span class="control-label">Energy bounds (GeV)</span>
+                <div class="workbench-range-pair">
+                  <input class="workbench-input" id="sample-emin" type="number" step="0.05" min="0.11" max="49.9" value="0.2" aria-label="Minimum neutrino energy in GeV">
+                  <input class="workbench-input" id="sample-emax" type="number" step="0.1" min="0.12" max="50.0" value="5.0" aria-label="Maximum neutrino energy in GeV">
+                </div>
+              </div>
+
+              <div class="control-field" id="sample-energy-fixed-wrap" hidden>
+                <label for="sample-efixed">Fixed energy (GeV)</label>
+                <input class="workbench-input" id="sample-efixed" type="number" step="0.1" min="0.11" max="50.0" value="1.5">
+              </div>
+
+              <div class="control-field">
+                <span class="control-label">Events and seed (--seed)</span>
+                <div class="workbench-range-pair">
+                  <input class="workbench-input" id="sample-events" type="number" step="500" min="1" max="10000000" value="5000" aria-label="Event count">
+                  <input class="workbench-input" id="sample-seed" type="number" step="1" min="0" max="999999999" value="42" aria-label="Random seed">
+                </div>
+              </div>
+
+              <div class="control-field">
+                <label for="sample-device">Compute device</label>
+                <select id="sample-device">
+                  <option value="auto" selected>auto (CUDA or CPU)</option>
+                  <option value="cpu">cpu (exact float64)</option>
+                  <option value="mps">mps (Apple Silicon + FP64)</option>
+                  <option value="cuda">cuda (NVIDIA GPU)</option>
+                </select>
+              </div>
+
+              <div class="control-field">
+                <span class="control-label" id="sample-format-label">Output format</span>
+                <div class="segmented" role="group" aria-labelledby="sample-format-label">
+                  <button type="button" class="is-active" data-sample-format="h5" aria-pressed="true">HDF5 (.h5)</button>
+                  <button type="button" data-sample-format="npz" aria-pressed="false">NumPy (.npz)</button>
+                </div>
+              </div>
+
+              <div class="control-field" id="sample-lora-wrap" hidden>
+                <label class="check-field" for="sample-lora">
+                  <input id="sample-lora" type="checkbox">
+                  <span>Apply standalone LoRA adapter onto base 50 GeV weights</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="workbench-outputs">
+              <div class="code-panel">
+                <div class="code-panel-bar">
+                  <span class="code-panel-title">bash (nutmeg sample CLI)</span>
+                  <button type="button" class="copy-btn" data-copy-target="out-sample-cli">Copy</button>
+                </div>
+                <pre><code id="out-sample-cli">nutmeg sample \
+  --model NUTMEG-Generator/nutmeg-m2-50gev \
+  --channel nu14_Ar40 \
+  --world 0 \
+  --energy-min 0.2 --energy-max 5.0 \
+  --events 5000 \
+  --out nu14_Ar40_events.h5</code></pre>
+              </div>
+
+              <div class="code-panel">
+                <div class="code-panel-bar">
+                  <span class="code-panel-title">python (sample_events API)</span>
+                  <button type="button" class="copy-btn" data-copy-target="out-sample-py">Copy</button>
+                </div>
+                <pre><code id="out-sample-py">from nutmeg.cli.sample import (
+    load_m2_generator,
+    sample_events,
+)
+
+gen = load_m2_generator(
+    "NUTMEG-Generator/nutmeg-m2-50gev",
+    device="auto",
+)
+events = sample_events(
+    gen,
+    channel="nu14_Ar40",
+    world="0",
+    n_events=5000,
+    energy_min=0.2,
+    energy_max=5.0,
+)
+print(
+    f"Valid: {events['valid_frac']:.4%}, "
+    f"max |dP_lab| = {events['max_dp_lab_gev']:.2e} GeV"
+)</code></pre>
+              </div>
+            </div>
+
+            <div class="workbench-footer-note">
+              <span id="sample-context-note">Uses EMA weights by default. Inspect all generator worlds in a checkpoint with <code>nutmeg sample --model NUTMEG-Generator/nutmeg-m2-50gev --list-worlds</code>.</span>
+              <a class="inline-link" href="#channels">Browse 22 channels below <span aria-hidden="true">&#8595;</span></a>
+            </div>
+          </div>
+
+          <!-- Workflow 2: Adapt to data -->
+          <div class="workbench-pane" id="wf-panel-adapt" role="tabpanel" aria-labelledby="wf-tab-adapt" hidden>
+            <div class="workbench-controls">
+              <div class="control-field">
+                <label for="adapt-mode">Adaptation mode</label>
+                <select id="adapt-mode">
+                  <option value="lora" selected>lora (merges to .pt)</option>
+                  <option value="latent">latent (z&#8242; + rate spline)</option>
+                  <option value="full">full (KL-anchored)</option>
+                  <option value="zero-shot">zero-shot (unadapted)</option>
+                </select>
+              </div>
+
+              <div class="control-field">
+                <label for="adapt-release">Target data release</label>
+                <select id="adapt-release">
+                  <option value="t2k_nd280_cc0pi_stv" selected>t2k_nd280_cc0pi_stv (T2K)</option>
+                  <option value="minerva_le_cc0pi_stv">minerva_le_cc0pi_stv (MINERvA)</option>
+                  <option value="microboone_cc0pi_np">microboone_cc0pi_np (uBooNE)</option>
+                  <option value="microboone_cc_incl">microboone_cc_incl (Wire-Cell)</option>
+                </select>
+              </div>
+
+              <div class="control-field">
+                <label for="adapt-holdout">Blind holdout release</label>
+                <select id="adapt-holdout">
+                  <option value="minerva_le_cc0pi_stv" selected>minerva_le_cc0pi_stv</option>
+                  <option value="t2k_nd280_cc0pi_stv" disabled>t2k_nd280_cc0pi_stv</option>
+                  <option value="microboone_cc0pi_np">microboone_cc0pi_np</option>
+                  <option value="microboone_cc_incl">microboone_cc_incl</option>
+                  <option value="none">none (skip holdout)</option>
+                </select>
+              </div>
+
+              <div class="control-field">
+                <label for="adapt-device">Compute device (--device)</label>
+                <select id="adapt-device">
+                  <option value="auto" selected>auto (CUDA or CPU)</option>
+                  <option value="cpu">cpu (exact float64)</option>
+                  <option value="cuda">cuda (NVIDIA GPU)</option>
+                </select>
+              </div>
+
+              <div class="control-field">
+                <label for="adapt-damping">Prior damping (--damping)</label>
+                <input class="workbench-input" id="adapt-damping" type="number" step="0.25" min="0.01" max="100" value="1.0">
+              </div>
+
+              <div class="control-field">
+                <label for="adapt-rank">LoRA rank (--lora-rank)</label>
+                <input class="workbench-input" id="adapt-rank" type="number" step="1" min="1" max="64" value="8">
+              </div>
+
+              <div class="control-field">
+                <label for="adapt-steps">Gauss-Newton steps</label>
+                <input class="workbench-input" id="adapt-steps" type="number" step="1" min="1" max="100" value="8">
+              </div>
+
+              <div class="control-field">
+                <label for="adapt-events">Flux-folded events</label>
+                <input class="workbench-input" id="adapt-events" type="number" step="1024" min="1024" max="262144" value="16384">
+              </div>
+            </div>
+
+            <div class="workbench-notice" id="adapt-data-notice" role="status" aria-live="polite" hidden></div>
+
+            <div class="workbench-outputs">
+              <div class="code-panel">
+                <div class="code-panel-bar">
+                  <span class="code-panel-title">bash (nutmeg adapt run CLI)</span>
+                  <button type="button" class="copy-btn" data-copy-target="out-adapt-cli">Copy</button>
+                </div>
+                <pre><code id="out-adapt-cli">nutmeg adapt run \
+  --model NUTMEG-Generator/nutmeg-m2-50gev \
+  --release t2k_nd280_cc0pi_stv \
+  --holdout-release minerva_le_cc0pi_stv \
+  --mode lora \
+  --lora-rank 8 \
+  --steps 8 \
+  --damping 1.0 \
+  --n-events 16384 \
+  --out-dir ./adapted_t2k_nd280_cc0pi_stv</code></pre>
+              </div>
+
+              <div class="code-panel">
+                <div class="code-panel-bar">
+                  <span class="code-panel-title">python (adapt_to_experimental_release API)</span>
+                  <button type="button" class="copy-btn" data-copy-target="out-adapt-py">Copy</button>
+                </div>
+                <pre><code id="out-adapt-py">from nutmeg.adapt import (
+    AdaptationConfig,
+    adapt_to_experimental_release,
+)
+
+result = adapt_to_experimental_release(
+    "NUTMEG-Generator/nutmeg-m2-50gev",
+    "t2k_nd280_cc0pi_stv",
+    holdout_releases=["minerva_le_cc0pi_stv"],
+    config=AdaptationConfig(
+        mode="lora",
+        lora_rank=8,
+        steps=8,
+        damping=1.0,
+        n_events=16384,
+    ),
+    out_dir="./adapted_t2k_nd280_cc0pi_stv",
+)
+print(result.summary_dict())</code></pre>
+              </div>
+            </div>
+
+            <div class="workbench-footer-note">
+              <span><strong>Offline CPU demo (no download):</strong> <code>nutmeg adapt demo --release t2k_nd280_cc0pi_stv</code>. Soft-theory guardrails (<code>R10_full</code>, <code>--theory-recipe</code>, <code>SC_UQ_THEORY_RECIPE</code>) apply to Stage-2/3 neural UQ adaptation pipelines (<code>nutmeg.uq.theory_adaptation</code>), not <code>nutmeg adapt run</code>.</span>
+              <a class="inline-link" href="community.html#data-releases">View data release registry <span aria-hidden="true">&#8594;</span></a>
+            </div>
+          </div>
+
+          <!-- Workflow 3: Download models -->
+          <div class="workbench-pane" id="wf-panel-download" role="tabpanel" aria-labelledby="wf-tab-download" hidden>
+            <div class="workbench-controls">
+              <div class="control-field">
+                <label for="dl-model">Hugging Face repository</label>
+                <select id="dl-model">
+                  <option value="NUTMEG-Generator/nutmeg-m2-50gev" selected>nutmeg-m2-50gev</option>
+                  <option value="NUTMEG-Generator/nutmeg-m2-microboone-tune">nutmeg-m2-microboone-tune</option>
+                </select>
+              </div>
+
+              <div class="control-field">
+                <label for="dl-file">Artifact selection</label>
+                <select id="dl-file">
+                  <option value="" selected>Full snapshot (weights + UQ)</option>
+                  <option value="model_r10_bma_full.pt">model_r10_bma_full.pt</option>
+                  <option value="lora_adapter_r10_bma.pt">lora_adapter_r10_bma.pt</option>
+                  <option value="jvp_release_112d.npz">jvp_release_112d.npz</option>
+                  <option value="jvp_release_112d_full.npz">jvp_release_112d_full.npz</option>
+                  <option value="uq_central_events_lora.npz">uq_central_events_lora.npz</option>
+                  <option value="uq_central_events_full.npz">uq_central_events_full.npz</option>
+                </select>
+              </div>
+
+              <div class="control-field">
+                <label for="dl-revision">Git revision or tag</label>
+                <input class="workbench-input" id="dl-revision" type="text" value="main">
+              </div>
+
+              <div class="control-field">
+                <label for="dl-local-dir">Local target directory</label>
+                <input class="workbench-input" id="dl-local-dir" type="text" value="./models/m2_50gev">
+              </div>
+
+              <div class="control-field">
+                <label class="check-field" for="dl-sha256">
+                  <input id="dl-sha256" type="checkbox" checked>
+                  <span>Compute SHA-256 digest (--sha256)</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="workbench-outputs">
+              <div class="code-panel">
+                <div class="code-panel-bar">
+                  <span class="code-panel-title">bash (nutmeg download CLI)</span>
+                  <button type="button" class="copy-btn" data-copy-target="out-dl-cli">Copy</button>
+                </div>
+                <pre><code id="out-dl-cli">nutmeg download NUTMEG-Generator/nutmeg-m2-50gev \
+  --revision main \
+  --local-dir ./models/m2_50gev \
+  --sha256</code></pre>
+              </div>
+
+              <div class="code-panel">
+                <div class="code-panel-bar">
+                  <span class="code-panel-title">python (resolve_model_checkpoint API)</span>
+                  <button type="button" class="copy-btn" data-copy-target="out-dl-py">Copy</button>
+                </div>
+                <pre><code id="out-dl-py">from nutmeg.cli.hf import resolve_model_checkpoint
+
+ckpt_path, worlds_path = resolve_model_checkpoint(
+    "NUTMEG-Generator/nutmeg-m2-50gev",
+    revision="main",
+    local_dir="./models/m2_50gev",
+)
+print("Checkpoint:", ckpt_path)
+print("Worlds    :", worlds_path)</code></pre>
+              </div>
+            </div>
+
+            <div class="workbench-footer-note">
+              <span>Inspect published and cataloged releases at any time with <code>nutmeg models</code> (or <code>nutmeg models --offline</code> without network access).</span>
+              <a class="inline-link" href="#releases">Compare model artifacts below <span aria-hidden="true">&#8595;</span></a>
+            </div>
+          </div>
+
+          <!-- Workflow 4: Convert ROOT to H5 -->
+          <div class="workbench-pane" id="wf-panel-convert" role="tabpanel" aria-labelledby="wf-tab-convert" hidden>
+            <div class="workbench-controls">
+              <div class="control-field">
+                <span class="control-label" id="conv-type-label">Input ROOT format</span>
+                <div class="segmented" role="group" aria-labelledby="conv-type-label">
+                  <button type="button" class="is-active" data-convert-type="gst" aria-pressed="true">GENIE GST (*.gst.root)</button>
+                  <button type="button" data-convert-type="nuisflat" aria-pressed="false">NUISANCE Flat</button>
+                </div>
+              </div>
+
+              <div class="control-field">
+                <label for="conv-prefix">Shard filename prefix</label>
+                <input class="workbench-input" id="conv-prefix" type="text" value="numu_ar40">
+              </div>
+
+              <div class="control-field">
+                <label for="conv-workers">Worker processes</label>
+                <input class="workbench-input" id="conv-workers" type="number" step="1" min="1" max="64" value="4">
+              </div>
+
+              <div class="control-field" id="conv-rate-wrap">
+                <label for="conv-rate">NUISANCE rate mode (--nuisflat-rate)</label>
+                <select id="conv-rate" disabled>
+                  <option value="auto" selected>auto (extract if present)</option>
+                  <option value="on">on (require /rate)</option>
+                  <option value="off">off (shape-only)</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="workbench-outputs">
+              <div class="code-panel">
+                <div class="code-panel-bar">
+                  <span class="code-panel-title" id="out-conv-title">bash (nutmeg convert-gst)</span>
+                  <button type="button" class="copy-btn" data-copy-target="out-conv-cli">Copy</button>
+                </div>
+                <pre><code id="out-conv-cli">nutmeg convert-gst \
+  --input-dir ./root_inputs/numu_ar40 \
+  --output-dir ./h5_v2/numu_ar40 \
+  --prefix numu_ar40 \
+  --target-events-per-shard 500000 \
+  --workers 4</code></pre>
+              </div>
+
+              <div class="code-panel">
+                <div class="code-panel-bar">
+                  <span class="code-panel-title">bash (verify stamped gst_event_shard 2.0.0 contract)</span>
+                  <button type="button" class="copy-btn" data-copy-target="out-conv-verify">Copy</button>
+                </div>
+                <pre><code id="out-conv-verify">nutmeg h5-contract \
+  ./h5_v2/numu_ar40/train/numu_ar40_train_0000.h5
+
+# Audit the complete output shard tree
+python scripts/audit_h5_tree.py ./h5_v2/numu_ar40 \
+  --output audit.json --workers 4</code></pre>
+              </div>
+            </div>
+
+            <div class="workbench-footer-note">
+              <span id="conv-context-note">Outputs LZF-compressed stamped <code>gst_event_shard</code> v2.0.0 shards with embedded 545-particle PDG signatures and coherent target recoil separation.</span>
+              <a class="inline-link" href="#hdf5-schema">Explore HDF5 v2 schema below <span aria-hidden="true">&#8595;</span></a>
+            </div>
+          </div>
+
+          <!-- Workflow 5: Zero-PyTorch UQ -->
+          <div class="workbench-pane" id="wf-panel-uq" role="tabpanel" aria-labelledby="wf-tab-uq" hidden>
+            <div class="workbench-controls">
+              <div class="control-field">
+                <label for="uq-bundle">112D JVP release bundle</label>
+                <select id="uq-bundle">
+                  <option value="jvp_release_112d.npz" selected>jvp_release_112d.npz (LoRA)</option>
+                  <option value="jvp_release_112d_full.npz">jvp_release_112d_full.npz (Full)</option>
+                </select>
+              </div>
+
+              <div class="control-field">
+                <span class="control-label" id="uq-cl-label">Confidence level</span>
+                <div class="segmented" role="group" aria-labelledby="uq-cl-label">
+                  <button type="button" class="is-active" data-uq-level="0.90" aria-pressed="true">90% CL (0.90)</button>
+                  <button type="button" data-uq-level="0.68" aria-pressed="false">68% CL (0.68)</button>
+                </div>
+              </div>
+
+              <div class="control-field">
+                <label class="check-field" for="uq-flux-shift">
+                  <input id="uq-flux-shift" type="checkbox">
+                  <span>Reweight to shifted flux (flux_ratio)</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="workbench-outputs">
+              <div class="code-panel">
+                <div class="code-panel-bar">
+                  <span class="code-panel-title">python (pure NumPy and SciPy UQ evaluation, &lt; 0.2 s CPU)</span>
+                  <button type="button" class="copy-btn" data-copy-target="out-uq-py">Copy</button>
+                </div>
+                <pre><code id="out-uq-py">import numpy as np
+from nutmeg.uq.jvp_release import UQReleaseBundle
+
+bundle = UQReleaseBundle.load(
+    "./uq_bundles/jvp_release_112d.npz"
+)
+ev = np.load("./uq_bundles/uq_central_events_lora.npz")
+
+# Build [N_events, N_bins] indicators for custom CC mu- bins
+is_cc = (ev["final_pdg"][:, 0] == 13) &amp; ev["final_mask"][:, 0]
+p_mu = np.linalg.norm(ev["final_p4"][:, 0, 1:4], axis=-1)
+edges = np.array([0.2, 0.5, 1.0, 2.0, 5.0])
+idx = np.digitize(p_mu, edges) - 1
+bin_indicators = (
+    is_cc[:, None]
+    &amp; (idx[:, None] == np.arange(len(edges) - 1))
+).astype(np.float64)
+
+res = bundle.evaluate_custom_observable(
+    bin_indicators,
+    level=0.90,
+)
+print("Central prediction :", res.central)
+print("90% total bounds   :", res.tot_lo, res.tot_hi)
+print("Joint SPD cov shape:", res.cov_tot.shape)
+print("Low ESS warning    :", res.low_ess_warning)</code></pre>
+              </div>
+
+              <div class="code-panel">
+                <div class="code-panel-bar">
+                  <span class="code-panel-title">bash (fetch paired JVP bundle and central events)</span>
+                  <button type="button" class="copy-btn" data-copy-target="out-uq-cli">Copy</button>
+                </div>
+                <pre><code id="out-uq-cli">nutmeg download NUTMEG-Generator/nutmeg-m2-microboone-tune \
+  --filename jvp_release_112d.npz \
+  --local-dir ./uq_bundles --sha256
+
+nutmeg download NUTMEG-Generator/nutmeg-m2-microboone-tune \
+  --filename uq_central_events_lora.npz \
+  --local-dir ./uq_bundles --sha256
+
+nutmeg check-defaults uq eval --print-profile</code></pre>
+              </div>
+            </div>
+
+            <div class="workbench-footer-note">
+              <span>Zero PyTorch dependency at inference time: evaluates combined nuclear-model (T1) and experimental fit (T2) intervals plus full positive-semidefinite covariance matrices in under 0.2 seconds on CPU.</span>
+              <a class="inline-link" href="https://github.com/NUTMEG-Generator/nutmeg/blob/HEAD/docs/uq_framework.md" target="_blank" rel="noopener">UQ framework docs <span aria-hidden="true">&#8599;</span></a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-alt" id="channels" aria-labelledby="channels-heading">
+      <div class="frame">
+        <div class="section-head">
+          <div>
+            <h2 id="channels-heading">Select any of 22 supported neutrino and electron channels</h2>
+            <p>Click any registered channel below to inspect its exact nuclear target specification and load it directly into the CLI command builder above.</p>
+          </div>
+        </div>
+
+        <div class="data-table-wrap">
+          <table class="data-table channel-table">
+            <thead>
+              <tr>
+                <th scope="col">Target nucleus and remnant policy</th>
+                <th scope="col">&#957;&#956; (PDG 14)</th>
+                <th scope="col">&#957;&#772;&#956; (PDG -14)</th>
+                <th scope="col">&#957;e (PDG 12)</th>
+                <th scope="col">&#957;&#772;e (PDG -12)</th>
+                <th scope="col">e&#8315; (PDG 11)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="target-meta-cell">
+                  <div class="target-name">&#8308;&#8304;Ar (Liquid argon)</div>
+                  <div class="target-specs">PDG 1000180400 | A=40, Z=18 | 37.2155 GeV</div>
+                  <div class="target-policy">Mandatory closure remnant (allow_null_residual=False)</div>
+                </td>
+                <td>
+                  <button type="button" class="channel-cell is-selected" data-channel="nu14_Ar40" aria-pressed="true">
+                    <span class="channel-code">nu14_Ar40</span>
+                    <span class="channel-kind">Neutrino</span>
+                  </button>
+                </td>
+                <td>
+                  <button type="button" class="channel-cell" data-channel="nu-14_Ar40" aria-pressed="false">
+                    <span class="channel-code">nu-14_Ar40</span>
+                    <span class="channel-kind">Neutrino</span>
+                  </button>
+                </td>
+                <td>
+                  <button type="button" class="channel-cell" data-channel="nu12_Ar40" aria-pressed="false">
+                    <span class="channel-code">nu12_Ar40</span>
+                    <span class="channel-kind">Neutrino</span>
+                  </button>
+                </td>
+                <td>
+                  <button type="button" class="channel-cell" data-channel="nu-12_Ar40" aria-pressed="false">
+                    <span class="channel-code">nu-12_Ar40</span>
+                    <span class="channel-kind">Neutrino</span>
+                  </button>
+                </td>
+                <td>
+                  <button type="button" class="channel-cell" data-channel="e11_Ar40" aria-pressed="false">
+                    <span class="channel-code">e11_Ar40</span>
+                    <span class="channel-kind">Electron</span>
+                  </button>
+                </td>
+              </tr>
+
+              <tr>
+                <td class="target-meta-cell">
+                  <div class="target-name">&#185;&#178;C (Carbon)</div>
+                  <div class="target-specs">PDG 1000060120 | A=12, Z=6 | 11.1749 GeV</div>
+                  <div class="target-policy">Null remnant allowed on breakup (allow_null_residual=True)</div>
+                </td>
+                <td>
+                  <button type="button" class="channel-cell" data-channel="nu14_C12" aria-pressed="false">
+                    <span class="channel-code">nu14_C12</span>
+                    <span class="channel-kind">Neutrino</span>
+                  </button>
+                </td>
+                <td>
+                  <button type="button" class="channel-cell" data-channel="nu-14_C12" aria-pressed="false">
+                    <span class="channel-code">nu-14_C12</span>
+                    <span class="channel-kind">Neutrino</span>
+                  </button>
+                </td>
+                <td>
+                  <button type="button" class="channel-cell" data-channel="nu12_C12" aria-pressed="false">
+                    <span class="channel-code">nu12_C12</span>
+                    <span class="channel-kind">Neutrino</span>
+                  </button>
+                </td>
+                <td>
+                  <button type="button" class="channel-cell" data-channel="nu-12_C12" aria-pressed="false">
+                    <span class="channel-code">nu-12_C12</span>
+                    <span class="channel-kind">Neutrino</span>
+                  </button>
+                </td>
+                <td>
+                  <button type="button" class="channel-cell" data-channel="e11_C12" aria-pressed="false">
+                    <span class="channel-code">e11_C12</span>
+                    <span class="channel-kind">Electron</span>
+                  </button>
+                </td>
+              </tr>
+
+              <tr>
+                <td class="target-meta-cell">
+                  <div class="target-name">&#185;&#8310;O (Oxygen)</div>
+                  <div class="target-specs">PDG 1000080160 | A=16, Z=8 | 14.8951 GeV</div>
+                  <div class="target-policy">Null remnant allowed on breakup (allow_null_residual=True)</div>
+                </td>
+                <td>
+                  <button type="button" class="channel-cell" data-channel="nu14_O16" aria-pressed="false">
+                    <span class="channel-code">nu14_O16</span>
+                    <span class="channel-kind">Neutrino</span>
+                  </button>
+                </td>
+                <td>
+                  <button type="button" class="channel-cell" data-channel="nu-14_O16" aria-pressed="false">
+                    <span class="channel-code">nu-14_O16</span>
+                    <span class="channel-kind">Neutrino</span>
+                  </button>
+                </td>
+                <td>
+                  <button type="button" class="channel-cell" data-channel="nu12_O16" aria-pressed="false">
+                    <span class="channel-code">nu12_O16</span>
+                    <span class="channel-kind">Neutrino</span>
+                  </button>
+                </td>
+                <td>
+                  <button type="button" class="channel-cell" data-channel="nu-12_O16" aria-pressed="false">
+                    <span class="channel-code">nu-12_O16</span>
+                    <span class="channel-kind">Neutrino</span>
+                  </button>
+                </td>
+                <td>
+                  <button type="button" class="channel-cell" data-channel="e11_O16" aria-pressed="false">
+                    <span class="channel-code">e11_O16</span>
+                    <span class="channel-kind">Electron</span>
+                  </button>
+                </td>
+              </tr>
+
+              <tr>
+                <td class="target-meta-cell">
+                  <div class="target-name">Free proton (p)</div>
+                  <div class="target-specs">PDG 2212 | A=1, Z=1 | 0.9383 GeV</div>
+                  <div class="target-policy">Free nucleon target (no nuclear remnant)</div>
+                </td>
+                <td>
+                  <button type="button" class="channel-cell" data-channel="nu14_p" aria-pressed="false">
+                    <span class="channel-code">nu14_p</span>
+                    <span class="channel-kind">Neutrino</span>
+                  </button>
+                </td>
+                <td>
+                  <button type="button" class="channel-cell" data-channel="nu-14_p" aria-pressed="false">
+                    <span class="channel-code">nu-14_p</span>
+                    <span class="channel-kind">Neutrino</span>
+                  </button>
+                </td>
+                <td>
+                  <button type="button" class="channel-cell" data-channel="nu12_p" aria-pressed="false">
+                    <span class="channel-code">nu12_p</span>
+                    <span class="channel-kind">Neutrino</span>
+                  </button>
+                </td>
+                <td>
+                  <button type="button" class="channel-cell" data-channel="nu-12_p" aria-pressed="false">
+                    <span class="channel-code">nu-12_p</span>
+                    <span class="channel-kind">Neutrino</span>
+                  </button>
+                </td>
+                <td>
+                  <button type="button" class="channel-cell" data-channel="e11_p" aria-pressed="false">
+                    <span class="channel-code">e11_p</span>
+                    <span class="channel-kind">Electron</span>
+                  </button>
+                </td>
+              </tr>
+
+              <tr>
+                <td class="target-meta-cell">
+                  <div class="target-name">Free neutron (n)</div>
+                  <div class="target-specs">PDG 2112 | A=1, Z=0 | 0.9396 GeV</div>
+                  <div class="target-policy">Free nucleon target (no nuclear remnant)</div>
+                </td>
+                <td>
+                  <button type="button" class="channel-cell" data-channel="nu14_n" aria-pressed="false">
+                    <span class="channel-code">nu14_n</span>
+                    <span class="channel-kind">Neutrino</span>
+                  </button>
+                </td>
+                <td>
+                  <button type="button" class="channel-cell" data-channel="nu-14_n" aria-pressed="false">
+                    <span class="channel-code">nu-14_n</span>
+                    <span class="channel-kind">Neutrino</span>
+                  </button>
+                </td>
+                <td><span class="channel-empty">Not registered</span></td>
+                <td><span class="channel-empty">Not registered</span></td>
+                <td><span class="channel-empty">Not registered</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="channel-readout" id="channel-readout" aria-live="polite">
+          <div class="channel-readout-main">
+            <div class="channel-readout-title" id="channel-readout-title">Selected: nu14_Ar40 (&#957;&#956; + &#8308;&#8304;Ar)</div>
+            <div class="channel-readout-detail" id="channel-readout-detail">Projectile PDG 14 | Target PDG 1000180400 (A=40, Z=18, m_gs = 37.2155 GeV) | Policy: Mandatory closure remnant | Support: 0.11 to 50.0 GeV (flagship M2)</div>
+          </div>
+          <a class="inline-link" href="#cli-builder">View in CLI builder <span aria-hidden="true">&#8593;</span></a>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="releases" aria-labelledby="releases-heading">
+      <div class="frame">
+        <div class="section-head">
+          <div>
+            <h2 id="releases-heading">Inspect pretrained checkpoints and uncertainty bundles</h2>
+            <p>Pretrained M2 checkpoints and pure-CPU 112D universal JVP uncertainty packs are versioned and checksummed on Hugging Face Hub.</p>
+          </div>
+          <a class="inline-link" href="https://github.com/NUTMEG-Generator/nutmeg/blob/HEAD/docs/releases.md" target="_blank" rel="noopener">Release versioning guide <span aria-hidden="true">&#8599;</span></a>
+        </div>
+
+        <div class="data-table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th scope="col">Model repository</th>
+                <th scope="col">Architecture and energy support</th>
+                <th scope="col">Weights and adaptation arms</th>
+                <th scope="col">Included calibration and UQ files</th>
+                <th scope="col">Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>
+                  <a class="inline-link mono" href="https://huggingface.co/NUTMEG-Generator/nutmeg-m2-50gev" target="_blank" rel="noopener">NUTMEG-Generator/nutmeg-m2-50gev <span aria-hidden="true">&#8599;</span></a>
+                </td>
+                <td><code>k_backbone=base</code> (~21.5M params), <code>slot_cap=120</code>, <code>QMAX=60.0 GeV</code>, 0.11 to 50.0 GeV, 18 default neutrino channels, 16-world z&#8242; manifold, 16-knot <code>RateHeadM2</code>, Born <code>T1</code></td>
+                <td><code>model.pt</code> (step 80,000 EMA default weights) with embedded SHA-256 digest and channel registry</td>
+                <td><code>worlds.json</code>, <code>uq/zmap_fisher.npz</code>, <code>uq/world_rates_bnb.npz</code></td>
+                <td><span class="status-cell status-pass">Flagship base</span></td>
+              </tr>
+              <tr>
+                <td>
+                  <a class="inline-link mono" href="https://huggingface.co/NUTMEG-Generator/nutmeg-m2-microboone-tune" target="_blank" rel="noopener">NUTMEG-Generator/nutmeg-m2-microboone-tune <span aria-hidden="true">&#8599;</span></a>
+                </td>
+                <td>Unified 0.11 to 50.0 GeV (<code>QMAX=60.0 GeV</code>) base adapted with <code>R10_full</code> to MicroBooNE BNB &#8308;&#8304;Ar (<code>arXiv:2402.19216</code>, <code>arXiv:2609.40237</code>)</td>
+                <td><code>p2_bma_lora</code> (<code>model.pt</code> merged EMA default + <code>lora_adapter_r10_bma.pt</code>, 688,693 params) and <code>p2_bma_full</code> (<code>model_r10_bma_full.pt</code> full-weight EMA)</td>
+                <td><code>jvp_release_112d.npz</code>, <code>jvp_release_112d_full.npz</code>, <code>uq_central_events_{lora,full}.npz</code>, <code>uq/track2_uq_bundle_r10_bma_{lora,full}.npz</code></td>
+                <td><span class="status-cell status-info">Experimental tune</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="release-details two-col">
+          <div>
+            <h3>Inside the 112D zero-PyTorch UQ release bundle</h3>
+            <p>Each <code>jvp_release_112d*.npz</code> pack packages central event weights, 112D universal tangent Jacobians (<code>16 z&#8242; + 32 C + 64 K</code> from <code>TangentBasisV112</code>), nuclear-model prior covariances, held-in family weights, and OOD gating diagnostics into a single NumPy archive.</p>
+            <ul>
+              <li><strong>LoRA arm (<code>p2_bma_lora</code>):</strong> 688,693 adapted parameters (31x smaller than full weights), merged cleanly into <code>model.pt</code> for zero-overhead inference and paired with <code>jvp_release_112d.npz</code> and <code>uq_central_events_lora.npz</code>.</li>
+              <li><strong>Full-weight arm (<code>p2_bma_full</code>):</strong> Full-parameter fine-tuned EMA weights in <code>model_r10_bma_full.pt</code> paired with <code>jvp_release_112d_full.npz</code> and <code>uq_central_events_full.npz</code> for direct cross-arm stability checks.</li>
+            </ul>
+          </div>
+
+          <div>
+            <h3>SHA-256 verification and model release checklist</h3>
+            <p>Every published checkpoint satisfies a five-item reproducibility contract before release on Hugging Face Hub:</p>
+            <ul>
+              <li><strong>EMA inference weights and digest:</strong> Verified <code>.pt</code> weights plus SHA-256 checksum printable via <code>nutmeg download --sha256</code>.</li>
+              <li><strong>Matched registry and contract:</strong> Colocated <code>worlds.json</code> with exact <code>slot_cap</code>, <code>rate_knots</code>, <code>e_lo</code>, <code>e_hi</code>, and <code>k_backbone</code> metadata.</li>
+              <li><strong>Software compatibility tag:</strong> Explicit minimum <code>nutmeg-generator</code> version (currently <code>v0.1.0</code>).</li>
+              <li><strong>Transparent model card:</strong> Separates generator closure metrics from blind experimental comparisons and lists energy exclusions.</li>
+              <li><strong>Fresh-install smoke command:</strong> Copy-pasteable <code>nutmeg sample</code> verification tested on a clean environment.</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="releases-cta">
+          <a class="btn-primary" href="https://huggingface.co/NUTMEG-Generator" target="_blank" rel="noopener">Browse Hugging Face Hub <span aria-hidden="true">&#8599;</span></a>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-alt" id="hdf5-schema" aria-labelledby="hdf5-schema-heading">
+      <div class="frame">
+        <div class="section-head">
+          <div>
+            <h2 id="hdf5-schema-heading">Explore the self-describing HDF5 v2 event contract</h2>
+            <p>Every converted GENIE GST and NUISANCE flat bank is stamped with <code>gst_event_shard</code> version <code>2.0.0</code> in natural units (GeV, c = 1, lab frame).</p>
+          </div>
+          <a class="inline-link" href="https://github.com/NUTMEG-Generator/nutmeg/blob/HEAD/docs/h5_format.md" target="_blank" rel="noopener">Read docs/h5_format.md <span aria-hidden="true">&#8599;</span></a>
+        </div>
+
+        <div class="schema-browser">
+          <div class="schema-tree" role="tablist" aria-label="HDF5 v2 schema groups" aria-orientation="vertical">
+            <button type="button" class="schema-node is-active" id="schema-tab-root" role="tab" aria-selected="true" aria-controls="schema-detail" data-schema-group="root">
+              <span class="schema-node-path">/ (Root attributes)</span>
+              <span class="schema-node-desc">Contract stamp, SHA-256 hash, writer metadata</span>
+            </button>
+            <button type="button" class="schema-node" id="schema-tab-splits" role="tab" aria-selected="false" aria-controls="schema-detail" data-schema-group="splits">
+              <span class="schema-node-path">/train, /val, /test, /audit</span>
+              <span class="schema-node-desc">Four-vectors, signatures, instance masses, remnant</span>
+            </button>
+            <button type="button" class="schema-node" id="schema-tab-signatures" role="tab" aria-selected="false" aria-controls="schema-detail" data-schema-group="signatures">
+              <span class="schema-node-path">/particle_signatures</span>
+              <span class="schema-node-desc">545-particle PDG v2 and dynamic ion ledger</span>
+            </button>
+            <button type="button" class="schema-node" id="schema-tab-rate" role="tab" aria-selected="false" aria-controls="schema-detail" data-schema-group="rate">
+              <span class="schema-node-path">/rate</span>
+              <span class="schema-node-desc">Optional cross-section intensity and exposure contract</span>
+            </button>
+            <button type="button" class="schema-node" id="schema-tab-diagnostics" role="tab" aria-selected="false" aria-controls="schema-detail" data-schema-group="diagnostics">
+              <span class="schema-node-path">&lt;split&gt;/diagnostics/target_recoil_*</span>
+              <span class="schema-node-desc">Coherent exact initial target ion isolation</span>
+            </button>
+            <button type="button" class="schema-node" id="schema-tab-truth_only" role="tab" aria-selected="false" aria-controls="schema-detail" data-schema-group="truth_only">
+              <span class="schema-node-path">&lt;split&gt;/truth_only_not_for_training</span>
+              <span class="schema-node-desc">Pre-FSI and struck nucleon (training forbidden)</span>
+            </button>
+          </div>
+
+          <div class="schema-detail" id="schema-detail" role="tabpanel" aria-labelledby="schema-tab-root" aria-live="polite">
+            <div class="schema-detail-head">
+              <div class="schema-detail-path" id="schema-detail-path">/ (Root attributes)</div>
+              <p class="schema-detail-summary" id="schema-detail-summary">Cryptographic contract stamp written on the HDF5 root group of every v2 shard so readers verify schema compatibility and provenance without guessing from filenames.</p>
+              <dl class="schema-detail-meta" id="schema-detail-meta">
+                <div>
+                  <dt>Contract name</dt>
+                  <dd>gst_event_shard</dd>
+                </div>
+                <div>
+                  <dt>Version</dt>
+                  <dd>2.0.0</dd>
+                </div>
+                <div>
+                  <dt>Hash algorithm</dt>
+                  <dd>sha256</dd>
+                </div>
+                <div>
+                  <dt>Units and frame</dt>
+                  <dd>GeV, c = 1, lab frame</dd>
+                </div>
+              </dl>
+            </div>
+
+            <div class="data-table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Field path</th>
+                    <th scope="col">Dtype</th>
+                    <th scope="col">Shape</th>
+                    <th scope="col">Units and physics semantics</th>
+                  </tr>
+                </thead>
+                <tbody id="schema-detail-rows">
+                  <tr>
+                    <td class="mono">nutmeg_h5_contract_name</td>
+                    <td class="mono">string attr</td>
+                    <td class="mono">scalar</td>
+                    <td>Canonical contract identifier (<code>gst_event_shard</code>).</td>
+                  </tr>
+                  <tr>
+                    <td class="mono">nutmeg_h5_contract_version</td>
+                    <td class="mono">string attr</td>
+                    <td class="mono">scalar</td>
+                    <td>Semantic version (<code>2.0.0</code> for converted shards; <code>1.0.0</code> for sampler outputs).</td>
+                  </tr>
+                  <tr>
+                    <td class="mono">nutmeg_h5_contract_hash</td>
+                    <td class="mono">string attr</td>
+                    <td class="mono">scalar</td>
+                    <td>SHA-256 hash of the canonical schema specification YAML.</td>
+                  </tr>
+                  <tr>
+                    <td class="mono">nutmeg_h5_contract_json</td>
+                    <td class="mono">JSON attr</td>
+                    <td class="mono">scalar</td>
+                    <td>Serialized canonical contract descriptor embedded inside the shard.</td>
+                  </tr>
+                  <tr>
+                    <td class="mono">nutmeg_h5_writer</td>
+                    <td class="mono">string attr</td>
+                    <td class="mono">scalar</td>
+                    <td>Writer entrypoint and software version that produced the shard.</td>
+                  </tr>
+                  <tr>
+                    <td class="mono">nutmeg_h5_created_at_utc</td>
+                    <td class="mono">string attr</td>
+                    <td class="mono">scalar</td>
+                    <td>UTC creation timestamp (ISO 8601).</td>
+                  </tr>
+                  <tr>
+                    <td class="mono">contract_extensions</td>
+                    <td class="mono">JSON attr</td>
+                    <td class="mono">list[str]</td>
+                    <td>Optional extensions present (<code>source_files_v1</code>, <code>truth_only_not_for_training_v1</code>, <code>nuisance_fscale_rate_v1</code>).</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <p class="schema-detail-note" id="schema-detail-note">Unstamped legacy files open as legacy_unstamped; unsupported major versions or registry hash mismatches fail closed on read.</p>
+          </div>
+        </div>
+
+        <div class="schema-code-grid">
+          <div class="code-panel">
+            <div class="code-panel-bar">
+              <span class="code-panel-title">bash (verify contract and plot 4-panel summary)</span>
+              <button type="button" class="copy-btn" data-copy-target="code-h5-inspect">Copy</button>
+            </div>
+            <pre><code id="code-h5-inspect"># Validate schema version, SHA-256 contract hash, splits, and /rate
+nutmeg h5-contract \
+  ./h5_v2/genie_ar40/train/genie_g18_10a_train_0000.h5
+
+# Inspect conservation residuals and render a 4-panel summary
+python examples/read_and_plot_h5.py \
+  --input numu_ar40_events.h5 \
+  --out events_summary.png</code></pre>
+          </div>
+
+          <div class="code-panel">
+            <div class="code-panel-bar">
+              <span class="code-panel-title">python (read converted v2.0.0 vs sampler v1.0.0 shards)</span>
+              <button type="button" class="copy-btn" data-copy-target="code-h5-reader">Copy</button>
+            </div>
+            <pre><code id="code-h5-reader">import h5py, numpy as np
+
+with h5py.File("shard.h5", "r") as f:
+    g = f["train"]
+    pdg, p4, mask = g["final_pdg"][:], g["final_p4"][:], g["final_mask"][:]
+    if "remnant_p4" in g:  # sampler output (contract 1.0.0)
+        rem_p4, p4_res = g["remnant_p4"][:], g["p4_residual"][:]
+    else:                  # converted shard (contract 2.0.0)
+        m_rem = g["diagnostics/remnant_missing_mass"][:]
+        p3 = g["remnant_p3"][:]
+        e_rem = np.sqrt(m_rem**2 + (p3**2).sum(axis=-1))
+        rem_p4 = np.concatenate([e_rem[:, None], p3], axis=-1)
+        rem_p4 *= g["remnant_present"][:][:, None]</code></pre>
+          </div>
+        </div>
+
+        <div class="schema-actions-bar">
+          <span class="schema-actions-note">Machine-readable contract YAML lives at <code>docs/h5_contracts/gst_event_shard/2.0.0.yaml</code>.</span>
+          <a class="inline-link" href="https://github.com/NUTMEG-Generator/nutmeg/blob/HEAD/docs/h5_contracts/gst_event_shard/2.0.0.yaml" target="_blank" rel="noopener">View 2.0.0.yaml specification <span aria-hidden="true">&#8599;</span></a>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="clusters" aria-labelledby="clusters-heading">
+      <div class="frame" data-tabs>
+        <div class="section-head">
+          <div>
+            <h2 id="clusters-heading">Deploy across laptops, CUDA servers, LXPLUS, and Perlmutter</h2>
+            <p>Verified environment setup and batch submission commands for local workstations, single-node CUDA servers, CERN HTCondor, and NERSC Slurm.</p>
+          </div>
+          <a class="inline-link" href="https://github.com/NUTMEG-Generator/nutmeg/blob/HEAD/docs/installation.md" target="_blank" rel="noopener">Installation guide <span aria-hidden="true">&#8599;</span></a>
+        </div>
+
+        <div class="segmented-wrap" role="tablist" aria-label="Target computing platforms">
+          <button type="button" role="tab" id="plat-tab-macos" aria-controls="plat-panel-macos" aria-selected="true" class="is-active">macOS (CPU and MPS)</button>
+          <button type="button" role="tab" id="plat-tab-cuda" aria-controls="plat-panel-cuda" aria-selected="false">Linux (CUDA 12)</button>
+          <button type="button" role="tab" id="plat-tab-lxplus" aria-controls="plat-panel-lxplus" aria-selected="false">CERN LXPLUS (HTCondor)</button>
+          <button type="button" role="tab" id="plat-tab-nersc" aria-controls="plat-panel-nersc" aria-selected="false">NERSC Perlmutter (Slurm)</button>
+        </div>
+
+        <div class="code-tab-panel" id="plat-panel-macos" role="tabpanel" aria-labelledby="plat-tab-macos">
+          <div class="cluster-toolbar">
+            <div class="cluster-installer-group">
+              <span class="control-label" id="macos-installer-label">Python installer</span>
+              <div class="segmented" role="group" aria-labelledby="macos-installer-label">
+                <button type="button" class="is-active" data-cluster-installer="uv" aria-pressed="true">uv (fastest)</button>
+                <button type="button" data-cluster-installer="pip" aria-pressed="false">venv + pip (no curl|sh)</button>
+              </div>
+            </div>
+            <span class="schema-actions-note">60-second offline verification runs with zero Hub downloads.</span>
+          </div>
+          <div class="code-panel">
+            <div class="code-panel-bar">
+              <span class="code-panel-title" id="title-plat-macos">bash (macOS 13+ Apple Silicon or Intel with uv)</span>
+              <button type="button" class="copy-btn" data-copy-target="code-plat-macos">Copy</button>
+            </div>
+            <pre><code id="code-plat-macos">git clone https://github.com/NUTMEG-Generator/nutmeg.git
+cd nutmeg
+uv venv --python 3.12
+source .venv/bin/activate
+uv pip install -e ".[dev]"
+
+# 60-second offline verification (environment, synthetic M2 + Born + UQ smoke, CPU adapt demo)
+nutmeg info &amp;&amp; python examples/smoke_synthetic_m2.py &amp;&amp; nutmeg adapt demo
+
+# Optional: hybrid Apple Silicon MPS neural forward pass with exact FP64 CPU closure
+nutmeg sample --model NUTMEG-Generator/nutmeg-m2-50gev \
+  --channel nu14_Ar40 --device mps --events 2000 --out ar40_mps.h5</code></pre>
+          </div>
+          <div class="cluster-meta">
+            <span>PyTorch MPS lacks float64, so <code>--device auto</code> defaults to exact CPU on macOS while <code>--device mps</code> keeps closure in float64 on CPU. Set <code>export HF_TOKEN=hf_...</code> only if accessing gated or private Hub prereleases.</span>
+            <div class="cluster-links">
+              <a class="inline-link" href="https://github.com/NUTMEG-Generator/nutmeg/blob/HEAD/docs/installation.md" target="_blank" rel="noopener">docs/installation.md <span aria-hidden="true">&#8599;</span></a>
+            </div>
+          </div>
+        </div>
+
+        <div class="code-tab-panel" id="plat-panel-cuda" role="tabpanel" aria-labelledby="plat-tab-cuda" hidden>
+          <div class="cluster-toolbar">
+            <div class="cluster-installer-group">
+              <span class="control-label" id="cuda-installer-label">Python installer</span>
+              <div class="segmented" role="group" aria-labelledby="cuda-installer-label">
+                <button type="button" class="is-active" data-cluster-installer="uv" aria-pressed="true">uv (fastest)</button>
+                <button type="button" data-cluster-installer="pip" aria-pressed="false">venv + pip (no curl|sh)</button>
+              </div>
+            </div>
+            <span class="schema-actions-note">Use standard <code>venv + pip</code> on clusters that restrict <code>curl | sh</code>.</span>
+          </div>
+          <div class="code-panel">
+            <div class="code-panel-bar">
+              <span class="code-panel-title" id="title-plat-cuda">bash (Linux x86_64 or aarch64 with NVIDIA CUDA 12.x and uv)</span>
+              <button type="button" class="copy-btn" data-copy-target="code-plat-cuda">Copy</button>
+            </div>
+            <pre><code id="code-plat-cuda">git clone https://github.com/NUTMEG-Generator/nutmeg.git
+cd nutmeg
+uv venv --python 3.12
+source .venv/bin/activate
+uv pip install torch --index-url https://download.pytorch.org/whl/cu124
+uv pip install -e ".[dev]"
+
+# 60-second offline verification + CUDA architecture check
+nutmeg info &amp;&amp; python examples/smoke_synthetic_m2.py &amp;&amp; nutmeg adapt demo
+python scripts/check_cuda_runtime.py
+
+# High-throughput 4-GPU DDP training with exact fast tier and Born T1 regularization
+M2_FAST_TIER=exact HDF5_USE_FILE_LOCKING=FALSE \
+torchrun --standalone --nproc_per_node=4 \
+  -m nutmeg.m2.trainer \
+  --data-dir /path/to/m2_shards \
+  --run-dir ./runs/my_m2_run \
+  --k-backbone base \
+  --updates 100000 \
+  --global-batch 8192 \
+  --microbatch 1024 \
+  --theory-penalty-mode t1</code></pre>
+          </div>
+          <div class="cluster-meta">
+            <span>Single-A100 achieves 5,997 rows/s training under <code>M2_FAST_TIER=exact</code> and 1,591.3 ev/s sampling (11.06 GB VRAM). Set <code>export HF_TOKEN=hf_...</code> only if accessing gated or private Hub prereleases.</span>
+            <div class="cluster-links">
+              <a class="inline-link" href="https://github.com/NUTMEG-Generator/nutmeg/blob/HEAD/docs/installation.md" target="_blank" rel="noopener">docs/installation.md <span aria-hidden="true">&#8599;</span></a>
+              <a class="inline-link" href="https://github.com/NUTMEG-Generator/nutmeg/blob/HEAD/scripts/check_cuda_runtime.py" target="_blank" rel="noopener">scripts/check_cuda_runtime.py <span aria-hidden="true">&#8599;</span></a>
+            </div>
+          </div>
+        </div>
+
+        <div class="code-tab-panel" id="plat-panel-lxplus" role="tabpanel" aria-labelledby="plat-tab-lxplus" hidden>
+          <div class="code-panel">
+            <div class="code-panel-bar">
+              <span class="code-panel-title">bash (CERN LXPLUS with AFS work area, EOS storage, and HTCondor)</span>
+              <button type="button" class="copy-btn" data-copy-target="code-plat-lxplus">Copy</button>
+            </div>
+            <pre><code id="code-plat-lxplus">export NUTMEG_HOME="/afs/cern.ch/work/${USER:0:1}/${USER}/nutmeg"
+git clone https://github.com/NUTMEG-Generator/nutmeg.git "$NUTMEG_HOME"
+cd "$NUTMEG_HOME"
+bash clusters/lxplus/bootstrap_env.sh
+
+# Fan out GENIE GST or NUISANCE flat conversion across HTCondor CPU workers
+# Templates set HDF5_USE_FILE_LOCKING=FALSE, NUTMEG_NO_BANNER=1, and stage in $_CONDOR_SCRATCH_DIR
+condor_submit clusters/lxplus/convert_gst_htcondor.sub \
+  venv_dir="$NUTMEG_HOME/.venv-lxplus" \
+  input_dir="/eos/user/${USER:0:1}/${USER}/genie_gst/numu_ar40" \
+  output_dir="/eos/user/${USER:0:1}/${USER}/nutmeg_h5/numu_ar40" \
+  prefix="numu_ar40" \
+  input_format="gst"
+
+# Submit multi-day GPU training (auto-resumes from checkpoint.pt if requeued)
+condor_submit clusters/lxplus/train_m2_htcondor.sub \
+  venv_dir="$NUTMEG_HOME/.venv-lxplus" \
+  data_dir="/eos/user/${USER:0:1}/${USER}/nutmeg_shards/m2_data" \
+  run_dir="/eos/user/${USER:0:1}/${USER}/nutmeg_runs/m2_run1" \
+  job_flavour="nextweek"</code></pre>
+          </div>
+          <div class="cluster-meta">
+            <span>Stage HDF5 writes on worker-local <code>$_CONDOR_SCRATCH_DIR</code> with <code>HDF5_USE_FILE_LOCKING=FALSE</code> before copying finalized shards to EOS; pass <code>input_format="nuisflat"</code> for NuWro, NEUT, or GiBUU.</span>
+            <div class="cluster-links">
+              <a class="inline-link" href="https://github.com/NUTMEG-Generator/nutmeg/blob/HEAD/docs/cluster_guides/lxplus.md" target="_blank" rel="noopener">LXPLUS guide <span aria-hidden="true">&#8599;</span></a>
+              <a class="inline-link" href="https://github.com/NUTMEG-Generator/nutmeg/tree/HEAD/clusters/lxplus" target="_blank" rel="noopener">clusters/lxplus/ templates <span aria-hidden="true">&#8599;</span></a>
+            </div>
+          </div>
+        </div>
+
+        <div class="code-tab-panel" id="plat-panel-nersc" role="tabpanel" aria-labelledby="plat-tab-nersc" hidden>
+          <div class="code-panel">
+            <div class="code-panel-bar">
+              <span class="code-panel-title">bash (NERSC Perlmutter with Slurm and 2-node 8xA100-80GB DDP)</span>
+              <button type="button" class="copy-btn" data-copy-target="code-plat-nersc">Copy</button>
+            </div>
+            <pre><code id="code-plat-nersc">export NUTMEG_REPO="$SCRATCH/nutmeg"
+git clone https://github.com/NUTMEG-Generator/nutmeg.git "$NUTMEG_REPO"
+cd "$NUTMEG_REPO"
+
+module load pytorch
+python -m venv --system-site-packages "$SCRATCH/nutmeg-venv"
+source "$SCRATCH/nutmeg-venv/bin/activate"
+pip install --no-build-isolation --no-deps -e .
+pip install h5py uproot awkward huggingface-hub pyyaml scikit-learn tensorboard
+
+# Build multi-channel M2 shards on a CPU node
+sbatch --account="$SLURM_ACCOUNT" \
+  --export=ALL,NUTMEG_VENV="$SCRATCH/nutmeg-venv",NUTMEG_PLAN=/path/to/plan.json,NUTMEG_DATA_DIR="$SCRATCH/nutmeg_data/m2_shards" \
+  clusters/nersc/build_m2_shards.slurm
+
+# Launch 2-node 8xA100-80GB DDP training (M2_FAST_TIER=exact, 20,120 rows/s)
+# Template configures HDF5_USE_FILE_LOCKING=FALSE and PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
+sbatch --account="$SLURM_ACCOUNT" \
+  --export=ALL,NUTMEG_VENV="$SCRATCH/nutmeg-venv",NUTMEG_DATA_DIR="$SCRATCH/nutmeg_data/m2_shards",NUTMEG_RUN_DIR="$SCRATCH/nutmeg_runs/m2_8gpu" \
+  clusters/nersc/train_m2_multinode.slurm</code></pre>
+          </div>
+          <div class="cluster-meta">
+            <span>Keep <code>TORCHINDUCTOR_CACHE_DIR</code> on fast local <code>/tmp</code> or <code>$SCRATCH</code>, archive finished checkpoints on <code>$CFS</code>, and monitor with <code>clusters/nersc/watch_training_log.sh</code> or <code>start_tensorboard.sh</code>.</span>
+            <div class="cluster-links">
+              <a class="inline-link" href="https://github.com/NUTMEG-Generator/nutmeg/blob/HEAD/docs/cluster_guides/nersc.md" target="_blank" rel="noopener">Perlmutter guide <span aria-hidden="true">&#8599;</span></a>
+              <a class="inline-link" href="https://github.com/NUTMEG-Generator/nutmeg/tree/HEAD/clusters/nersc" target="_blank" rel="noopener">clusters/nersc/ templates <span aria-hidden="true">&#8599;</span></a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="frame">
+      <div class="footer-grid">
+        <div>
+          <a class="brand" href="index.html">
+            <img class="brand-mark" src="assets/tumble-blue.png" width="28" height="31" alt="">
+            <span>NUTMEG</span>
+          </a>
+          <p class="footer-brand-desc">Neural neutrino event generation with exact physical conservation, differentiable per-event likelihoods, experimental adaptation, and calibrated uncertainties.</p>
+        </div>
+
+        <div class="footer-col">
+          <h3>Explore</h3>
+          <ul class="footer-links">
+            <li><a href="index.html">Home</a></li>
+            <li><a href="physics.html">Physics and architecture</a></li>
+            <li><a href="benchmarks.html">Benchmarks and scorecard</a></li>
+            <li><a href="tools.html">CLI tools and HDF5 schema</a></li>
+            <li><a href="community.html">Community and citation</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h3>Interactive and models</h3>
+          <ul class="footer-links">
+            <li><a href="nutmeg-explorer/">Event-Flow Explorer <span aria-hidden="true">&#8599;</span></a></li>
+            <li><a href="https://huggingface.co/NUTMEG-Generator" target="_blank" rel="noopener">Hugging Face Hub <span aria-hidden="true">&#8599;</span></a></li>
+            <li><a href="https://huggingface.co/NUTMEG-Generator/nutmeg-m2-50gev" target="_blank" rel="noopener">nutmeg-m2-50gev <span aria-hidden="true">&#8599;</span></a></li>
+            <li><a href="https://huggingface.co/NUTMEG-Generator/nutmeg-m2-microboone-tune" target="_blank" rel="noopener">nutmeg-m2-microboone-tune <span aria-hidden="true">&#8599;</span></a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h3>Project</h3>
+          <ul class="footer-links">
+            <li><a href="https://github.com/NUTMEG-Generator/nutmeg" target="_blank" rel="noopener">GitHub repository <span aria-hidden="true">&#8599;</span></a></li>
+            <li><a href="community.html#citation">Cite NUTMEG</a></li>
+            <li><a href="community.html#brand-kit">Brand kit and logos</a></li>
+            <li><a href="https://github.com/NUTMEG-Generator/nutmeg/blob/HEAD/LICENSE" target="_blank" rel="noopener">MIT License <span aria-hidden="true">&#8599;</span></a></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="footer-bottom">
+        <span>MIT License. Pablo Barham Alz&#225;s and the NUTMEG Contributors (2026).</span>
+        <span class="mono">nutmeg-generator v0.1.0</span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="js/site-common.js" defer></script>
+  <script src="js/community-workbench.js" defer></script>
+</body>
+</html>
