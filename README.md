@@ -13,6 +13,7 @@
   <a href="#installation">Installation</a> ·
   <a href="#quick-start">Quick Start</a> ·
   <a href="https://huggingface.co/NUTMEG-Generator">Models (Hugging Face)</a> ·
+  <a href="https://nutmeg-generator.github.io/nutmeg/nutmeg-explorer/">Interactive Explorer</a> ·
   <a href="docs/experimental_adaptation.md">Experimental Adaptation</a> ·
   <a href="docs/cli_guide.md">CLI Guide</a> ·
   <a href="docs/cluster_guides/nersc.md">NERSC &amp; LXPLUS</a>
@@ -21,6 +22,8 @@
 **NUTMEG** is a generative deep-learning framework for simulating exclusive neutrino–nucleus and electron–nucleus interactions. Given an incoming neutrino, target nucleus, and energy, NUTMEG samples complete final-state particle lists, four-momenta, recoiling nuclear remnants, and total cross sections with **exact physical conservation** by construction — and evaluates an **exact, differentiable likelihood** $`\log p_\theta(\text{event} \mid E_\nu, \text{channel}, z')`$ for every complete event (covering both discrete particle composition and continuous four-momenta).
 
 Trained jointly across diverse Monte Carlo neutrino event generators (GENIE, NuWro, NEUT, and GiBUU), NUTMEG learns a unified, continuous physics-model representation that generates events at GPU speeds, supports exact event-level likelihood-ratio reweighting and gradient-based inference, **adapts directly to real experimental cross-section data releases**, generalizes across nuclei and beamlines, and propagates calibrated **experimental and nuclear-model uncertainties** all the way to downstream oscillation analyses.
+
+> **Interactive Explorer:** Trace real sampled events step by step—through `C`'s DP conservation mask, continuous two-body BRC kinematics, and live K91 phase-space sampling—in the **[NUTMEG Event-Flow Explorer](https://nutmeg-generator.github.io/nutmeg/nutmeg-explorer/)**.
 
 ---
 
