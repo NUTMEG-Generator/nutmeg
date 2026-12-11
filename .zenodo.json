@@ -1,0 +1,39 @@
+{
+  "title": "NUTMEG: A Neural Neutrino Event Generator with Uncertainty Quantification and Theory Constraints",
+  "upload_type": "software",
+  "version": "0.1.0",
+  "license": "MIT",
+  "access_right": "open",
+  "creators": [
+    {
+      "name": "Barham Alzás, Pablo",
+      "affiliation": "Tel Aviv University"
+    }
+  ],
+  "description": "NUTMEG is an exact-conservation, differentiable neural neutrino-nucleus event generator framework with unified experimental and physics-modeling uncertainty quantification and soft weak-scattering constraints. Release v0.1.0 accompanies the 21.5M-parameter foundation checkpoint (nutmeg-m2-50gev, 16 interaction models across 18 channels in 0.11-50 GeV), the MicroBooNE-adapted checkpoint (nutmeg-m2-microboone-tune), and pure-CPU 112-D tangent uncertainty bundles.",
+  "keywords": [
+    "neutrino physics",
+    "event generator",
+    "generative modeling",
+    "uncertainty quantification",
+    "high-energy physics",
+    "nuclear physics"
+  ],
+  "related_identifiers": [
+    {
+      "identifier": "https://github.com/NUTMEG-Generator/nutmeg",
+      "relation": "isSupplementTo",
+      "scheme": "url"
+    },
+    {
+      "identifier": "https://huggingface.co/NUTMEG-Generator/nutmeg-m2-50gev",
+      "relation": "isSupplementedBy",
+      "scheme": "url"
+    },
+    {
+      "identifier": "https://huggingface.co/NUTMEG-Generator/nutmeg-m2-microboone-tune",
+      "relation": "isSupplementedBy",
+      "scheme": "url"
+    }
+  ]
+}
