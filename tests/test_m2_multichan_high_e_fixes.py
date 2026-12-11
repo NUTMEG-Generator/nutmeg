@@ -987,3 +987,165 @@ def test_load_multichan_network_state_dict_enforces_qmax_contract_and_inductor_f
         iconf = None
     if iconf is not None and hasattr(iconf, "triton") and hasattr(iconf.triton, "mix_order_reduction"):
         assert iconf.triton.mix_order_reduction is False
+
+
+def test_unified_open_catalog_stock_argon_continuum_floor_matches_removal_support():
+    """Verify V12 stock E=9.0 GeV Ar40 continuum_min floor is restored exactly for A in [33, 40]."""
+    import torch
+
+    from nutmeg.data.full_event_cm_nuclear_support import NuclearRemovalSupport
+    from nutmeg.m2.channels import (
+        ARGON,
+        STOCK_CONTINUUM_FLOOR_E_REF_GEV,
+        build_unified_open_catalog,
+        stock_argon_continuum_floor,
+    )
+
+    ucat = build_unified_open_catalog(force_rebuild=True)
+    assert ucat["stock_continuum_floor_e_ref_gev"] == float(STOCK_CONTINUUM_FLOOR_E_REF_GEV)
+
+    ns = NuclearRemovalSupport(
+        {
+            "kind": "genie_target_rest_removal_v1",
+            "target_pdg": ARGON,
+            "projectile_pdg": 14,
+            "fermi_domain_max_GeV": 1.0,
+            "energy_max_GeV": 9.0,
+            "provenance": "unit_test",
+        }
+    )
+
+    ss = int(ucat["stock_size"])
+    orig_count = int(ucat["argon_open_count"])
+    cmin = ucat["continuum_min"].double()
+    ref = ucat["ref"].double()
+    pdg = ucat["pdg"]
+    nuc_cls = ucat["nucCls"]
+    nuc_a = ucat["nucA"]
+
+    # Ordinary role=0 Ar40 target class (pdg==ARGON, not in nucCls) must stay at 0.0.
+    ord_ar40 = ((pdg == ARGON) & ~ucat["nuc"]).nonzero(as_tuple=False).flatten()
+    if len(ord_ar40) > 0:
+        for idx in ord_ar40.tolist():
+            assert float(cmin[idx].item()) == 0.0
+    assert int(((pdg == ARGON)).nonzero(as_tuple=False).flatten()[0].item()) == 31
+    assert 31 not in set(nuc_cls.tolist())
+    assert float(cmin[31].item()) == 0.0
+
+    # All stock nuclear residual classes (0 < cid < stock_size, cid in nucCls) must match
+    # NuclearRemovalSupport.mass_floor(A.double(), 9.0) bitwise, with exactly 50 > 0 (all 33 <= A <= 40).
+    stock_mask = (nuc_cls > 0) & (nuc_cls < ss)
+    stock_cls = nuc_cls[stock_mask]
+    stock_a = nuc_a[stock_mask]
+    expected_ns = ns.mass_floor(stock_a.double(), 9.0).double()
+    expected_helper = stock_argon_continuum_floor(stock_a).double()
+
+    assert torch.equal(cmin[stock_cls], expected_ns)
+    assert torch.equal(expected_helper, expected_ns)
+
+    pos_mask = expected_ns > 0.0
+    assert int(pos_mask.sum().item()) == 50
+    assert bool(((stock_a[pos_mask] >= 33) & (stock_a[pos_mask] <= 40)).all())
+    assert bool((cmin[stock_cls[stock_a <= 32]] == 0.0).all())
+
+    # Open appended Ar40 residuals retain continuum_min == ref; light/nucleon/nu_e stay 0.0.
+    assert torch.equal(cmin[ss:orig_count], ref[ss:orig_count])
+    assert bool((cmin[orig_count:] == 0.0).all())
+
+
+def test_multichannel_tables_high_e_argon_continuum_floor_and_light_parity():
+    """Verify MultiChannelTables keeps Ar40 A in [33,40] continuum_floor above 9 GeV without altering C12/O16."""
+    import torch
+
+    from nutmeg.m2.channels import CHANNELS, build_unified_open_catalog, stock_argon_continuum_floor
+    from nutmeg.m2.composition import DEFAULT_SLOT_CAP, MultiChannelTables, configure_c_slot_cap
+    from nutmeg.m2.kinematics import ensure_m2_standalone_env
+
+    ensure_m2_standalone_env()
+    import lb67
+
+    if getattr(lb67, "S_MAX", 32) > 32:
+        configure_c_slot_cap(DEFAULT_SLOT_CAP)
+    native = lb67.tables("cpu")
+    ucat = build_unified_open_catalog()
+
+    energies = torch.tensor([0.5, 5.0, 8.9, 9.5, 14.0, 20.0, 40.0, 50.0], dtype=torch.float64)
+
+    tbl_ar = MultiChannelTables(native, ucat, *CHANNELS["nu14_Ar40"], e_lo=0.11, e_hi=50.0)
+    ss = int(ucat["stock_size"])
+    stock_heavy_mask = (tbl_ar.nucCls > 0) & (tbl_ar.nucCls < ss) & (tbl_ar.nucA >= 33) & (tbl_ar.nucA <= 40)
+    cls_heavy = tbl_ar.nucCls[stock_heavy_mask]
+    a_heavy = tbl_ar.nucA[stock_heavy_mask]
+
+    cfl_ar = tbl_ar.continuum_floor(cls_heavy[:, None], energies[None, :])
+    expected_ar = torch.maximum(
+        tbl_ar.floor(a_heavy[:, None], energies[None, :]),
+        stock_argon_continuum_floor(a_heavy)[:, None],
+    )
+    assert torch.equal(cfl_ar, expected_ar)
+
+    # Specifically check A=39 above 17.24 GeV never collapses to 0.0 and stays > 30.15 GeV.
+    a39_mask = a_heavy == 39
+    assert bool((cfl_ar[a39_mask, -3:] > 30.15).all())
+
+    # Below 8.9 GeV, tbl_ar.floor exceeds the 9.0 GeV stock floor (within 1e-5 float32/float64 target mass diff).
+    assert torch.allclose(cfl_ar[:, :3], tbl_ar.floor(a_heavy[:, None], energies[None, :3]), atol=1e-5, rtol=0.0)
+
+    # Light targets (C12, O16) remain strictly 0.0 for all stock A <= 16 residuals at 20 and 40 GeV.
+    for ch_name in ("nu14_C12", "nu-12_O16"):
+        tbl_light = MultiChannelTables(native, ucat, *CHANNELS[ch_name], e_lo=0.11, e_hi=50.0)
+        light_cls = tbl_light.nucCls[(tbl_light.nucCls > 0) & (tbl_light.nucCls < ss)]
+        cfl_light = tbl_light.continuum_floor(light_cls[:, None], torch.tensor([[20.0, 40.0]], dtype=torch.float64))
+        assert bool((cfl_light == 0.0).all()), f"Unexpected nonzero continuum_floor on {ch_name}"
+
+
+def test_unified_open_catalog_v2_disk_cache_ignores_stale_v1(tmp_path: Path, monkeypatch):
+    """Verify v2 catalog disk cache ignores stale v1 cache files and round-trips cleanly."""
+    import hashlib
+
+    import torch
+
+    import nutmeg.m2.channels as m2ch
+
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    prev_cache = m2ch._UNIFIED_CATALOG_CACHE
+    m2ch._UNIFIED_CATALOG_CACHE = None
+    try:
+        stock_cat_path = Path(m2ch.__file__).resolve().parent / "reference" / "stock_open_catalog_v1.json"
+        assert stock_cat_path.is_file()
+        sig = hashlib.sha256(stock_cat_path.read_bytes()).hexdigest()[:16]
+        cache_dir = tmp_path / "nutmeg"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+
+        # Write a poisoned stale v1 cache file with zeroed continuum_min.
+        stale_v1 = cache_dir / f"nutmeg_unified_open_catalog_v1_{sig}.pt"
+        torch.save(
+            {
+                "closure_rank": torch.zeros(1, dtype=torch.long),
+                "nue_class": 0,
+                "continuum_min": torch.zeros(10, dtype=torch.float64),
+            },
+            stale_v1,
+        )
+
+        # Rebuilding with force_rebuild=False must ignore v1 and emit v2 with 50 nonzero stock floors.
+        rebuilt = m2ch.build_unified_open_catalog(force_rebuild=False)
+        v2_path = cache_dir / f"nutmeg_unified_open_catalog_v2_{sig}.pt"
+        assert v2_path.is_file()
+        assert rebuilt["stock_continuum_floor_e_ref_gev"] == float(m2ch.STOCK_CONTINUUM_FLOOR_E_REF_GEV)
+        ss = int(rebuilt["stock_size"])
+        stock_cmin = rebuilt["continuum_min"][rebuilt["nucCls"][(rebuilt["nucCls"] > 0) & (rebuilt["nucCls"] < ss)]]
+        assert int((stock_cmin > 0.0).sum().item()) == 50
+
+        # Clearing in-memory cache and calling again loads the exact v2 cache from disk.
+        m2ch._UNIFIED_CATALOG_CACHE = None
+        loaded = m2ch.build_unified_open_catalog(force_rebuild=False)
+        assert set(loaded.keys()) == set(rebuilt.keys())
+        for k, va in rebuilt.items():
+            vb = loaded[k]
+            if torch.is_tensor(va):
+                assert torch.equal(va, vb), f"v2 disk cache tensor mismatch for {k}"
+            else:
+                assert va == vb, f"v2 disk cache metadata mismatch for {k}"
+    finally:
+        m2ch._UNIFIED_CATALOG_CACHE = prev_cache

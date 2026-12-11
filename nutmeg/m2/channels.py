@@ -25,6 +25,7 @@ ELECTRON_MASS_GEV = 0.00051099895
 
 DEFAULT_E_LO = 0.2
 DEFAULT_E_HI = 9.0
+STOCK_CONTINUUM_FLOOR_E_REF_GEV = DEFAULT_E_HI
 STREAM_A_E_LO = 0.11
 MAX_ALLOWED_E_HI = 9.0
 LEGACY_GENIE_E_HI_CAP = 8.0
@@ -430,13 +431,42 @@ def compute_closure_rank(pdg: torch.Tensor, ref: torch.Tensor, nuc: torch.Tensor
 _UNIFIED_CATALOG_CACHE: dict | None = None
 
 
+def stock_argon_continuum_floor(
+    a: torch.Tensor,
+    *,
+    energy_max: float = STOCK_CONTINUUM_FLOOR_E_REF_GEV,
+) -> torch.Tensor:
+    """Exact V12 stock Ar40 IdentityCatalog.mode_value[:, 1] continuum lower bound.
+
+    Matches ``NuclearRemovalSupport.mass_floor(A, 9.0)`` in
+    ``nutmeg/data/full_event_cm_nuclear_support.py`` to 0.0 ULP using the float64
+    Ar40 ground mass (37.21552621572881 GeV). Non-zero exclusively for ``A in [33, 40]``.
+    """
+    from ..data.ordered_cm_phase_space import lookup_remnant_ground_mass
+
+    ar40_mass = float(
+        lookup_remnant_ground_mass(
+            torch.tensor(40), torch.tensor(18), dtype=torch.float64
+        ).ground_mass_GeV
+    )
+    a_f = a.to(dtype=torch.float64)
+    e_max = float(energy_max)
+    lab_floor = (
+        ar40_mass - (40.0 - a_f) * NUCLEON_ENERGY_MAX_GEV - RECOIL_TOLERANCE_GEV
+    ).clamp_min(0.0)
+    span = ar40_mass + 2.0 * e_max - lab_floor
+    return (lab_floor.square() - span.square()).clamp_min(0.0).sqrt()
+
+
 def build_unified_open_catalog(*, force_rebuild: bool = False) -> dict:
     """Build the unified open nuclear catalog covering Ar40, C12, O16, A=1 residuals, and nu_e (12).
 
-    Preserves bitwise equality with the stock Ar40 open catalog on all indices < old_count,
-    appends all (A, Z) with A in 2..16 not already present (with target-rest floor
-    continuum_min=0), appends A=1 effective residual entries (n=2112, p=2212), and appends
-    ordinary nu_e (PDG=12) so all 4 neutrino flavors have complete CC + NC support.
+    Restores the stock V12 E = 9.0 GeV Ar40 continuum_min lower bound on the stock
+    A in [33, 40] nuclear residual classes (matching IdentityCatalog.mode_value[:, 1]),
+    preserves open Ar40 continuum_min=ref on stock_size..argon_open_count, appends all
+    (A, Z) with A in 2..16 not already present (with target-rest floor continuum_min=0),
+    appends A=1 effective residual entries (n=2112, p=2212), and appends ordinary nu_e
+    (PDG=12) so all 4 neutrino flavors have complete CC + NC support. Uses v2 disk cache.
     """
     global _UNIFIED_CATALOG_CACHE
     if _UNIFIED_CATALOG_CACHE is not None and not force_rebuild:
@@ -457,11 +487,16 @@ def build_unified_open_catalog(*, force_rebuild: bool = False) -> dict:
     if stock_cat_path.is_file():
         raw_bytes = stock_cat_path.read_bytes()
         sig = hashlib.sha256(raw_bytes).hexdigest()[:16]
-        disk_cache = _standalone_cache_dir() / f"nutmeg_unified_open_catalog_v1_{sig}.pt"
+        disk_cache = _standalone_cache_dir() / f"nutmeg_unified_open_catalog_v2_{sig}.pt"
         if not force_rebuild and disk_cache.is_file():
             try:
                 out = torch.load(disk_cache, map_location="cpu", weights_only=False)
-                if isinstance(out, dict) and "closure_rank" in out and "nue_class" in out:
+                if (
+                    isinstance(out, dict)
+                    and "closure_rank" in out
+                    and "nue_class" in out
+                    and out.get("stock_continuum_floor_e_ref_gev") == float(STOCK_CONTINUUM_FLOOR_E_REF_GEV)
+                ):
                     _UNIFIED_CATALOG_CACHE = out
                     return out
             except Exception:
@@ -491,6 +526,18 @@ def build_unified_open_catalog(*, force_rebuild: bool = False) -> dict:
     finally:
         orc.reachable_identities = original_reach
 
+    # Restore stock V12 role-2 Ar40 continuum lower bounds baked into
+    # IdentityCatalog.mode_value[:, 1] at E_max = 9.0 GeV (strictly stock nuclear
+    # residual classes in expanded.nucCls with 0 < cid < stock_size, never ordinary
+    # role-0 Ar40 idx=31). Bit-identical for E <= 9.0 GeV and all A <= 32 targets;
+    # prevents A in [33, 40] continuum floors from collapsing to 0 above 9.0 GeV.
+    stock_nuc_mask = (expanded.nucCls > 0) & (expanded.nucCls < expanded.stock_size)
+    stock_nuc_cls = expanded.nucCls[stock_nuc_mask]
+    stock_nuc_a = expanded.nucA[stock_nuc_mask]
+    expanded.continuum_min[stock_nuc_cls] = stock_argon_continuum_floor(stock_nuc_a).to(
+        dtype=expanded.continuum_min.dtype
+    )
+
     expanded.continuum_min[orig_count:] = 0.0
     expanded = append_light_remnants(expanded)
     expanded = append_nue_particle(expanded)
@@ -498,6 +545,7 @@ def build_unified_open_catalog(*, force_rebuild: bool = False) -> dict:
     out["argon_open_count"] = orig_count
     out["nue_class"] = int(len(out["pdg"]) - 1)
     out["closure_rank"] = compute_closure_rank(out["pdg"], out["ref"], out["nuc"])
+    out["stock_continuum_floor_e_ref_gev"] = float(STOCK_CONTINUUM_FLOOR_E_REF_GEV)
     if disk_cache is not None:
         try:
             tmp = disk_cache.with_suffix(f".pt.tmp{os.getpid()}")
