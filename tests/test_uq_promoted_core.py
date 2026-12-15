@@ -156,7 +156,7 @@ def test_ast_zero_matrix_inv_zero_bash_literals_zero_parents2_and_strict_dag() -
     for root in pkg_dirs:
         if not root.exists():
             continue
-        is_wheel_pkg = root.parent.name == "nutmeg"
+        is_wheel_pkg = root.parent == (REPO_ROOT / "nutmeg")
         is_uq = root.name == "uq"
         for py in sorted(root.rglob("*.py")):
             src = py.read_text(encoding="utf-8")

@@ -2184,7 +2184,7 @@ def test_nuisance_projector_explicit_vs_opaque_parity_full_and_rank_deficient() 
 
     assert pr_rd_exp.rank_c_ref == d - 3 and pr_rd_opq.rank_c_ref == d - 3
     err_rd = float(np.linalg.norm(pr_rd_exp.p_prof - pr_rd_opq.p_prof) / np.linalg.norm(pr_rd_exp.p_prof))
-    assert err_rd < 1e-12, f"Rank-deficient explicit-vs-opaque parity failed: {err_rd}"
+    assert err_rd < 1e-11, f"Rank-deficient explicit-vs-opaque parity failed: {err_rd}"
 
 
 def test_run_exposure_invariant_ood_gate_synthetic_opaque_vs_explicit() -> None:

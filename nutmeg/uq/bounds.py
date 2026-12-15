@@ -56,6 +56,7 @@ from statistics import NormalDist
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
+from scipy import linalg as sla
 
 try:
     from scipy.special import erf as _scipy_erf
@@ -1631,9 +1632,9 @@ def build_exposure_invariant_nuisance_projector(
         b_mat = (u_k.T @ j_mat) * isq[:, None]  # (r, k)
         m_mat = np.eye(k_dim, dtype=np.float64) + (b_mat.T @ b_mat)
         m_mat = 0.5 * (m_mat + m_mat.T)
-        l_chol = np.linalg.cholesky(m_mat)
+        c_fac = sla.cho_factor(m_mat, lower=True, check_finite=False)
         rhs = (b_mat.T * isq[None, :]) @ u_k.T  # (k, d)
-        k_nu = np.linalg.solve(l_chol.T, np.linalg.solve(l_chol, rhs))
+        k_nu = sla.cho_solve(c_fac, rhs, check_finite=False)
         p_prof = np.eye(d, dtype=np.float64) - (j_mat @ k_nu)
         return NuisanceProjectorResult(
             p_prof=p_prof,
@@ -1653,14 +1654,21 @@ def build_exposure_invariant_nuisance_projector(
         s_sub = (u_k.T @ cs @ u_k) * np.outer(isq, isq)
         s_sub = 0.5 * (s_sub + s_sub.T)
         ev_s, u_s = np.linalg.eigh(s_sub)
-        if float(ev_s[0]) < 0.0:
+        if ev_s.size and float(ev_s[0]) < -1e-10 * max(float(ev_s[-1]), 1.0):
             s_sub = (u_s * np.maximum(ev_s, 0.0)[None, :]) @ u_s.T
             s_sub = 0.5 * (s_sub + s_sub.T)
         m_mat = np.eye(rank_r, dtype=np.float64) + s_sub
         m_mat = 0.5 * (m_mat + m_mat.T)
-        l_chol = np.linalg.cholesky(m_mat)
+        try:
+            c_fac = sla.cho_factor(m_mat, lower=True, check_finite=False)
+        except sla.LinAlgError:
+            s_sub = (u_s * np.maximum(ev_s, 0.0)[None, :]) @ u_s.T
+            s_sub = 0.5 * (s_sub + s_sub.T)
+            m_mat = np.eye(rank_r, dtype=np.float64) + s_sub
+            m_mat = 0.5 * (m_mat + m_mat.T)
+            c_fac = sla.cho_factor(m_mat, lower=True, check_finite=False)
         rhs = isq[:, None] * u_k.T  # (r, d)
-        tmp = np.linalg.solve(l_chol.T, np.linalg.solve(l_chol, rhs))
+        tmp = sla.cho_solve(c_fac, rhs, check_finite=False)
         p_prof = np.eye(d, dtype=np.float64) - ((cs @ u_k) * isq[None, :]) @ tmp
         n_nuis_eff = int(np.sum(ev_s > 1e-12 * max(float(ev_s[-1]), 1e-30))) if ev_s.size else 0
         return NuisanceProjectorResult(

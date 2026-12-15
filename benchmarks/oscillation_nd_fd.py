@@ -557,14 +557,14 @@ def eval_experiment_flux(
                 phi_density = np.interp(e_mid, em_f, np.maximum(ph_f, 0.0), left=0.0, right=0.0)
 
     if phi_density is None and config.name == "t2k_like":
-        default_t2k = (
-            Path(__file__).resolve().parents[2]
-            / "data"
-            / "experimental"
-            / "t2k_nd280_cc0pi_stv_2018"
-            / "t2kflux_2016_nd280_plus250kA.txt"
-        )
-        if default_t2k.exists():
+        data_env = os.environ.get("NUTMEG_DATA_DIR")
+        t2k_rel = Path("t2k_nd280_cc0pi_stv_2018") / "t2kflux_2016_nd280_plus250kA.txt"
+        cand_paths: List[Path] = []
+        if data_env:
+            cand_paths.append(Path(data_env) / t2k_rel)
+        cand_paths.append(Path(__file__).resolve().parents[1] / "data" / "experimental" / t2k_rel)
+        default_t2k = next((p for p in cand_paths if p.exists()), None)
+        if default_t2k is not None:
             em_f, ph_f = _load_t2k_flux_txt(default_t2k)
             phi_density = np.interp(e_mid, em_f, ph_f, left=0.0, right=0.0)
 
