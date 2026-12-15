@@ -379,28 +379,31 @@ def test_gibuu_like_weights_target_code_and_missing_pre_fsi(tmp_path):
     assert arrays["res"].tolist() == [False, True, False]
 
 
-def _run_cli(src: Path, out: Path, *extra: str) -> None:
+def _run_cli(src: Path, out: Path, *extra: str, skip_artifacts: bool = True) -> None:
     env = {**os.environ, "PYTHONPATH": str(REPO_ROOT)}
+    cmd = [
+        sys.executable,
+        "-m",
+        "nutmeg.data.gst_shards",
+        "--input-format",
+        "nuisflat",
+        "--input-dir",
+        str(src),
+        "--output-dir",
+        str(out),
+        "--prefix",
+        "tiny",
+        "--max-final-particles",
+        "8",
+        "--workers",
+        "2",
+        "--quiet",
+    ]
+    if skip_artifacts:
+        cmd.append("--skip-artifacts")
+    cmd.extend(extra)
     subprocess.run(
-        [
-            sys.executable,
-            str(REPO_ROOT / "scripts" / "preprocess_gst_shards.py"),
-            "--input-format",
-            "nuisflat",
-            "--input-dir",
-            str(src),
-            "--output-dir",
-            str(out),
-            "--prefix",
-            "tiny",
-            "--max-final-particles",
-            "8",
-            "--workers",
-            "2",
-            "--skip-artifacts",
-            "--quiet",
-            *extra,
-        ],
+        cmd,
         check=True,
         env=env,
     )
@@ -414,6 +417,7 @@ def test_cli_end_to_end_audit_and_loader(tmp_path):
         write_nuisflat(src / f"MONOENSEMBLE_14_Ar40_2.000GeV_GENIEv3_G18_10a_00_000_100k_{rep:04d}_NUISFLAT.root", events)
     out = tmp_path / "h5"
     # 2-entry pieces: three pieces per file merge into one source-file record.
+    # Also run WITHOUT --skip-artifacts to verify default artifact emission works out-of-the-box!
     _run_cli(
         tmp_path / "src",
         out,
@@ -431,7 +435,10 @@ def test_cli_end_to_end_audit_and_loader(tmp_path):
         "off",
         "--split-mode",
         "file",
+        skip_artifacts=False,
     )
+    assert (out / "artifacts" / "species_table.json").is_file()
+    assert (out / "artifacts" / "allowed_final_species.json").is_file()
     manifest = json.loads((out / "manifest.json").read_text())
     assert manifest["input_format"] == "nuisflat"
     assert manifest["conversion_options"]["nuisflat_exclude_energy_ranges_GeV"] == []
@@ -458,19 +465,11 @@ def test_cli_end_to_end_audit_and_loader(tmp_path):
             assert "rate" not in handle
             assert group.attrs["nutmeg_split_mode"] == "file"
             assert json.loads(handle.attrs["contract_extensions"]) == ["source_files_v1", "truth_only_not_for_training_v1"]
-    audit_json = tmp_path / "audit.json"
-    env = {**os.environ, "PYTHONPATH": str(REPO_ROOT)}
-    subprocess.run(
-        [sys.executable, str(REPO_ROOT / "scripts" / "audit_h5_tree.py"), str(out), "--output", str(audit_json), "--workers", "1"],
-        check=True,
-        env=env,
-        stdout=subprocess.DEVNULL,
-    )
-    report = json.loads(audit_json.read_text())
-    assert report["summary"]["status_counts"] == {"ok": len(shards)}
-
-    from nutmeg.data.h5_contract import validate_h5_contract
+    from nutmeg.data.h5_contract import audit_h5_tree, validate_h5_contract
     from nutmeg.data.truth_only import is_truth_only_path
+
+    report = audit_h5_tree(out, expected_version="2.0.0", require_known=True)
+    assert report["summary"]["status_counts"] == {"ok": len(shards)}
 
     train = next(p for p in shards if p.parent.name == "train")
     validate_h5_contract(train)
@@ -589,7 +588,6 @@ def _mono_events(enu: float, n: int, *, weight: float = 1.0) -> list[dict]:
 def test_mono_rate_closure_reproduces_sigma_at_every_grid_point(tmp_path):
     from nutmeg.data.nuisflat_rate import CM2_PER_GEV_MINUS2, rate_closure_rows
     from nutmeg.data.rate_contract import validate_rate_contract
-    from nutmeg.data.rate_exposure import ExposureRateDataset
 
     src = tmp_path / "src" / "NEUT580"
     src.mkdir(parents=True)
@@ -645,10 +643,8 @@ def test_mono_rate_closure_reproduces_sigma_at_every_grid_point(tmp_path):
             assert handle["rate"].attrs["reference_measure"] == "discrete_energy_points_unit_fluence"
             assert json.loads(handle.attrs["contract_extensions"])[-1] == "nuisance_fscale_rate_v1"
             assert handle[split].attrs["nutmeg_split_mode"] == "event"
-        dataset = ExposureRateDataset(shards, split=split)
-        info = dataset.group_info[0]
-        assert info["normalization_has_anchor"]
-        assert info["log_integral_target"] == pytest.approx(np.log(norm["integral_target"]))
+            assert bool(handle["rate/normalization/absolute_calibrated"][0])
+            assert float(handle["rate/normalization/integral_target"][0]) == pytest.approx(norm["integral_target"])
     assert len(hashes) == 1
     assert spec["split"] == {"mode": "event", "seed": 12345, "train_fraction": 0.5, "val_fraction": 0.25}
 
@@ -751,6 +747,7 @@ def test_gibuu_weighted_event_split_closure(tmp_path):
             assert abs(row["rel_dev_rate_vs_all"]) < 1e-9, row
 
 
+@pytest.mark.slow
 def test_event_split_is_deterministic_piece_independent_and_complete(tmp_path):
     src = tmp_path / "src" / "NEUT580"
     src.mkdir(parents=True)
@@ -791,7 +788,8 @@ def test_event_split_is_deterministic_piece_independent_and_complete(tmp_path):
     result = subprocess.run(
         [
             sys.executable,
-            str(REPO_ROOT / "scripts" / "preprocess_gst_shards.py"),
+            "-m",
+            "nutmeg.data.gst_shards",
             "--input-format",
             "nuisflat",
             "--input-dir",

@@ -1,20 +1,14 @@
 """Unit tests for continuous flux-window disjointification and weighted-world truth loading."""
 from __future__ import annotations
 
-import importlib.util
-from pathlib import Path
-
 import numpy as np
 import torch
 
+from nutmeg.evaluation import m2_full_matrix as _val_mod
+
 
 def _load_val_module():
-    path = Path(__file__).resolve().parents[1] / "scripts" / "validate_m2_multichan_full_matrix.py"
-    spec = importlib.util.spec_from_file_location("validate_m2_multichan_full_matrix", path)
-    assert spec is not None and spec.loader is not None
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+    return _val_mod
 
 
 def test_disjointify_flux_windows_overlaps_and_idempotence():

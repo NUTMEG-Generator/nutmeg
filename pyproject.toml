@@ -11,7 +11,7 @@ license = { text = "MIT" }
 authors = [
   { name = "Pablo Barham Alzás" },
 ]
-requires-python = ">=3.11,<3.13"
+requires-python = ">=3.11,<3.14"
 keywords = [
   "neutrino-physics",
   "event-generator",
@@ -28,31 +28,49 @@ classifiers = [
   "Operating System :: POSIX :: Linux",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
   "Topic :: Scientific/Engineering :: Physics",
+  "Typing :: Typed",
 ]
 dependencies = [
-  "torch>=2.2",
+  "torch>=2.3",
   "numpy>=1.24",
   "scipy>=1.10",
   "h5py>=3.9",
   "PyYAML>=6.0",
-  "matplotlib>=3.7",
-  "scikit-learn>=1.3",
-  "uproot>=5.0",
-  "awkward>=2.0",
-  "tensorboard>=2.14",
   "huggingface-hub>=0.25",
 ]
 
 [project.optional-dependencies]
-dev = [
-  "particle>=0.26",
-  "pytest>=8.0",
-  "ruff>=0.6",
+root = [
+  "uproot>=5.0",
+  "awkward>=2.0",
+]
+plot = [
+  "matplotlib>=3.7",
+]
+train = [
+  "tensorboard>=2.14",
+]
+parquet = [
+  "pandas>=2.0",
+  "pyarrow>=14.0",
+]
+jit = [
+  "numba>=0.59",
 ]
 notebook = [
   "jupyterlab>=4.0",
   "ipywidgets>=8.0",
+]
+all = [
+  "nutmeg-generator[root,plot,train,parquet,jit]",
+]
+dev = [
+  "nutmeg-generator[root,plot,train]",
+  "pytest>=8.0",
+  "ruff>=0.8",
+  "pyright>=1.1.390",
 ]
 
 [project.urls]
@@ -87,13 +105,13 @@ testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "-q"
 markers = [
-  "slow: end-to-end / training / physics tests; deselect with -m 'not slow'",
+  "slow: end-to-end / training / physics tests (>2s); deselect with -m 'not slow'",
 ]
 
 [tool.ruff]
 line-length = 100
 target-version = "py311"
-extend-exclude = ["nutmeg/_runtime", "private"]
+extend-exclude = ["data/experimental"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I"]
@@ -101,20 +119,40 @@ ignore = ["E501", "E702", "E731", "E741"]
 
 [tool.ruff.lint.per-file-ignores]
 "__init__.py" = ["F401", "E402"]
-"nutmeg/uq/fast_evgen93.py" = ["E402"]
-"nutmeg/uq/fast_gen93.py" = ["E402"]
-"scripts/run_uq_jvp_release_pipeline.py" = ["E402"]
 "tests/test_uq_fast_defaults.py" = ["E402"]
+
+[tool.pyright]
+pythonVersion = "3.11"
+include = [
+  "nutmeg/__init__.py",
+  "nutmeg/api.py",
+  "nutmeg/configs",
+  "nutmeg/cli",
+]
+typeCheckingMode = "basic"
+reportMissingImports = "warning"
+reportMissingModuleSource = "none"
 
 [tool.setuptools.packages.find]
 include = ["nutmeg*"]
 
 [tool.setuptools.package-data]
 nutmeg = [
-  "data/reference/ame2020/*.json",
-  "data/reference/particle_registry_v2.json",
-  "data/reference/h5_contracts/*/*.yaml",
-  "m2/reference/*.json",
-  "_runtime/open_remnant91/*.csv",
-  "_runtime/zp/*.json",
+  "py.typed",
+  "configs/*.json",
+  "physics/data/*",
+  "experiments/data/*",
+  "adapt/data/*",
+  "data/reference/*",
+  "data/reference/**/*",
+  "m2/**/*.json",
+  "m2/**/*.csv",
+  "m2/**/*.npz",
+  "uq/**/*.json",
+  "uq/**/*.npz",
+  "**/*.csv",
+  "**/*.json",
+  "**/*.yaml",
+  "**/*.yml",
+  "**/*.npz",
 ]

@@ -1,15 +1,32 @@
 # Installation & Run Guide (macOS and Linux)
 
-This guide covers installing **NUTMEG** on macOS (Apple Silicon / Intel) and Linux (CPU or NVIDIA CUDA GPUs), verifying the installation offline, downloading checkpoints from Hugging Face Hub, sampling events, converting generator ROOT files to HDF5, and launching training.
+This guide covers installing **NUTMEG** on macOS (Apple Silicon / Intel) and Linux (CPU or NVIDIA CUDA GPUs), choosing optional dependency extras, verifying the installation offline, downloading checkpoints from Hugging Face Hub, sampling events, converting generator ROOT files to HDF5, and launching training.
 
 ---
 
 ## Requirements
 
 - **OS:** macOS 13+ (Apple Silicon M-series or Intel) or Linux (x86_64 / aarch64)
-- **Python:** 3.11 or 3.12 (`>=3.11,<3.13`)
-- **PyTorch:** `>=2.2`
-- **Disk:** ~1.5 GB for the Python environment; ~100–300 MB per M2 model checkpoint
+- **Python:** 3.11, 3.12, or 3.13 (`>=3.11,<3.14`)
+- **PyTorch:** `>=2.3`
+- **Disk:** ~1.0–1.5 GB for the Python environment; ~100–300 MB per M2 model checkpoint
+
+---
+
+## Optional Dependency Extras
+
+NUTMEG's core package (`pip install .`) keeps runtime dependencies lean (`torch`, `numpy`, `scipy`, `h5py`, `PyYAML`, `huggingface-hub`) so inference, HDF5 writing, exact likelihood evaluation, and bundled experimental adaptation work out of the box without ROOT or plotting libraries:
+
+| Extra | Installed Packages | When to Install |
+| :--- | :--- | :--- |
+| *(core)* | `torch`, `numpy`, `scipy`, `h5py`, `PyYAML`, `huggingface-hub` | Event sampling, `.h5`/`.npz` I/O, `log_prob`, `cross_section`, bundled `nutmeg adapt` |
+| `[root]` | `uproot`, `awkward` | Converting GENIE GST / NUISANCE flat `.root` files or reading external ROOT data releases |
+| `[plot]` | `matplotlib` | Running `nutmeg validate` (`master_plots.pdf`) or plotting scripts |
+| `[train]` | `tensorboard` | Live TensorBoard scalar logging during `nutmeg train` |
+| `[parquet]` | `pandas`, `pyarrow` | Mock-experiment Parquet export (`nutmeg.mockexp`) |
+| `[jit]` | `numba` | Accelerated CPU sidecar parsing helpers |
+| `[all]` | `[root,plot,train,parquet,jit]` | Full research & cluster production workstation |
+| `[dev]` | `[root,plot,train]` + `pytest`, `ruff`, `pyright` | Contributors, linting, type checking, and unit tests |
 
 ---
 
@@ -25,7 +42,7 @@ git clone https://github.com/NUTMEG-Generator/nutmeg.git
 cd nutmeg
 uv venv --python 3.12
 source .venv/bin/activate
-uv pip install -e ".[dev]"
+uv pip install -e ".[all,dev]"
 ```
 
 ### Option B: standard `venv` + `pip`
@@ -36,7 +53,7 @@ cd nutmeg
 python3.12 -m venv .venv
 source .venv/bin/activate
 pip install --upgrade pip
-pip install -e ".[dev]"
+pip install -e ".[all]"
 ```
 
 > **Apple Silicon (MPS) note:** PyTorch MPS does not support `float64`, whereas NUTMEG's exact-closure kinematics uses `float64` for machine-precision four-momentum conservation ($\sim 10^{-14}\text{ GeV}$). Therefore `nutmeg sample --device auto` automatically selects `cpu` on macOS (exact and fast for thousands of events) and `cuda` on NVIDIA GPU systems.
@@ -52,7 +69,7 @@ git clone https://github.com/NUTMEG-Generator/nutmeg.git
 cd nutmeg
 uv venv --python 3.12
 source .venv/bin/activate
-uv pip install -e ".[dev]"
+uv pip install -e ".[all,dev]"
 ```
 
 ### Linux with NVIDIA GPU (CUDA 12.x / A100 / H100 / L40S)
@@ -65,14 +82,13 @@ cd nutmeg
 uv venv --python 3.12
 source .venv/bin/activate
 uv pip install torch --index-url https://download.pytorch.org/whl/cu124
-uv pip install -e ".[dev]"
+uv pip install -e ".[all,dev]"
 ```
 
 Verify CUDA visibility and architecture compatibility:
 
 ```bash
-nutmeg info
-python scripts/check_cuda_runtime.py
+nutmeg info --check-cuda
 ```
 
 For HPC clusters, see the dedicated community templates:
@@ -94,12 +110,9 @@ uv run nutmeg info
 
 # 3) Or add nutmeg permanently to your PATH (works from any directory)
 uv tool install --python 3.12 -e .
-# Alternatively, append .venv/bin to ~/.zshrc (macOS) or ~/.bashrc (Linux):
-echo "export PATH=\"$PWD/.venv/bin:\$PATH\"" >> ~/.zshrc
-source ~/.zshrc
 ```
 
-Confirm the CLI, standalone kernel runtime, and unit tests work before downloading any models:
+Confirm the CLI, standalone runtime, and unit tests work before downloading any models:
 
 ```bash
 # Inspect environment and supported channels
@@ -108,7 +121,7 @@ nutmeg info
 # Run the self-contained synthetic M2 + Born theory + UQ smoke test (~3s on CPU)
 python examples/smoke_synthetic_m2.py
 
-# Run the unit test suite
+# Run the fast unit test suite
 pytest -m "not slow"
 ```
 
@@ -121,18 +134,11 @@ Pretrained NUTMEG models are hosted under **[https://huggingface.co/NUTMEG-Gener
 ### Download a model explicitly
 
 ```bash
-# Inspect published and upcoming models
+# Inspect official v0.1 releases
 nutmeg models
 
 # Download a full model snapshot (weights + worlds.json + model card)
 nutmeg download NUTMEG-Generator/nutmeg-m2-50gev --local-dir ./models/nutmeg-m2-50gev --sha256
-```
-
-If you need access to a gated or private prerelease repository, authenticate once via `huggingface-hub`:
-
-```bash
-export HF_TOKEN=hf_...
-# or: python -c "from huggingface_hub import login; login()"
 ```
 
 ### Sample events from the CLI
@@ -156,15 +162,15 @@ nutmeg sample \
   --out ./samples/antinumu_c12_1p5gev.npz
 ```
 
-### Sample events from Python
+### Sample & score events from Python
 
-See [`examples/quickstart_sample.py`](../examples/quickstart_sample.py) for a complete runnable script that downloads a checkpoint, draws events, verifies exact four-momentum conservation, and computes kinematic observables.
+See [`examples/quickstart_sample.py`](../examples/quickstart_sample.py) for a complete runnable script using `nutmeg.load`, `nutmeg.sample`, `nutmeg.log_prob`, and `nutmeg.cross_section`.
 
 ---
 
 ## 5. Convert GENIE / NuWro / NEUT / GiBUU Data to v2 HDF5
 
-NUTMEG reads standardized v2 HDF5 event shards (`gst_event_shard` v2.0.0):
+Install the `[root]` extra (`uv pip install -e ".[root]"`), then convert ROOT trees into standardized v2 HDF5 event shards (`gst_event_shard` v2.0.0):
 
 ```bash
 # Convert GENIE GST ROOT files (*.gst.root)
@@ -187,7 +193,7 @@ nutmeg convert-nuisflat \
 nutmeg h5-contract ./h5_v2/genie_ar40/train/genie_g18_10a_ar40_train_0000.h5
 ```
 
-See [`docs/cli_guide.md`](cli_guide.md) and [`examples/convert_generators_to_h5.sh`](../examples/convert_generators_to_h5.sh) for all conversion options (including energy-window filters, train/val/test split control, and cross-section rate metadata).
+See [`docs/cli_guide.md`](cli_guide.md) and [`examples/convert_generators_to_h5.sh`](../examples/convert_generators_to_h5.sh) for all conversion options.
 
 ---
 
@@ -201,7 +207,7 @@ nutmeg train \
   --data-dir /path/to/m2_shards \
   --run-dir ./runs/my_m2_run \
   --k-backbone base \
-  --updates 100000 \
+  --updates 80000 \
   --global-batch 4096 \
   --microbatch 1024 \
   --theory-penalty-mode t1
@@ -212,14 +218,14 @@ torchrun --standalone --nproc_per_node=4 \
   --data-dir /path/to/m2_shards \
   --run-dir ./runs/my_m2_run \
   --k-backbone base \
-  --updates 100000 \
+  --updates 80000 \
   --global-batch 8192 \
   --microbatch 1024 \
   --theory-penalty-mode t1
 
 # Physics validation (writes master_plots.pdf, plot_data/manifest.csv, summary.json)
 nutmeg validate \
-  --checkpoint ./runs/my_m2_run/checkpoints/step_0100000.pt \
+  --model ./runs/my_m2_run/checkpoints/step_0080000.pt \
   --data-dir /path/to/m2_shards \
-  --out-dir ./validation/step_0100000
+  --out-dir ./validation/step_0080000
 ```

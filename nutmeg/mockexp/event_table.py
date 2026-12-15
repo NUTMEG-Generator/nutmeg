@@ -10,20 +10,15 @@ from typing import Any, Mapping, Sequence
 import numpy as np
 
 from nutmeg.data.h5_contract import read_h5_contract
-from nutmeg.data.nuclear_pdg import ion_pdg_code_to_AZ
+from nutmeg.physics.nuclear import (
+    ELEMENT_SYMBOLS,
+    ion_pdg_array_to_AZ,
+)
+from nutmeg.physics.registry import p4_from_pdg_p3_numpy
 
-from .pdg import particle_mass_gev
 from .schema import InputSampleSpec
 
-ELEMENT_SYMBOL = {
-    1: "H",
-    6: "C",
-    8: "O",
-    18: "Ar",
-    26: "Fe",
-    82: "Pb",
-}
-
+ELEMENT_SYMBOL = ELEMENT_SYMBOLS
 SUPPORTED_GST_EVENT_SHARD_MAJOR_VERSIONS = frozenset({"1", "2"})
 
 
@@ -61,11 +56,11 @@ def compute_content_hash(path: str | Path | None) -> str | None:
     return f"sha256:{digest.hexdigest()}"
 
 
-def load_input_sample(spec: InputSampleSpec) -> EventData:
+def load_input_sample(spec: InputSampleSpec, *, verify_hash: bool | None = None) -> EventData:
     if spec.h5_path is not None:
-        return load_h5_event_shard(spec)
+        return load_h5_event_shard(spec, verify_hash=verify_hash)
     if spec.events_path is not None and spec.particles_path is not None:
-        return load_event_particle_tables(spec)
+        return load_event_particle_tables(spec, verify_hash=verify_hash)
     raise ValueError("input sample must provide either h5_path or events_path plus particles_path")
 
 
@@ -75,7 +70,7 @@ def combine_event_data(samples: Sequence[EventData]) -> EventData:
     if len(samples) == 1:
         return samples[0]
 
-    event_keys = sorted(set().union(*(sample.events.keys() for sample in samples)))
+    event_keys = sorted(set().union(*(sample.events.keys() for sample in samples)) | {"source_index"})
     particle_keys = sorted(set().union(*(sample.particles.keys() for sample in samples)))
     events: dict[str, list[np.ndarray]] = {key: [] for key in event_keys}
     particles: dict[str, list[np.ndarray]] = {key: [] for key in particle_keys}
@@ -83,9 +78,19 @@ def combine_event_data(samples: Sequence[EventData]) -> EventData:
     event_offset = 0
     for sample in samples:
         n = sample.n_events
-        metadata.extend(sample.source_metadata)
+        source_offset = len(metadata)
+        if sample.source_metadata:
+            metadata.extend(sample.source_metadata)
+        else:
+            metadata.append({})
         for key in event_keys:
-            if key in sample.events:
+            if key == "source_index":
+                raw_idx = sample.events.get("source_index")
+                if raw_idx is None:
+                    value = np.full(n, source_offset, dtype=np.int32)
+                else:
+                    value = np.asarray(raw_idx, dtype=np.int32) + source_offset
+            elif key in sample.events:
                 value = np.asarray(sample.events[key])
             else:
                 value = _missing_event_column(key, n)
@@ -109,9 +114,10 @@ def combine_event_data(samples: Sequence[EventData]) -> EventData:
     )
 
 
-def load_h5_event_shard(spec: InputSampleSpec) -> EventData:
+def load_h5_event_shard(spec: InputSampleSpec, *, verify_hash: bool | None = None) -> EventData:
     import h5py
 
+    do_hash = spec.verify_hash if verify_hash is None else bool(verify_hash)
     path = Path(spec.h5_path or "").expanduser()
     info = read_h5_contract(path, split=spec.h5_split)
     _check_supported_h5_contract(info, allow_legacy=spec.allow_legacy_h5)
@@ -133,25 +139,27 @@ def load_h5_event_shard(spec: InputSampleSpec) -> EventData:
             else np.ones(initial_pdg.shape, dtype=np.bool_)
         )
         initial_p4 = (
-            np.asarray(group["initial_p4"][:], dtype=np.float64)
+            np.asarray(group["initial_p4"][:], dtype=np.float32)
             if "initial_p4" in group
-            else np.zeros((*initial_pdg.shape, 4), dtype=np.float64)
+            else np.zeros((*initial_pdg.shape, 4), dtype=np.float32)
         )
         projectile_slot, target_slot = _infer_initial_slots(initial_pdg, initial_mask)
-        projectile_pdg = initial_pdg[np.arange(n_events), projectile_slot]
-        target_pdg = initial_pdg[np.arange(n_events), target_slot]
-        projectile_p4 = initial_p4[np.arange(n_events), projectile_slot]
+        row_arange = np.arange(n_events, dtype=np.int64)
+        projectile_pdg = initial_pdg[row_arange, projectile_slot]
+        target_pdg = initial_pdg[row_arange, target_slot]
+        projectile_p4 = initial_p4[row_arange, projectile_slot]
 
-        target_A = np.zeros(n_events, dtype=np.int64)
-        target_Z = np.zeros(n_events, dtype=np.int64)
-        target_label = np.empty(n_events, dtype=object)
-        for i, pdg in enumerate(target_pdg.tolist()):
-            az = ion_pdg_code_to_AZ(int(pdg))
-            if az is None:
-                target_label[i] = spec.target_label or str(int(pdg))
-            else:
-                target_A[i], target_Z[i] = az
-                target_label[i] = spec.target_label or target_label_from_AZ(target_A[i], target_Z[i])
+        is_ion, signed_A, signed_Z = ion_pdg_array_to_AZ(target_pdg)
+        target_A = np.where(
+            is_ion,
+            np.abs(signed_A),
+            np.where(np.isin(target_pdg, (2212, 2112)), 1, 0),
+        ).astype(np.int64)
+        target_Z = np.where(
+            is_ion,
+            np.abs(signed_Z),
+            np.where(target_pdg == 2212, 1, 0),
+        ).astype(np.int64)
 
         event_weight = np.ones(n_events, dtype=np.float64)
         event_weight_source = "unit"
@@ -165,7 +173,9 @@ def load_h5_event_shard(spec: InputSampleSpec) -> EventData:
                 event_weight = np.asarray(group[requested_weight_dataset][:], dtype=np.float64).reshape(n_events)
                 event_weight_source = requested_weight_dataset
             else:
-                raise ValueError(f"{path} split {split_name!r} has no event weight dataset {requested_weight_dataset!r}")
+                raise ValueError(
+                    f"{path} split {split_name!r} has no event weight dataset {requested_weight_dataset!r}"
+                )
         if metadata_group is not None:
             if not requested_weight_dataset and "wght" in metadata_group:
                 event_weight = np.asarray(metadata_group["wght"][:], dtype=np.float64).reshape(n_events)
@@ -191,31 +201,27 @@ def load_h5_event_shard(spec: InputSampleSpec) -> EventData:
         final_pdg = np.asarray(group["final_pdg"][:], dtype=np.int64)
         final_mask = np.asarray(group["final_mask"][:], dtype=np.bool_)
         if "final_p4" in group:
-            final_p4 = np.asarray(group["final_p4"][:], dtype=np.float64)
+            final_p4 = np.asarray(group["final_p4"][:], dtype=np.float32)
         else:
-            final_p3 = np.asarray(group["final_p3"][:], dtype=np.float64)
+            final_p3 = np.asarray(group["final_p3"][:], dtype=np.float32)
             final_p4 = _p4_from_p3(final_pdg, final_p3)
         particles = _flatten_final_particles(final_pdg, final_p4, final_mask)
 
-        events = {
-            "event_index": np.arange(n_events, dtype=np.int64),
-            "event_id": np.arange(n_events, dtype=np.int64),
-            "sample_id": np.asarray([spec.sample_id] * n_events, dtype=object),
+        events: dict[str, np.ndarray] = {
+            "event_index": row_arange,
+            "event_id": row_arange.copy(),
+            "source_index": np.zeros(n_events, dtype=np.int32),
             "projectile_pdg": projectile_pdg.astype(np.int64, copy=False),
-            "projectile_energy": projectile_p4[:, 0].astype(np.float64, copy=False),
-            "projectile_E": projectile_p4[:, 0].astype(np.float64, copy=False),
-            "projectile_px": projectile_p4[:, 1].astype(np.float64, copy=False),
-            "projectile_py": projectile_p4[:, 2].astype(np.float64, copy=False),
-            "projectile_pz": projectile_p4[:, 3].astype(np.float64, copy=False),
+            "projectile_energy": projectile_p4[:, 0].astype(np.float32, copy=False),
+            "projectile_E": projectile_p4[:, 0].astype(np.float32, copy=False),
+            "projectile_px": projectile_p4[:, 1].astype(np.float32, copy=False),
+            "projectile_py": projectile_p4[:, 2].astype(np.float32, copy=False),
+            "projectile_pz": projectile_p4[:, 3].astype(np.float32, copy=False),
             "target_pdg": target_pdg.astype(np.int64, copy=False),
             "target_A": target_A,
             "target_Z": target_Z,
-            "target_label": target_label,
             "event_weight": event_weight,
             "total_xsec_weight": total_xsec_weight,
-            "flux_id": np.asarray([spec.flux_id or "unspecified_flux"] * n_events, dtype=object),
-            "generator": np.asarray([spec.generator or "unknown"] * n_events, dtype=object),
-            "generator_tune": np.asarray([spec.generator_tune or "unknown"] * n_events, dtype=object),
         }
         for key in (
             "remnant_present",
@@ -224,10 +230,13 @@ def load_h5_event_shard(spec: InputSampleSpec) -> EventData:
             "remnant_N",
             "remnant_ground_mass",
             "remnant_p3",
+            "remnant_p4",
             "remnant_excitation",
         ):
             if key in group:
                 events[key] = np.asarray(group[key][:])
+        if "remnant_p3" not in events and "remnant_p4" in events:
+            events["remnant_p3"] = np.asarray(events["remnant_p4"][:, 1:4], dtype=np.float32)
         if "source_event_index" in group:
             source_event_index = np.asarray(group["source_event_index"][:], dtype=np.int64).reshape(n_events)
             events["source_event_index"] = source_event_index
@@ -250,16 +259,18 @@ def load_h5_event_shard(spec: InputSampleSpec) -> EventData:
         "sample_id": spec.sample_id,
         "generator": spec.generator,
         "generator_tune": spec.generator_tune,
-            "input_h5_file": str(path),
-            "input_h5_split": split_name,
-            "event_weight_source": event_weight_source,
-            "event_weight_sum": float(np.sum(event_weight)),
-            "event_weight_nonunit_count": int(np.count_nonzero(~np.isclose(event_weight, 1.0))),
-            "sampled_projectile_energy_rate_valid": sampled_projectile_energy_rate_valid,
-            "generated_source_row_rate_fields": bool(generated_source_row_rate_fields),
-            "content_hash": compute_content_hash(path),
-            "h5_contract": info.to_dict(),
-        }
+        "flux_id": spec.flux_id or "unspecified_flux",
+        "target_label_override": spec.target_label,
+        "input_h5_file": str(path),
+        "input_h5_split": split_name,
+        "event_weight_source": event_weight_source,
+        "event_weight_sum": float(np.sum(event_weight)),
+        "event_weight_nonunit_count": int(np.count_nonzero(~np.isclose(event_weight, 1.0))),
+        "sampled_projectile_energy_rate_valid": sampled_projectile_energy_rate_valid,
+        "generated_source_row_rate_fields": bool(generated_source_row_rate_fields),
+        "content_hash": compute_content_hash(path) if do_hash else None,
+        "h5_contract": {k: v for k, v in info.to_dict().items() if k != "root_attrs"},
+    }
     return EventData(events=events, particles=particles, source_metadata=[source])
 
 
@@ -281,7 +292,8 @@ def _check_supported_h5_contract(info: Any, *, allow_legacy: bool) -> None:
         )
 
 
-def load_event_particle_tables(spec: InputSampleSpec) -> EventData:
+def load_event_particle_tables(spec: InputSampleSpec, *, verify_hash: bool | None = None) -> EventData:
+    do_hash = spec.verify_hash if verify_hash is None else bool(verify_hash)
     events = _load_table(Path(spec.events_path or ""))
     particles = _load_table(Path(spec.particles_path or ""))
     required_events = {"event_id", "projectile_pdg", "projectile_energy", "target_A", "target_Z", "target_label"}
@@ -296,33 +308,27 @@ def load_event_particle_tables(spec: InputSampleSpec) -> EventData:
     events = {key: np.asarray(value) for key, value in events.items()}
     particles = {key: np.asarray(value) for key, value in particles.items()}
     events.setdefault("event_index", np.arange(n_events, dtype=np.int64))
-    events.setdefault("sample_id", np.asarray([spec.sample_id] * n_events, dtype=object))
+    events.setdefault("source_index", np.zeros(n_events, dtype=np.int32))
     events.setdefault("event_weight", np.ones(n_events, dtype=np.float64))
     events.setdefault("total_xsec_weight", np.full(n_events, np.nan, dtype=np.float64))
-    events.setdefault("flux_id", np.asarray([spec.flux_id or "unspecified_flux"] * n_events, dtype=object))
-    events.setdefault("generator", np.asarray([spec.generator or "unknown"] * n_events, dtype=object))
-    events.setdefault("generator_tune", np.asarray([spec.generator_tune or "unknown"] * n_events, dtype=object))
-    events.setdefault("projectile_E", np.asarray(events["projectile_energy"], dtype=np.float64))
-    events.setdefault("projectile_px", np.zeros(n_events, dtype=np.float64))
-    events.setdefault("projectile_py", np.zeros(n_events, dtype=np.float64))
-    events.setdefault("projectile_pz", np.asarray(events["projectile_energy"], dtype=np.float64))
+    events.setdefault("projectile_E", np.asarray(events["projectile_energy"], dtype=np.float32))
+    events.setdefault("projectile_px", np.zeros(n_events, dtype=np.float32))
+    events.setdefault("projectile_py", np.zeros(n_events, dtype=np.float32))
+    events.setdefault("projectile_pz", np.asarray(events["projectile_energy"], dtype=np.float32))
     particles = _ensure_particle_event_index(events, particles)
     source = {
         "sample_id": spec.sample_id,
         "generator": spec.generator,
         "generator_tune": spec.generator_tune,
+        "flux_id": spec.flux_id or "unspecified_flux",
+        "target_label_override": spec.target_label,
         "input_event_file": str(spec.events_path),
         "input_particle_file": str(spec.particles_path),
-        "event_content_hash": compute_content_hash(spec.events_path),
-        "particle_content_hash": compute_content_hash(spec.particles_path),
+        "event_content_hash": compute_content_hash(spec.events_path) if do_hash else None,
+        "particle_content_hash": compute_content_hash(spec.particles_path) if do_hash else None,
         "h5_contract": None,
     }
     return EventData(events=events, particles=particles, source_metadata=[source])
-
-
-def target_label_from_AZ(A: int, Z: int) -> str:
-    symbol = ELEMENT_SYMBOL.get(int(Z), f"Z{int(Z)}")
-    return f"{symbol}{int(A)}"
 
 
 def _split_group_names(handle: Any) -> list[str]:
@@ -341,42 +347,49 @@ def _require_group_datasets(group: Any, keys: Sequence[str]) -> None:
 
 
 def _infer_initial_slots(initial_pdg: np.ndarray, initial_mask: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Vectorized slot inference for ``(projectile_slot, target_slot)`` without Python row loops."""
     n_events, n_slots = initial_pdg.shape
-    projectile = np.zeros(n_events, dtype=np.int64)
-    target = np.zeros(n_events, dtype=np.int64)
-    for i in range(n_events):
-        valid = [slot for slot in range(n_slots) if bool(initial_mask[i, slot])]
-        ion_slots = [slot for slot in valid if ion_pdg_code_to_AZ(int(initial_pdg[i, slot])) is not None]
-        target[i] = ion_slots[0] if ion_slots else (valid[-1] if valid else 0)
-        projectile_candidates = [slot for slot in valid if slot != int(target[i])]
-        projectile[i] = projectile_candidates[0] if projectile_candidates else (valid[0] if valid else 0)
+    if n_events == 0 or n_slots == 0:
+        zeros = np.zeros(n_events, dtype=np.int64)
+        return zeros, zeros.copy()
+    valid = np.asarray(initial_mask, dtype=np.bool_)
+    is_ion, _, _ = ion_pdg_array_to_AZ(initial_pdg)
+    ion_valid = valid & is_ion
+    has_ion = np.any(ion_valid, axis=1)
+    first_ion_slot = np.argmax(ion_valid, axis=1)
+    has_valid = np.any(valid, axis=1)
+    last_valid_slot = (n_slots - 1) - np.argmax(valid[:, ::-1], axis=1)
+    target = np.where(has_ion, first_ion_slot, np.where(has_valid, last_valid_slot, 0)).astype(np.int64)
+
+    slot_indices = np.arange(n_slots, dtype=np.int64)[None, :]
+    proj_candidates = valid & (slot_indices != target[:, None])
+    has_proj = np.any(proj_candidates, axis=1)
+    first_proj = np.argmax(proj_candidates, axis=1)
+    first_valid = np.argmax(valid, axis=1)
+    projectile = np.where(has_proj, first_proj, np.where(has_valid, first_valid, 0)).astype(np.int64)
     return projectile, target
 
 
 def _p4_from_p3(pdgs: np.ndarray, p3: np.ndarray) -> np.ndarray:
-    mass = np.vectorize(particle_mass_gev)(pdgs).astype(np.float64)
-    energy = np.sqrt(np.sum(np.square(p3), axis=-1) + np.square(mass))
-    p4 = np.zeros((*pdgs.shape, 4), dtype=np.float64)
-    p4[..., 0] = energy
-    p4[..., 1:4] = p3
-    return p4
+    return p4_from_pdg_p3_numpy(pdgs, p3, dtype=np.float32)
 
 
-def _flatten_final_particles(final_pdg: np.ndarray, final_p4: np.ndarray, final_mask: np.ndarray) -> dict[str, np.ndarray]:
+def _flatten_final_particles(
+    final_pdg: np.ndarray, final_p4: np.ndarray, final_mask: np.ndarray
+) -> dict[str, np.ndarray]:
     active = np.asarray(final_mask, dtype=np.bool_) & (np.asarray(final_pdg) != 0)
     event_index, particle_index = np.nonzero(active)
-    p4 = np.asarray(final_p4, dtype=np.float64)[event_index, particle_index]
+    p4 = np.asarray(final_p4, dtype=np.float32)[event_index, particle_index]
     pdgs = np.asarray(final_pdg, dtype=np.int64)[event_index, particle_index]
     return {
         "event_index": event_index.astype(np.int64, copy=False),
         "event_id": event_index.astype(np.int64, copy=False),
         "particle_index": particle_index.astype(np.int64, copy=False),
         "pdg": pdgs,
-        "px": p4[:, 1].astype(np.float64, copy=False),
-        "py": p4[:, 2].astype(np.float64, copy=False),
-        "pz": p4[:, 3].astype(np.float64, copy=False),
-        "E": p4[:, 0].astype(np.float64, copy=False),
-        "status": np.asarray(["final"] * int(event_index.size), dtype=object),
+        "px": p4[:, 1].astype(np.float32, copy=False),
+        "py": p4[:, 2].astype(np.float32, copy=False),
+        "pz": p4[:, 3].astype(np.float32, copy=False),
+        "E": p4[:, 0].astype(np.float32, copy=False),
     }
 
 
@@ -424,7 +437,9 @@ def _coerce_scalar(value: Any) -> Any:
     return value
 
 
-def _ensure_particle_event_index(events: Mapping[str, np.ndarray], particles: Mapping[str, np.ndarray]) -> dict[str, np.ndarray]:
+def _ensure_particle_event_index(
+    events: Mapping[str, np.ndarray], particles: Mapping[str, np.ndarray]
+) -> dict[str, np.ndarray]:
     out = {key: np.asarray(value) for key, value in particles.items()}
     if "event_index" in out:
         return out
@@ -434,6 +449,12 @@ def _ensure_particle_event_index(events: Mapping[str, np.ndarray], particles: Ma
 
 
 def _missing_event_column(key: str, n: int) -> np.ndarray:
+    if key == "source_index":
+        return np.zeros(n, dtype=np.int32)
+    if key in {"remnant_p3"}:
+        return np.full((n, 3), np.nan, dtype=np.float32)
+    if key in {"remnant_p4"}:
+        return np.full((n, 4), np.nan, dtype=np.float32)
     if key.endswith("_id") or key.endswith("_label") or key in {"sample_id", "generator", "generator_tune", "flux_id"}:
         return np.asarray([""] * n, dtype=object)
     return np.full(n, np.nan, dtype=np.float64)
@@ -442,4 +463,4 @@ def _missing_event_column(key: str, n: int) -> np.ndarray:
 def _missing_particle_column(key: str, n: int) -> np.ndarray:
     if key == "status":
         return np.asarray([""] * n, dtype=object)
-    return np.full(n, np.nan, dtype=np.float64)
+    return np.full(n, np.nan, dtype=np.float32)

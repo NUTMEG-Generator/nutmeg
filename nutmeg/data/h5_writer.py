@@ -2,39 +2,30 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Mapping
 
 import h5py
 import numpy as np
-import torch
 
-from nutmeg.data.continuation import (
+from nutmeg.data.gst import _invariant_mass_from_p4, build_v2_particle_signatures
+from nutmeg.data.h5_contract import stamp_h5_contract
+from nutmeg.physics.constants import (
+    CURRENT_METADATA_KEYS as _CURRENT_PROCESS_METADATA_KEYS,
+)
+from nutmeg.physics.constants import (
+    PROCESS_METADATA_KEYS,
+)
+from nutmeg.physics.pdg import (
     CHARGED_LEPTON_BY_NEUTRINO,
     CHARGED_LEPTON_PDGS,
     NEUTRINO_PDGS,
-    PROCESS_METADATA_KEYS,
 )
-from nutmeg.data.continuation import (
-    CURRENT_METADATA_KEYS as _CURRENT_PROCESS_METADATA_KEYS,
-)
-from nutmeg.data.h5_contract import (
-    CONTRACT_CREATED_AT_ATTR,
-    CONTRACT_HASH_ATTR,
-    CONTRACT_JSON_ATTR,
-    CONTRACT_NAME_ATTR,
-    CONTRACT_VERSION_ATTR,
-    CONTRACT_WRITER_ATTR,
-    canonical_contract_json,
-    contract_hash,
-    load_contract_spec,
-)
-from nutmeg.evaluation.observables import p4_from_pdg_p3_numpy
+from nutmeg.physics.registry import p4_from_pdg_p3_numpy
 
 
 def _tensor_to_numpy(value: Any) -> np.ndarray:
-    if isinstance(value, torch.Tensor):
+    if hasattr(value, "detach") and hasattr(value, "cpu"):
         return value.detach().cpu().numpy()
     return np.asarray(value)
 
@@ -56,6 +47,15 @@ def tensor_table_to_h5_arrays(
             final_pdg, _tensor_value(table, "final_p3", dtype=np.float64)
         ).astype(np.float32)
     n = int(final_pdg.shape[0])
+    remnant_p4 = _tensor_value(
+        table, "remnant_p4", dtype=np.float32, default=np.zeros((n, 4), dtype=np.float32)
+    )
+    remnant_p3 = _tensor_value(
+        table,
+        "remnant_p3",
+        dtype=np.float32,
+        default=np.asarray(remnant_p4[:, 1:4], dtype=np.float32),
+    )
     out = {
         "initial_pdg": np.asarray(initial_pdg, dtype=np.int64),
         "initial_p4": np.asarray(initial_p4, dtype=np.float32),
@@ -79,12 +79,8 @@ def tensor_table_to_h5_arrays(
         "remnant_ground_mass": _tensor_value(
             table, "remnant_ground_mass", dtype=np.float32, default=np.zeros(n, dtype=np.float32)
         ),
-        "remnant_p3": _tensor_value(
-            table, "remnant_p3", dtype=np.float32, default=np.zeros((n, 3), dtype=np.float32)
-        ),
-        "remnant_p4": _tensor_value(
-            table, "remnant_p4", dtype=np.float32, default=np.zeros((n, 4), dtype=np.float32)
-        ),
+        "remnant_p3": remnant_p3,
+        "remnant_p4": remnant_p4,
         "remnant_excitation": _tensor_value(
             table, "remnant_excitation", dtype=np.float32, default=np.zeros(n, dtype=np.float32)
         ),
@@ -104,89 +100,6 @@ def tensor_table_to_h5_arrays(
     for key in ("final_distinguished_mask", "accepted"):
         if key in table:
             out[key] = _tensor_value(table, key)
-    for key, value in (metadata or {}).items():
-        out[f"metadata_{key}"] = np.asarray(value)
-    return out
-
-
-def event_records_to_h5_arrays(
-    events: Sequence[Mapping[str, Any]],
-    *,
-    initial_pdg: np.ndarray,
-    initial_p4: np.ndarray,
-    initial_mask: np.ndarray,
-    metadata: Mapping[str, np.ndarray] | None = None,
-) -> dict[str, np.ndarray]:
-    n = len(events)
-    max_particles = max((len(event.get("ordinary", [])) for event in events), default=0)
-    final_pdg = np.zeros((n, max_particles), dtype=np.int64)
-    final_p4 = np.zeros((n, max_particles, 4), dtype=np.float32)
-    final_mask = np.zeros((n, max_particles), dtype=np.bool_)
-    remnant_present = np.zeros(n, dtype=np.bool_)
-    remnant_A = np.zeros(n, dtype=np.int64)
-    remnant_Z = np.zeros(n, dtype=np.int64)
-    remnant_N = np.zeros(n, dtype=np.int64)
-    remnant_ground_mass = np.zeros(n, dtype=np.float32)
-    remnant_p3 = np.zeros((n, 3), dtype=np.float32)
-    remnant_p4 = np.zeros((n, 4), dtype=np.float32)
-    remnant_excitation = np.zeros(n, dtype=np.float32)
-    p4_residual = np.zeros((n, 4), dtype=np.float32)
-    remnant_valid_AZ = np.ones(n, dtype=np.bool_)
-    remnant_valid_closure = np.ones(n, dtype=np.bool_)
-    remnant_mass_approximated = np.zeros(n, dtype=np.bool_)
-
-    for i, event in enumerate(events):
-        for j, particle in enumerate(event.get("ordinary", [])[:max_particles]):
-            final_pdg[i, j] = int(particle.get("pdg", 0))
-            if "p4" in particle:
-                final_p4[i, j] = np.asarray(particle["p4"], dtype=np.float32)
-            else:
-                p3 = np.asarray(particle.get("p3", [0.0, 0.0, 0.0]), dtype=np.float32)
-                final_p4[i, j] = p4_from_pdg_p3_numpy(
-                    np.asarray([final_pdg[i, j]]), p3.reshape(1, 3)
-                )[0]
-            final_mask[i, j] = True
-        remnant = event.get("remnant", {})
-        remnant_present[i] = bool(remnant.get("present", False))
-        remnant_valid_AZ[i] = bool(remnant.get("valid_remnant_AZ", True))
-        remnant_valid_closure[i] = bool(remnant.get("valid_remnant_closure", True))
-        remnant_mass_approximated[i] = bool(remnant.get("mass_approximated", False))
-        if remnant_present[i]:
-            remnant_A[i] = int(remnant.get("A", 0))
-            remnant_Z[i] = int(remnant.get("Z", 0))
-            remnant_N[i] = int(remnant.get("N", max(remnant_A[i] - remnant_Z[i], 0)))
-            remnant_ground_mass[i] = float(remnant.get("ground_mass", 0.0))
-            remnant_p3[i] = np.asarray(remnant.get("p3", [0.0, 0.0, 0.0]), dtype=np.float32)
-            remnant_p4[i] = np.asarray(
-                remnant.get("p4", [0.0, *remnant_p3[i].tolist()]), dtype=np.float32
-            )
-            remnant_excitation[i] = float(remnant.get("excitation", 0.0))
-        if "p4_residual" in remnant:
-            p4_residual[i] = np.asarray(
-                remnant.get("p4_residual", [0.0, 0.0, 0.0, 0.0]), dtype=np.float32
-            )
-
-    out = {
-        "initial_pdg": np.asarray(initial_pdg, dtype=np.int64),
-        "initial_p4": np.asarray(initial_p4, dtype=np.float32),
-        "initial_mask": np.asarray(initial_mask, dtype=np.bool_),
-        "final_pdg": final_pdg,
-        "final_p3": np.asarray(final_p4[..., 1:4], dtype=np.float32),
-        "final_p4": final_p4,
-        "final_mask": final_mask,
-        "remnant_present": remnant_present,
-        "remnant_A": remnant_A,
-        "remnant_Z": remnant_Z,
-        "remnant_N": remnant_N,
-        "remnant_ground_mass": remnant_ground_mass,
-        "remnant_p3": remnant_p3,
-        "remnant_p4": remnant_p4,
-        "remnant_excitation": remnant_excitation,
-        "remnant_valid_AZ": remnant_valid_AZ,
-        "remnant_valid_closure": remnant_valid_closure,
-        "remnant_mass_approximated": remnant_mass_approximated,
-        "p4_residual": p4_residual,
-    }
     for key, value in (metadata or {}).items():
         out[f"metadata_{key}"] = np.asarray(value)
     return out
@@ -242,6 +155,73 @@ def _filter_invalid_generated_continuation_rows(
     }
 
 
+def _ensure_v2_required_arrays(
+    arrays: Mapping[str, np.ndarray],
+    *,
+    particle_property_overrides: Mapping[int, Mapping[str, Any]] | None = None,
+) -> tuple[dict[str, np.ndarray], Any]:
+    """Populate per-shard v2 ``ParticleSignatureTable`` and required v2 split datasets."""
+    out = dict(arrays)
+    initial_pdg = np.asarray(out["initial_pdg"], dtype=np.int64)
+    initial_p4 = np.asarray(out["initial_p4"], dtype=np.float32)
+    initial_mask = np.asarray(out.get("initial_mask", np.ones_like(initial_pdg, dtype=np.bool_)), dtype=np.bool_)
+    final_pdg = np.asarray(out["final_pdg"], dtype=np.int64)
+    final_mask = np.asarray(out.get("final_mask", final_pdg != 0), dtype=np.bool_)
+    if "final_p4" in out:
+        final_p4 = np.asarray(out["final_p4"], dtype=np.float32)
+    else:
+        final_p3_src = np.asarray(out["final_p3"], dtype=np.float64)
+        final_p4 = p4_from_pdg_p3_numpy(final_pdg, final_p3_src).astype(np.float32)
+    final_p3 = np.asarray(out.get("final_p3", final_p4[..., 1:4]), dtype=np.float32)
+
+    out["initial_pdg"] = initial_pdg
+    out["initial_p4"] = initial_p4
+    out["initial_mask"] = initial_mask
+    out["final_pdg"] = np.where(final_mask, final_pdg, 0).astype(np.int64)
+    out["final_p4"] = np.where(final_mask[..., None], final_p4, 0.0).astype(np.float32)
+    out["final_p3"] = np.where(final_mask[..., None], final_p3, 0.0).astype(np.float32)
+    out["final_mask"] = final_mask
+
+    observed_pdgs: set[int] = set()
+    if initial_pdg.size:
+        observed_pdgs.update(int(x) for x in np.unique(initial_pdg[initial_mask]) if int(x) != 0)
+    if out["final_pdg"].size:
+        observed_pdgs.update(int(x) for x in np.unique(out["final_pdg"][final_mask]) if int(x) != 0)
+
+    overrides = (
+        {int(k): dict(v) for k, v in particle_property_overrides.items()}
+        if particle_property_overrides is not None
+        else None
+    )
+    signatures = build_v2_particle_signatures(observed_pdgs, overrides=overrides)
+
+    out["initial_property_signature_id"] = signatures.signature_ids(initial_pdg, mask=initial_mask)
+    if "initial_instance_mass_GeV" not in out or "initial_instance_mass_valid" not in out:
+        init_m, init_valid = _invariant_mass_from_p4(initial_p4, initial_mask)
+        out.setdefault("initial_instance_mass_GeV", init_m)
+        out.setdefault("initial_instance_mass_valid", init_valid)
+
+    out["final_property_signature_id"] = signatures.signature_ids(out["final_pdg"], mask=final_mask)
+    if "final_instance_mass_GeV" not in out or "final_instance_mass_valid" not in out:
+        fin_m, fin_valid = _invariant_mass_from_p4(out["final_p4"], final_mask)
+        out.setdefault("final_instance_mass_GeV", fin_m)
+        out.setdefault("final_instance_mass_valid", fin_valid)
+
+    n = int(initial_pdg.shape[0])
+    if "remnant_p3" not in out and "remnant_p4" in out:
+        out["remnant_p3"] = np.asarray(out["remnant_p4"], dtype=np.float32)[:, 1:4]
+    out.setdefault("remnant_present", np.zeros(n, dtype=np.bool_))
+    out.setdefault("remnant_A", np.zeros(n, dtype=np.int64))
+    out.setdefault("remnant_Z", np.zeros(n, dtype=np.int64))
+    out.setdefault("remnant_N", np.asarray(out["remnant_A"], dtype=np.int64) - np.asarray(out["remnant_Z"], dtype=np.int64))
+    out.setdefault("remnant_ground_mass", np.zeros(n, dtype=np.float32))
+    out.setdefault("remnant_p3", np.zeros((n, 3), dtype=np.float32))
+    out.setdefault("remnant_excitation", np.zeros(n, dtype=np.float32))
+    out.setdefault("remnant_valid_AZ", np.ones(n, dtype=np.bool_))
+    out.setdefault("remnant_valid_closure", np.ones(n, dtype=np.bool_))
+    return out, signatures
+
+
 def write_generated_h5_shard(
     output_h5: str | Path,
     arrays: Mapping[str, np.ndarray],
@@ -251,6 +231,7 @@ def write_generated_h5_shard(
     compression: str | None = "lzf",
     source_info: Mapping[str, Any] | None = None,
     preserve_invalid_generated_continuation_rows: bool = False,
+    particle_property_overrides: Mapping[int, Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     output = Path(output_h5)
     if output.exists():
@@ -309,6 +290,11 @@ def write_generated_h5_shard(
         }
     else:
         arrays, generated_filter = _filter_invalid_generated_continuation_rows(arrays)
+
+    arrays, signatures = _ensure_v2_required_arrays(
+        arrays,
+        particle_property_overrides=particle_property_overrides,
+    )
     n = int(np.asarray(arrays["initial_pdg"]).shape[0])
     has_generated_continuation = "generated_continuation_target_pdg" in arrays
     max_final = (
@@ -317,6 +303,7 @@ def write_generated_h5_shard(
         else 0
     )
     with h5py.File(output, "w") as handle:
+        signatures.write_h5(handle)
         _stamp_gst_event_shard(handle)
         group = handle.create_group(split)
         group.attrs["nutmeg_shard_complete"] = True
@@ -353,10 +340,16 @@ def write_generated_h5_shard(
             "initial_pdg",
             "initial_p4",
             "initial_mask",
+            "initial_property_signature_id",
+            "initial_instance_mass_GeV",
+            "initial_instance_mass_valid",
             "final_pdg",
             "final_p3",
             "final_p4",
             "final_mask",
+            "final_property_signature_id",
+            "final_instance_mass_GeV",
+            "final_instance_mass_valid",
             "remnant_present",
             "remnant_A",
             "remnant_Z",
@@ -475,6 +468,8 @@ def write_generated_h5_shard(
         "output_h5": str(output),
         "split": split,
         "events": n,
+        "contract_version": "2.0.0",
+        "particle_signatures": len(signatures.signatures),
         "events_before_generated_continuation_filter": int(generated_filter["input_events"]),
         "generated_continuation_dropped_events": int(generated_filter["dropped_events"]),
         "generated_continuation_invalid_events": int(generated_filter["invalid_events"]),
@@ -500,14 +495,13 @@ def _tensor_value(
     return np.asarray(value, dtype=dtype) if dtype is not None else np.asarray(value)
 
 
-def _stamp_gst_event_shard(handle: h5py.File) -> None:
-    spec = load_contract_spec("gst_event_shard", "1.0.0")
-    handle.attrs[CONTRACT_NAME_ATTR] = "gst_event_shard"
-    handle.attrs[CONTRACT_VERSION_ATTR] = "1.0.0"
-    handle.attrs[CONTRACT_HASH_ATTR] = contract_hash(spec)
-    handle.attrs[CONTRACT_JSON_ATTR] = canonical_contract_json(spec)
-    handle.attrs[CONTRACT_WRITER_ATTR] = "nutmeg.data.h5_writer"
-    handle.attrs[CONTRACT_CREATED_AT_ATTR] = datetime.now(UTC).isoformat()
+def _stamp_gst_event_shard(handle: h5py.File) -> str:
+    return stamp_h5_contract(
+        handle,
+        name="gst_event_shard",
+        version="2.0.0",
+        writer="nutmeg.data.h5_writer",
+    )
 
 
 def _write_dataset(

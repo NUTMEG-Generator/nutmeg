@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.resources
 import json
+import sys
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping, Sequence
-
-import yaml
 
 CONTRACT_ATTR_PREFIX = "nutmeg_h5_"
 CONTRACT_NAME_ATTR = f"{CONTRACT_ATTR_PREFIX}contract_name"
@@ -24,8 +25,7 @@ STATUS_STAMPED = "stamped"
 STATUS_LEGACY_UNSTAMPED = "legacy_unstamped"
 STATUS_INVALID_METADATA = "invalid_metadata"
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_CONTRACTS_ROOT = REPO_ROOT / "docs" / "h5_contracts"
+DEFAULT_CONTRACTS_ROOT = importlib.resources.files("nutmeg.data").joinpath("reference", "h5_contracts")
 
 
 class H5ContractError(ValueError):
@@ -95,14 +95,25 @@ def contract_hash(payload: Any) -> str:
     return f"sha256:{digest}"
 
 
+def _contract_spec_resource(
+    name: str,
+    version: str,
+    *,
+    contracts_root: str | Path | None = None,
+) -> Any:
+    if contracts_root is not None:
+        return Path(contracts_root) / name / f"{version}.yaml"
+    return DEFAULT_CONTRACTS_ROOT.joinpath(name, f"{version}.yaml")
+
+
 def contract_spec_path(
     name: str,
     version: str,
     *,
     contracts_root: str | Path | None = None,
 ) -> Path:
-    root = Path(contracts_root) if contracts_root is not None else DEFAULT_CONTRACTS_ROOT
-    return root / name / f"{version}.yaml"
+    resource = _contract_spec_resource(name, version, contracts_root=contracts_root)
+    return resource if isinstance(resource, Path) else Path(str(resource))
 
 
 def load_contract_spec(
@@ -111,11 +122,13 @@ def load_contract_spec(
     *,
     contracts_root: str | Path | None = None,
 ) -> dict[str, Any]:
-    path = contract_spec_path(name, version, contracts_root=contracts_root)
-    with path.open("r", encoding="utf-8") as handle:
-        payload = yaml.safe_load(handle) or {}
+    import yaml
+
+    resource = _contract_spec_resource(name, version, contracts_root=contracts_root)
+    text = resource.read_text(encoding="utf-8")
+    payload = yaml.safe_load(text) or {}
     if not isinstance(payload, Mapping):
-        raise H5ContractError(f"H5 contract spec must be a mapping: {path}")
+        raise H5ContractError(f"H5 contract spec must be a mapping: {resource}")
     return dict(payload)
 
 
@@ -163,7 +176,8 @@ def is_known_contract(
 ) -> bool:
     if not name or not version:
         return False
-    return contract_spec_path(name, version, contracts_root=contracts_root).exists()
+    resource = _contract_spec_resource(name, version, contracts_root=contracts_root)
+    return bool(resource.is_file())
 
 
 def read_h5_contract(
@@ -171,11 +185,7 @@ def read_h5_contract(
     *,
     split: str | None = None,
 ) -> H5ContractInfo:
-    """Read the NUTMEG H5 contract stamp and summarize rate metadata.
-
-    This is deliberately read-only. Current production files without a root
-    stamp are reported as legacy_unstamped.
-    """
+    """Read the NUTMEG H5 contract stamp and summarize rate metadata."""
 
     if _looks_like_h5_handle(source):
         return _read_h5_contract_from_handle(source, path=None, split=split)
@@ -196,6 +206,7 @@ def validate_h5_contract(
     allow_legacy: bool = False,
     require_known: bool = False,
     split: str | None = None,
+    contracts_root: str | Path | None = None,
 ) -> H5ContractInfo:
     info = read_h5_contract(source, split=split)
     errors = list(info.errors)
@@ -208,11 +219,17 @@ def validate_h5_contract(
         errors.append(f"expected contract version {expected_version!r}, found {info.version!r}")
     if expected_hash is not None and info.contract_hash != expected_hash:
         errors.append(f"expected contract hash {expected_hash!r}, found {info.contract_hash!r}")
-    known = is_known_contract(info.name, info.version) if info.status == STATUS_STAMPED else False
+    known = (
+        is_known_contract(info.name, info.version, contracts_root=contracts_root)
+        if info.status == STATUS_STAMPED
+        else False
+    )
     if require_known and info.status == STATUS_STAMPED and not known:
         errors.append(f"unknown H5 contract {info.name!r} version {info.version!r}")
     if require_known and info.status == STATUS_STAMPED and known:
-        expected_known_hash = known_contract_hash(info.name or "", info.version or "")
+        expected_known_hash = known_contract_hash(
+            info.name or "", info.version or "", contracts_root=contracts_root
+        )
         if info.contract_hash != expected_known_hash:
             errors.append(
                 "stamped contract hash does not match checked-out spec: "
@@ -222,6 +239,59 @@ def validate_h5_contract(
     if errors:
         raise H5ContractError("; ".join(errors))
     return info
+
+
+def audit_h5_tree(
+    root: str | Path,
+    *,
+    expected_name: str | None = "gst_event_shard",
+    expected_version: str | None = "2.0.0",
+    require_known: bool = True,
+    allow_legacy: bool = False,
+) -> dict[str, Any]:
+    """Audit all ``*.h5`` / ``*.hdf5`` shards under ``root`` against H5 v2 structural invariants."""
+    import h5py
+
+    root_path = Path(root).expanduser()
+    shards = sorted(
+        p
+        for p in (*root_path.rglob("*.h5"), *root_path.rglob("*.hdf5"))
+        if p.is_file() and not p.name.startswith(".")
+    )
+    records: list[dict[str, Any]] = []
+    status_counts: Counter[str] = Counter()
+    for shard in shards:
+        try:
+            info = validate_h5_contract(
+                shard,
+                expected_name=expected_name,
+                expected_version=expected_version,
+                allow_legacy=allow_legacy,
+                require_known=require_known,
+            )
+            with h5py.File(shard, "r") as handle:
+                if info.version and info.version.startswith("2"):
+                    if "particle_signatures" not in handle:
+                        raise H5ContractError("v2 shard missing /particle_signatures group")
+                for split in info.split_groups:
+                    grp = handle[split]
+                    if not bool(grp.attrs.get("nutmeg_shard_complete", False)):
+                        raise H5ContractError(f"split {split!r} missing nutmeg_shard_complete=True")
+                    if "initial_pdg" not in grp or "final_pdg" not in grp:
+                        raise H5ContractError(f"split {split!r} missing initial_pdg/final_pdg")
+            records.append({"path": str(shard), "status": "ok", "contract": info.to_dict()})
+            status_counts["ok"] += 1
+        except Exception as exc:
+            records.append({"path": str(shard), "status": "error", "error": str(exc)})
+            status_counts["error"] += 1
+    return {
+        "root": str(root_path),
+        "files": records,
+        "summary": {
+            "total_files": len(records),
+            "status_counts": dict(status_counts),
+        },
+    }
 
 
 def _read_h5_contract_from_handle(
@@ -343,7 +413,7 @@ def _read_attrs(attrs: Any) -> dict[str, Any]:
 def _h5_value_to_python(value: Any) -> Any:
     try:
         import numpy as np
-    except Exception:  # pragma: no cover - numpy is a project dependency.
+    except Exception:  # pragma: no cover
         np = None
 
     if isinstance(value, bytes):
@@ -389,7 +459,7 @@ def _json_default(value: Any) -> Any:
         return str(value)
     try:
         import numpy as np
-    except Exception:  # pragma: no cover - numpy is a project dependency.
+    except Exception:  # pragma: no cover
         np = None
     if np is not None and isinstance(value, np.generic):
         return value.item()
@@ -423,8 +493,19 @@ def _print_text(info: H5ContractInfo) -> None:
         print(f"error: {error}")
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Inspect NUTMEG HDF5 contract metadata.")
+def main(argv: Sequence[str] | None = None, *, prog: str | None = None) -> int:
+    resolved_prog = prog or (Path(sys.argv[0]).name if sys.argv and sys.argv[0] else "nutmeg h5-contract")
+    parser = argparse.ArgumentParser(
+        prog=resolved_prog,
+        description="Inspect or validate NUTMEG v2 HDF5 contract metadata.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Examples:\n"
+            f"  {resolved_prog} path/to/shard.h5\n"
+            f"  {resolved_prog} path/to/shard.h5 --split train --strict --require-known\n"
+            f"  {resolved_prog} path/to/shard.h5 --json"
+        ),
+    )
     parser.add_argument("paths", nargs="+", help="HDF5 file(s) to inspect")
     parser.add_argument("--split", help="Optional split to summarize, such as train or val")
     parser.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
@@ -432,14 +513,29 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--expected-version", help="Require this H5 contract version")
     parser.add_argument("--expected-hash", help="Require this exact H5 contract hash")
     parser.add_argument("--strict", action="store_true", help="Fail on legacy_unstamped or invalid metadata")
-    parser.add_argument("--require-known", action="store_true", help="Require a checked-out contract spec and matching hash")
+    parser.add_argument(
+        "--require-known",
+        action="store_true",
+        help="Require a checked-out contract spec and matching hash",
+    )
     args = parser.parse_args(argv)
 
     results: list[dict[str, Any]] = []
     failed = False
     for raw_path in args.paths:
         try:
-            if args.strict or args.expected_name or args.expected_version or args.expected_hash or args.require_known:
+            path_obj = Path(raw_path)
+            if not path_obj.exists():
+                raise FileNotFoundError(f"HDF5 file not found: {raw_path}")
+            if path_obj.is_dir():
+                raise IsADirectoryError(f"Expected an HDF5 file, got directory: {raw_path}")
+            if (
+                args.strict
+                or args.expected_name
+                or args.expected_version
+                or args.expected_hash
+                or args.require_known
+            ):
                 info = validate_h5_contract(
                     raw_path,
                     expected_name=args.expected_name,
@@ -456,8 +552,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             if args.json:
                 results.append({"path": raw_path, "error": str(exc)})
             else:
-                print(f"path: {raw_path}")
-                print(f"error: {exc}")
+                print(f"{resolved_prog}: error: {exc}", file=sys.stderr)
             continue
 
         if args.json:

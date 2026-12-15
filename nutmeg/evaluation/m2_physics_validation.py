@@ -19,12 +19,72 @@ import csv
 import json
 import math
 import os
+import sys
 import time
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
-import torch
+
+from nutmeg.physics.constants import (
+    DEFAULT_NUCLEON_MASS_GEV,
+    PION_CHARGED_MASS_GEV,
+    PROTON_MASS_GEV,
+)
+from nutmeg.physics.lorentz import boost_from_rest_frame
+
+if TYPE_CHECKING:
+    import torch
+
+
+# --------------------------------------------------------------------------- Self-contained kinematics & shard helpers
+
+
+def _init_features(rows: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+    """Build C input feature dict from table rows without legacy _runtime imports."""
+    import torch
+
+    p = rows["initial_p4"].double()
+    m = rows["initial_mask"].bool() if "initial_mask" in rows else torch.ones(p.shape[:2], dtype=torch.bool, device=p.device)
+    P = (p * m[..., None]).sum(1)
+    s = P[:, 0].square() - P[:, 1:].square().sum(-1)
+    m2 = (p[..., 0].square() - p[..., 1:].square().sum(-1)).clamp_min(0.0)
+    return dict(
+        sid=rows["initial_species_id"].long(),
+        mass=m2.sqrt(),
+        s=s,
+        W=rows["W"].double(),
+    )
+
+
+def _to_lab(p_cm: torch.Tensor, P: torch.Tensor, basis: torch.Tensor) -> torch.Tensor:
+    """Rotate CM 4-vectors from the beam-aligned basis and boost to the lab frame."""
+    import torch
+
+    rot = torch.cat((p_cm[..., :1], torch.einsum("bij,bkj->bki", basis, p_cm[..., 1:])), dim=-1)
+    return boost_from_rest_frame(rot, P).p4
+
+
+def _signed_mass_margin(p: torch.Tensor, floor: torch.Tensor) -> torch.Tensor:
+    """Error-compensated E^2 - |p|^2 - floor^2 using Dekker two-product and two-sum."""
+    import torch
+
+    values = torch.cat((p, floor[:, None]), dim=1)
+    squares = values.square()
+    split = (2**27 + 1.0) * values
+    high = split - (split - values)
+    low = values - high
+    residuals = ((high.square() - squares) + 2.0 * high * low) + low.square()
+    total = squares[:, 0].clone()
+    error = residuals[:, 0].clone()
+    for j in range(1, values.shape[1]):
+        item = -squares[:, j]
+        rounded = total + item
+        other = rounded - total
+        lost = (total - (rounded - other)) + (item - other)
+        error = error + (lost - residuals[:, j])
+        total = rounded
+    return total + error
 
 
 # --------------------------------------------------------------------------- Physics helpers
@@ -72,7 +132,6 @@ def _build_sampled_rows_multichan(
     return build_sampled_rows_multichan(tbl, ucat, channel, before_rows, top_out, Mg=Mg)
 
 
-@torch.no_grad()
 def sample_multichan_chunk(
     c,
     k,
@@ -88,9 +147,39 @@ def sample_multichan_chunk(
     k_max_slots: int = 450_000,
 ) -> dict[str, Any]:
     """Run exact C.sample (fixed E_nu) + MultiKinematicsContext + K.sample + invariant audit on one chunk."""
-    import topo76
-    from eval24 import to_lab
-    from night_draws.support import signed_mass_margin
+    import torch
+
+    with torch.no_grad():
+        return _sample_multichan_chunk_impl(
+            c,
+            k,
+            context,
+            zmap,
+            k_trainer,
+            ucat,
+            channel,
+            rows_cpu,
+            device,
+            seed,
+            k_max_slots=k_max_slots,
+        )
+
+
+def _sample_multichan_chunk_impl(
+    c,
+    k,
+    context,
+    zmap,
+    k_trainer,
+    ucat: dict,
+    channel: str,
+    rows_cpu: dict[str, torch.Tensor],
+    device: torch.device,
+    seed: int,
+    *,
+    k_max_slots: int = 450_000,
+) -> dict[str, Any]:
+    import torch
 
     from nutmeg.m2.fast_inference import (
         configure_cpu_inference_threads,
@@ -111,7 +200,7 @@ def sample_multichan_chunk(
     gen = torch.Generator(device=device).manual_seed(int(seed))
 
     # 1. Sample composition C (fixed incoming s = init['s'], conditioning on exact z' world/dial/free!)
-    init_d = topo76.init_features(rows_d)
+    init_d = _init_features(rows_d)
     for kk in ("zp_world", "zp_dial", "zp_free"):
         if kk in rows_d:
             init_d[kk] = rows_d[kk]
@@ -229,7 +318,7 @@ def sample_multichan_chunk(
         remm = p_cm[a, n - 1].double()
         var_last = var_all[a, n - 1]
         floor_last = floor_all[a, n - 1]
-        support = (~var_last | (signed_mass_margin(remm, floor_last) > 0)) & (remm[:, 0] > 0)
+        support = (~var_last | (_signed_mass_margin(remm, floor_last) > 0)) & (remm[:, 0] > 0)
 
         finite = (torch.isfinite(p_cm).all(2) | ~mask).all(1)
         positive = ((p_cm[..., 0] > 0) | ~mask).all(1)
@@ -246,7 +335,7 @@ def sample_multichan_chunk(
         cm_res[:, 0] -= phys_m["W"].double()
         cm_close = cm_res.abs().amax(1)
 
-        p_lab = to_lab(p_cm.double(), phys_m["P"].double(), phys_m["basis"].double()).masked_fill(~mask[..., None], 0.0)
+        p_lab = _to_lab(p_cm.double(), phys_m["P"].double(), phys_m["basis"].double()).masked_fill(~mask[..., None], 0.0)
         incoming = phys_m["initial_p4"].double().sum(1)
         lab_close = (p_lab.sum(1) - incoming).abs().amax(1)
         lab_pos = ((p_lab[..., 0] > 0) | ~mask).all(1)
@@ -367,8 +456,8 @@ def extract_observables(
     q2 = q4[:, 0] ** 2 - (q4[:, 1] ** 2 + q4[:, 2] ** 2 + q4[:, 3] ** 2)
     Q2 = np.where(has_cc, np.clip(-q2, 0.0, None), np.nan)
     omega = np.where(has_cc, E_nu - E_lep, np.nan)
-    # Free-nucleon W and x_Bj using standard m_N = 0.9389 GeV
-    mN = 0.93891875
+    # Free-nucleon W and x_Bj using canonical isoscalar nucleon mass
+    mN = DEFAULT_NUCLEON_MASS_GEV
     W2 = mN * mN + 2.0 * mN * omega - Q2
     W_had = np.where(has_cc & (W2 > 0), np.sqrt(np.clip(W2, 0.0, None)), np.nan)
     x_Bj = np.where(has_cc & (omega > 1e-4), Q2 / (2.0 * mN * np.clip(omega, 1e-4, None)), np.nan)
@@ -413,8 +502,8 @@ def extract_observables(
     cos_pi1 = np.where(has_pic & (pmag[ar, idx_pi] > 1e-4), cos_th[ar, idx_pi], np.nan)
 
     # Available energy (DUNE/MINERvA-style E_avail: proton KE + charged pion KE + pi0/gamma/e total E)
-    ke_p = np.where(is_p, np.clip(E - 0.938272, 0.0, None), 0.0).sum(axis=1)
-    ke_pic = np.where(is_pic, np.clip(E - 0.13957, 0.0, None), 0.0).sum(axis=1)
+    ke_p = np.where(is_p, np.clip(E - PROTON_MASS_GEV, 0.0, None), 0.0).sum(axis=1)
+    ke_pic = np.where(is_pic, np.clip(E - PION_CHARGED_MASS_GEV, 0.0, None), 0.0).sum(axis=1)
     e_em = np.where(mask & ((pdg == 111) | (pdg == 22)), E, 0.0).sum(axis=1)
     E_avail = np.where(has_cc, ke_p + ke_pic + e_em, np.nan)
 
@@ -488,11 +577,30 @@ def _write_hist_csv(
     c_g: np.ndarray,
     w1: float,
     ks: float,
+    *,
+    underflow_truth: int = 0,
+    overflow_truth: int = 0,
+    underflow_gen: int = 0,
+    overflow_gen: int = 0,
 ):
     csv_path.parent.mkdir(parents=True, exist_ok=True)
     with csv_path.open("w", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["bin_lo", "bin_hi", "truth_density", "gen_density", "truth_count", "gen_count", "ratio_gen_over_truth", "w1", "ks"])
+        w.writerow([
+            "bin_lo",
+            "bin_hi",
+            "truth_density",
+            "gen_density",
+            "truth_count",
+            "gen_count",
+            "ratio_gen_over_truth",
+            "w1",
+            "ks",
+            "underflow_truth",
+            "overflow_truth",
+            "underflow_gen",
+            "overflow_gen",
+        ])
         for i in range(len(h_t)):
             rat = (h_g[i] / h_t[i]) if h_t[i] > 0 else float("nan")
             w.writerow([
@@ -505,6 +613,10 @@ def _write_hist_csv(
                 f"{rat:.6g}" if math.isfinite(rat) else "",
                 f"{w1:.6g}" if i == 0 and math.isfinite(w1) else "",
                 f"{ks:.6g}" if i == 0 and math.isfinite(ks) else "",
+                underflow_truth if i == 0 else "",
+                overflow_truth if i == 0 else "",
+                underflow_gen if i == 0 else "",
+                overflow_gen if i == 0 else "",
             ])
 
 
@@ -519,16 +631,31 @@ def _plot_panel_grid(
     manifest_rows: list[dict[str, Any]],
     pdf,
     gen_label: str = "M2",
+    *,
+    keep_pngs: bool = False,
 ):
     import matplotlib.pyplot as plt
+
+    from nutmeg.plotting import PALETTE, theme_colors
+
+    theme = theme_colors()
+    truth_col = theme["ink"]
+    gen_col = PALETTE[0]
+    n_tot_truth = int(len(next(iter(obs_t.values())))) if obs_t else 0
+    n_tot_gen = int(len(next(iter(obs_g.values())))) if obs_g else 0
 
     ncols = 4
     nrows = int(math.ceil(len(specs) / ncols))
     fig, axes = plt.subplots(nrows, ncols, figsize=(16, 3.4 * nrows), constrained_layout=True)
     axes = np.atleast_1d(axes).reshape(-1)
-    fig.suptitle(title, fontsize=13, fontweight="bold")
+    fig.suptitle(
+        f"{title}\nSampled events: Truth N={n_tot_truth:,}  |  {gen_label} N={n_tot_gen:,}",
+        fontsize=12.5,
+        fontweight="bold",
+        color=truth_col,
+    )
 
-    metrics: dict[str, dict[str, float]] = {}
+    metrics: dict[str, dict[str, Any]] = {}
     for idx, (key, xlabel, (lo, hi), nbins, is_int) in enumerate(specs):
         ax = axes[idx]
         vt = obs_t[key]
@@ -541,23 +668,28 @@ def _plot_panel_grid(
             edges = np.linspace(lo, hi, nbins + 1)
 
         if len(vt) > 0 and len(vg) > 0:
-            ct, _ = np.histogram(np.clip(vt, edges[0], edges[-1] - 1e-12), bins=edges)
-            cg, _ = np.histogram(np.clip(vg, edges[0], edges[-1] - 1e-12), bins=edges)
+            # Unclipped histograms: never pile underflow/overflow tails into edge bins!
+            under_t = int(np.sum(vt < edges[0]))
+            over_t = int(np.sum(vt > edges[-1]))
+            under_g = int(np.sum(vg < edges[0]))
+            over_g = int(np.sum(vg > edges[-1]))
+            ct, _ = np.histogram(vt, bins=edges)
+            cg, _ = np.histogram(vg, bins=edges)
             widths = np.diff(edges)
-            ht = ct / max(ct.sum(), 1) / widths
-            hg = cg / max(cg.sum(), 1) / widths
+            ht = ct / max(len(vt), 1) / widths
+            hg = cg / max(len(vg), 1) / widths
             w1 = _safe_w1(vt, vg)
             ks = _safe_ks(vt, vg)
             tvd = _cat_tvd(vt, vg) if is_int else float("nan")
 
             centers = 0.5 * (edges[:-1] + edges[1:])
-            ax.step(edges[:-1], ht, where="post", color="#1f77b4", lw=1.6, label=f"Truth (n={len(vt):,})")
-            ax.fill_between(edges[:-1], ht, step="post", color="#1f77b4", alpha=0.14)
-            err_t = np.sqrt(np.maximum(ct, 0)) / max(ct.sum(), 1) / widths
-            ax.errorbar(centers, ht, yerr=err_t, fmt="none", ecolor="#1f77b4", elinewidth=0.8, alpha=0.7)
-            ax.step(edges[:-1], hg, where="post", color="#d62728", lw=1.5, ls="--", label=f"{gen_label} (n={len(vg):,})")
-            err_g = np.sqrt(np.maximum(cg, 0)) / max(cg.sum(), 1) / widths
-            ax.errorbar(centers, hg, yerr=err_g, fmt="none", ecolor="#d62728", elinewidth=0.8, alpha=0.7)
+            ax.step(edges[:-1], ht, where="post", color=truth_col, lw=1.6, label=f"Truth (n={len(vt):,})")
+            ax.fill_between(edges[:-1], ht, step="post", color=theme["faint"], alpha=0.85)
+            err_t = np.sqrt(np.maximum(ct, 0)) / max(len(vt), 1) / widths
+            ax.errorbar(centers, ht, yerr=err_t, fmt="none", ecolor=truth_col, elinewidth=0.8, alpha=0.7)
+            ax.step(edges[:-1], hg, where="post", color=gen_col, lw=1.6, ls="--", label=f"{gen_label} (n={len(vg):,})")
+            err_g = np.sqrt(np.maximum(cg, 0)) / max(len(vg), 1) / widths
+            ax.errorbar(centers, hg, yerr=err_g, fmt="none", ecolor=gen_col, elinewidth=0.8, alpha=0.75)
 
             stat_txt = f"TVD={tvd:.3f}" if is_int else f"W1={w1:.3g}, KS={ks:.3f}"
             ax.set_title(f"{xlabel}\n{stat_txt}", fontsize=9.5)
@@ -569,10 +701,27 @@ def _plot_panel_grid(
                 gen_mean=round(float(np.mean(vg)), 4),
                 n_truth=int(len(vt)),
                 n_gen=int(len(vg)),
+                underflow_truth=under_t,
+                overflow_truth=over_t,
+                underflow_gen=under_g,
+                overflow_gen=over_g,
             )
 
             csv_name = f"{plot_slug}__{key}.csv"
-            _write_hist_csv(plot_data_dir / csv_name, edges, ht, hg, ct, cg, w1, ks)
+            _write_hist_csv(
+                plot_data_dir / csv_name,
+                edges,
+                ht,
+                hg,
+                ct,
+                cg,
+                w1,
+                ks,
+                underflow_truth=under_t,
+                overflow_truth=over_t,
+                underflow_gen=under_g,
+                overflow_gen=over_g,
+            )
             manifest_rows.append(dict(
                 plot_png=str(png_path.relative_to(png_path.parent.parent)),
                 csv_file=f"plot_data/{csv_name}",
@@ -593,8 +742,9 @@ def _plot_panel_grid(
     for j in range(len(specs), len(axes)):
         axes[j].axis("off")
 
-    png_path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(png_path, dpi=150)
+    if keep_pngs:
+        png_path.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(png_path, dpi=150)
     pdf.savefig(fig)
     plt.close(fig)
     return metrics
@@ -608,15 +758,28 @@ def _plot_topology_and_closure(
     manifest_rows: list[dict[str, Any]],
     pdf,
     gen_label: str = "M2",
+    *,
+    keep_pngs: bool = False,
 ):
     import matplotlib.pyplot as plt
 
+    from nutmeg.plotting import PALETTE, theme_colors
+
+    theme = theme_colors()
+    truth_col = theme["ink"]
+    gen_col = PALETTE[0]
     topo_labels = ["CC0pi0p", "CC0pi1p", "CC0piNp", "CC1pi+", "CC1pi0", "CCother", "NC"]
     chs = list(channel_summaries.keys())
+    tot_valid = sum(int(channel_summaries[c].get("n_valid", 0)) for c in chs)
 
     fig, axes = plt.subplots(2, 3, figsize=(16, 8.2), constrained_layout=True)
     axes = axes.reshape(-1)
-    fig.suptitle(f"Exclusive Topology Breakdown Across Channels (Truth vs {gen_label})", fontsize=13, fontweight="bold")
+    fig.suptitle(
+        f"Exclusive Topology Breakdown Across Channels (Truth vs {gen_label} — N={tot_valid:,} matched events)",
+        fontsize=13,
+        fontweight="bold",
+        color=truth_col,
+    )
 
     x = np.arange(len(topo_labels))
     w = 0.38
@@ -624,13 +787,17 @@ def _plot_topology_and_closure(
         ax = axes[i]
         ft = np.array(channel_summaries[ch]["topo_frac_truth"])
         fg = np.array(channel_summaries[ch]["topo_frac_gen"])
+        n_ch = int(channel_summaries[ch].get("n_valid", 0))
         tvd = 0.5 * np.abs(ft - fg).sum()
-        ax.bar(x - w / 2, ft, width=w, color="#1f77b4", alpha=0.85, label="Truth")
-        ax.bar(x + w / 2, fg, width=w, color="#d62728", alpha=0.85, label=gen_label)
+        ax.bar(x - w / 2, ft, width=w, color=truth_col, alpha=0.85, label="Truth")
+        ax.bar(x + w / 2, fg, width=w, color=gen_col, alpha=0.85, label=gen_label)
         ax.set_xticks(x)
         ax.set_xticklabels(topo_labels, rotation=30, ha="right", fontsize=8)
         ax.set_ylabel("Fraction")
-        ax.set_title(f"{ch}  (Topo TVD={tvd:.3f}, CC: {channel_summaries[ch]['cc_frac_truth']:.3f} vs {channel_summaries[ch]['cc_frac_gen']:.3f})", fontsize=9.5)
+        ax.set_title(
+            f"{ch} (N={n_ch:,}, Topo TVD={tvd:.3f}, CC: {channel_summaries[ch]['cc_frac_truth']:.3f} vs {channel_summaries[ch]['cc_frac_gen']:.3f})",
+            fontsize=9.2,
+        )
         ax.grid(axis="y", alpha=0.25)
         if i == 0:
             ax.legend(fontsize=8)
@@ -650,8 +817,12 @@ def _plot_topology_and_closure(
             ks=None,
             tvd=round(float(tvd), 5),
         ))
+    for j in range(len(chs[:6]), len(axes)):
+        axes[j].axis("off")
 
-    fig.savefig(png_path, dpi=150)
+    if keep_pngs:
+        png_path.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(png_path, dpi=150)
     pdf.savefig(fig)
     plt.close(fig)
 
@@ -665,6 +836,8 @@ def _plot_scorecard_page(
     pdf,
     val_contract: dict[str, Any] | None = None,
     weight_tag: str = "EMA",
+    *,
+    keep_pngs: bool = False,
 ):
     import matplotlib.pyplot as plt
 
@@ -731,7 +904,9 @@ def _plot_scorecard_page(
     t2.scale(1.0, 1.32 if len(rows2) > 6 else 1.55)
     ax2.set_title(f"Per-Generator z' Differentiation on nu14_Ar40  |  Checkpoint: {Path(ckpt_path).name}", fontsize=11, pad=6)
 
-    fig.savefig(png_path, dpi=150)
+    if keep_pngs:
+        png_path.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(png_path, dpi=150)
     pdf.savefig(fig)
     plt.close(fig)
 
@@ -868,20 +1043,46 @@ def resolve_validation_contract(saved_ckpt: dict[str, Any], registry: dict[str, 
 
 
 # --------------------------------------------------------------------------- Main
-def main(argv: list[str] | None = None):
+def main(argv: list[str] | None = None, *, prog: str | None = None):
     t0 = time.monotonic()
-    ap = argparse.ArgumentParser(description="High-stat physics validation for multi-channel M2")
-    ap.add_argument("--checkpoint", type=Path, required=True)
-    ap.add_argument("--data-dir", type=Path, required=True)
-    ap.add_argument("--out-dir", type=Path, required=True)
-    ap.add_argument("--channels", type=str, default="nu14_Ar40,nu-14_Ar40,nu12_Ar40,nu14_C12,nu-12_O16,nu14_p")
-    ap.add_argument("--n-per-channel", type=int, default=10000)
-    ap.add_argument("--n-ar40-per-gen", type=int, default=4000, help="Target events per generator on nu14_Ar40")
-    ap.add_argument("--chunk", type=int, default=16384)
-    ap.add_argument("--k-max-slots", type=int, default=450000)
-    ap.add_argument("--seed", type=int, default=20261130)
-    ap.add_argument("--use-raw", action="store_true", help="Use raw weights instead of EMA weights")
+    resolved_prog = prog or (Path(sys.argv[0]).name if sys.argv and sys.argv[0] else "nutmeg validate")
+    ap = argparse.ArgumentParser(
+        prog=resolved_prog,
+        description=(
+            "High-statistics multi-channel physics validation for NUTMEG M2.\n"
+            "Samples matched events, audits conservation/closure invariants, and writes master_plots.pdf and CSV sidecars."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Examples:\n"
+            f"  {resolved_prog} --checkpoint runs/m2/checkpoint.pt --data-dir data/m2 --out-dir runs/m2/val\n"
+            f"  {resolved_prog} --checkpoint runs/m2/checkpoint.pt --data-dir data/m2 --out-dir runs/m2/val "
+            "--channels nu14_Ar40,nu14_C12 --n-per-channel 20000"
+        ),
+    )
+    ap.add_argument("--checkpoint", type=Path, required=True, help="Path to M2 checkpoint (.pt).")
+    ap.add_argument("--data-dir", type=Path, required=True, help="Dataset directory containing worlds.json, shards/, and parse/.")
+    ap.add_argument("--out-dir", type=Path, required=True, help="Output directory for master_plots.pdf, plot_data/, and summary.json.")
+    ap.add_argument(
+        "--channels",
+        type=str,
+        default="nu14_Ar40,nu-14_Ar40,nu12_Ar40,nu14_C12,nu-12_O16,nu14_p",
+        help="Comma-separated validation channels (default: %(default)s).",
+    )
+    ap.add_argument("--n-per-channel", type=int, default=10000, help="Events to sample per channel (default: %(default)s).")
+    ap.add_argument("--n-ar40-per-gen", type=int, default=4000, help="Target events per generator on nu14_Ar40 (default: %(default)s).")
+    ap.add_argument("--chunk", type=int, default=16384, help="GPU sampling batch size (default: %(default)s).")
+    ap.add_argument("--k-max-slots", type=int, default=450000, help="Adaptive multiplicity bucket ceiling B*M; 0 disables (default: %(default)s).")
+    ap.add_argument("--seed", type=int, default=20261130, help="PRNG seed for validation sampling (default: %(default)s).")
+    ap.add_argument("--use-raw", action="store_true", help="Use raw weights instead of promoted EMA weights (default: False).")
+    ap.add_argument(
+        "--keep-pngs",
+        action="store_true",
+        help="Retain standalone per-page plots/*.png files alongside vector master_plots.pdf (default: False).",
+    )
     args = ap.parse_args(argv)
+
+    import torch
 
     os.environ["SC_PARSE61"] = str(args.data_dir / "parse" / "parse61")
     os.environ["SC_PARSE65"] = str(args.data_dir / "parse" / "s0p")
@@ -954,11 +1155,8 @@ def main(argv: list[str] | None = None):
     k.cmp_eps = 0.0
     enable_m2_multichan_fast_inference(c, ucat, device=device, k_model=k)
 
-    import bld65
-    import fastsc as FS
-    from eval24 import to_lab
+    from nutmeg.m2.data.ragged_stream import RaggedTable as _RaggedTableCls
 
-    bld65.attach_stream(FS)
     pdg_tbl_np = ucat["pdg"].cpu().numpy()
     ref_tbl_np = ucat["ref"].cpu().numpy()
     nuc_ref_map = {int(pdg_tbl_np[i]): float(ref_tbl_np[i]) for i in range(len(pdg_tbl_np)) if pdg_tbl_np[i] >= 1000000000}
@@ -966,12 +1164,15 @@ def main(argv: list[str] | None = None):
     args.out_dir.mkdir(parents=True, exist_ok=True)
     plots_dir = args.out_dir / "plots"
     plot_data_dir = args.out_dir / "plot_data"
-    plots_dir.mkdir(parents=True, exist_ok=True)
+    if args.keep_pngs:
+        plots_dir.mkdir(parents=True, exist_ok=True)
     plot_data_dir.mkdir(parents=True, exist_ok=True)
 
     import matplotlib
     matplotlib.use("Agg")
     from matplotlib.backends.backend_pdf import PdfPages
+
+    from nutmeg.plotting.validation import validation_style
 
     val_channels = [ch.strip() for ch in args.channels.split(",") if ch.strip()]
     worlds = registry["worlds"]
@@ -985,9 +1186,9 @@ def main(argv: list[str] | None = None):
         for p_ in pts:
             raw = torch.load(p_, map_location="cpu", weights_only=False)
             tab = (
-                FS.RaggedTable(raw, "cpu")
+                _RaggedTableCls(raw, "cpu")
                 if val_contract["slot_cap"] == 33
-                else FS.RaggedTable(raw, "cpu", M=val_contract["slot_cap"])
+                else _RaggedTableCls(raw, "cpu", M=val_contract["slot_cap"])
             )
             take = min(len(tab), n_target - tot)
             if take <= 0:
@@ -1010,7 +1211,7 @@ def main(argv: list[str] | None = None):
         sm = rows["slot_mask"].bool()
         cls = rows["classes"].long().clamp(0, len(pdg_tbl_np) - 1)
         pdg = torch.from_numpy(pdg_tbl_np)[cls].masked_fill(~sm, 0)
-        p_lab = to_lab(p_cm, rows["P"].double(), rows["basis"].double()).masked_fill(~sm[..., None], 0.0)
+        p_lab = _to_lab(p_cm, rows["P"].double(), rows["basis"].double()).masked_fill(~sm[..., None], 0.0)
         return p_lab.numpy(), pdg.numpy(), sm.numpy(), rows["initial_p4"].double().numpy()
 
     def _run_sampling(ch: str, rows: dict[str, torch.Tensor], seed_base: int) -> dict[str, Any]:
@@ -1186,7 +1387,7 @@ def main(argv: list[str] | None = None):
     pdf_path = args.out_dir / "master_plots.pdf"
     gen_summaries: dict[str, dict] = {}
 
-    with PdfPages(pdf_path) as pdf:
+    with validation_style(), PdfPages(pdf_path) as pdf:
         # First compute per-channel plot metrics (we'll put scorecard on page 1 after computing metrics!)
         # Actually, let's compute per-channel and per-generator metrics, render pages into a second pass or
         # render scorecard last? No — put scorecard on Page 1 by computing quick metrics first, then drawing all pages!
@@ -1259,10 +1460,20 @@ def main(argv: list[str] | None = None):
             pdf,
             val_contract=val_contract,
             weight_tag=weight_tag,
+            keep_pngs=bool(args.keep_pngs),
         )
 
         # Page 2: Exclusive Topology Breakdown across all 6 channels
-        _plot_topology_and_closure(channel_summaries, gen_summaries, plots_dir / "01_topology_breakdown.png", plot_data_dir, manifest_rows, pdf, gen_label=gen_label)
+        _plot_topology_and_closure(
+            channel_summaries,
+            gen_summaries,
+            plots_dir / "01_topology_breakdown.png",
+            plot_data_dir,
+            manifest_rows,
+            pdf,
+            gen_label=gen_label,
+            keep_pngs=bool(args.keep_pngs),
+        )
 
         # Pages 3..14: Per-channel Kinematics + Multiplicity/TKI grids
         for ch_idx, ch in enumerate(val_channels):
@@ -1281,6 +1492,7 @@ def main(argv: list[str] | None = None):
                 manifest_rows,
                 pdf,
                 gen_label=gen_label,
+                keep_pngs=bool(args.keep_pngs),
             )
             mm = _plot_panel_grid(
                 f"{ch} — Multiplicities, TKI & Remnant Mass Excess (Truth vs {gen_label}, T=1.0)",
@@ -1293,6 +1505,7 @@ def main(argv: list[str] | None = None):
                 manifest_rows,
                 pdf,
                 gen_label=gen_label,
+                keep_pngs=bool(args.keep_pngs),
             )
             channel_summaries[ch]["metrics"] = {**mk, **mm}
 
@@ -1324,6 +1537,7 @@ def main(argv: list[str] | None = None):
                 manifest_rows,
                 pdf,
                 gen_label=gen_label,
+                keep_pngs=bool(args.keep_pngs),
             )
             gen_summaries[gname]["metrics"] = mg
 
@@ -1360,6 +1574,7 @@ def main(argv: list[str] | None = None):
                     manifest_rows,
                     pdf,
                     gen_label=gen_label,
+                    keep_pngs=bool(args.keep_pngs),
                 )
                 hi_entry["metrics"] = m_hi
                 high_e_summaries[ch] = hi_entry

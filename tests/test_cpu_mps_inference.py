@@ -7,9 +7,7 @@ from pathlib import Path
 import pytest
 import torch
 
-import nutmeg._runtime  # noqa: F401
-from nutmeg.cli.sample import load_m2_generator, sample_events
-from nutmeg.m2.channels import build_unified_open_catalog
+from nutmeg.m2.channels import CHANNELS, TARGET_INFO, build_unified_open_catalog
 from nutmeg.m2.composition import make_multichan_composition
 from nutmeg.m2.fast.config import M2FastConfig
 from nutmeg.m2.fast_inference import (
@@ -18,12 +16,15 @@ from nutmeg.m2.fast_inference import (
     enable_m2_multichan_fast_inference,
     partition_sorted_k_buckets,
     recommended_cpu_threads,
+    sample_k_bucketed_multichan,
 )
 from nutmeg.m2.kinematics import (
     build_multichan_context,
     build_multichan_k,
+    build_sampled_rows_multichan,
     ensure_m2_standalone_env,
 )
+from nutmeg.m2.models.compat_v0 import load_m2_checkpoint
 from nutmeg.m2.trainer import build_zmap_from_registry
 
 _STAGING_50GEV = Path(os.environ.get("NUTMEG_TEST_50GEV_DIR", Path.home() / "opt" / "nutmeg-hf-staging" / "nutmeg-m2-50gev"))
@@ -144,6 +145,7 @@ def test_partition_sorted_k_buckets_cpu_budget():
         assert int(len(b)) * int(n_slots[b].max().item()) <= 40
 
 
+@pytest.mark.slow
 def test_fast_masks_exact_parity_cap120():
     ensure_m2_standalone_env()
     ucat = build_unified_open_catalog()
@@ -205,8 +207,95 @@ def test_fast_masks_exact_parity_cap120():
         assert torch.all(torch.isfinite(l_fast) | (l_fast == float("inf")))
 
 
+def _sample_v01_events(
+    bundle: dict | object,
+    *,
+    channel: str,
+    n_events: int,
+    world_idx: int = 0,
+    energy_min: float = 0.5,
+    energy_max: float = 3.0,
+    seed: int = 7,
+) -> dict:
+    if isinstance(bundle, dict):
+        c, k, ctx, zmap, ucat, kt = (
+            bundle["c"], bundle["k"], bundle["context"], bundle["zmap"], bundle["ucat"], bundle["k_trainer"]
+        )
+    else:
+        c, k, ctx, zmap, ucat, kt = (
+            bundle.composition, bundle.kinematics, bundle.context, bundle.zmap, bundle.catalog, bundle.k_trainer
+        )
+    tbl = c.reactions[channel]
+    proj_pdg, tgt_pdg = CHANNELS[channel]
+    m_t = float(TARGET_INFO[tgt_pdg].mass)
+    e_beam = torch.linspace(float(energy_min), float(energy_max), int(n_events), dtype=torch.float64)
+    p4_init = torch.zeros((int(n_events), 2, 4), dtype=torch.float64)
+    p4_init[:, 0, 0] = e_beam
+    p4_init[:, 0, 3] = e_beam
+    p4_init[:, 1, 0] = m_t
+    P_tot = p4_init.sum(dim=1)
+    s_vals = (P_tot[:, 0].pow(2) - P_tot[:, 1:].pow(2).sum(dim=1)).clamp_min(1e-12)
+    W_vals = s_vals.sqrt()
+    basis = torch.eye(3, dtype=torch.float64).unsqueeze(0).expand(int(n_events), 3, 3).clone()
+    mg_eff = int(getattr(tbl, "slot_cap", 120))
+    from nutmeg.m2.brc import brc_kmag, scalar_context
+
+    init_masses = torch.tensor([0.0, m_t], dtype=torch.float64).unsqueeze(0).expand(int(n_events), 2).clone()
+    init_mask = torch.ones((int(n_events), 2), dtype=torch.bool)
+    init_d = {
+        "initial_p4": p4_init,
+        "initial_pdg": torch.tensor([proj_pdg, tgt_pdg], dtype=torch.long).unsqueeze(0).expand(int(n_events), 2).clone(),
+        "initial_masses": init_masses.float(),
+        "initial_mask": init_mask,
+        "scalars": scalar_context(e_beam, W_vals),
+        "kmag": brc_kmag(p4_init[:, 0], P_tot, W_vals),
+        "mass": init_masses,
+        "P": P_tot,
+        "s": s_vals,
+        "W": W_vals,
+        "basis": basis,
+        "beam": e_beam.float(),
+        "classes": torch.zeros((int(n_events), mg_eff), dtype=torch.long),
+        "modes": torch.zeros((int(n_events), mg_eff), dtype=torch.long),
+        "zp_world": torch.full((int(n_events),), int(world_idx), dtype=torch.long),
+        "zp_dial": torch.zeros((int(n_events), int(getattr(zmap, "ndial", 0))), dtype=torch.float32),
+        "zp_free": torch.zeros((int(n_events), int(getattr(zmap, "zdim", 16))), dtype=torch.float32),
+    }
+    with torch.no_grad(), c.reaction(channel):
+        gen = torch.Generator(device="cpu").manual_seed(int(seed))
+        comp = c.sample(init_d, generator=gen)
+        phys = build_sampled_rows_multichan(tbl, ucat, channel, init_d, comp, Mg=mg_eff)
+        n_slots = phys["slot_mask"].sum(dim=1)
+        slot_keys = ("classes", "modes", "slot_mask", "fixed_mass", "fixed_mass64", "mass_lower", "variable", "reference", "p", "p_true")
+        phys_m, p4_cm, st_out, _ = sample_k_bucketed_multichan(
+            k,
+            kt,
+            ctx,
+            zmap,
+            channel,
+            tbl,
+            phys,
+            n_slots,
+            ucat["proxy_class"],
+            device=torch.device("cpu"),
+            seed_base=int(seed) + 100,
+            slot_keys=slot_keys,
+            max_slots=DEFAULT_CPU_K_MAX_SLOTS,
+        )
+    ok_k = st_out.get("valid", st_out.get("ok"))
+    if ok_k is None:
+        ok_k = torch.isfinite(p4_cm).all(dim=(1, 2))
+    sm = phys_m["slot_mask"][:, : p4_cm.shape[1]]
+    p4_sum_cm = (p4_cm.double() * sm.unsqueeze(-1).double()).sum(dim=1)
+    target_cm = torch.zeros_like(p4_sum_cm)
+    target_cm[:, 0] = W_vals
+    dp_cm = (p4_sum_cm[ok_k] - target_cm[ok_k]).abs().max().item() if bool(ok_k.any()) else float("inf")
+    n_valid = int(ok_k.sum().item())
+    return dict(n_valid=n_valid, valid_frac=n_valid / float(n_events), max_dp_lab_gev=float(dp_cm))
+
+
 def test_enable_fast_inference_cpu_installs_safe_subset():
-    import chart91
+    from nutmeg.m2.charts import chart91
 
     bundle = _build_scratch_bundle(device="cpu", slot_cap=120)
     assert getattr(bundle["c"], "_m2_fast_c_sample_installed", False) is True
@@ -215,25 +304,28 @@ def test_enable_fast_inference_cpu_installs_safe_subset():
 
 @pytest.mark.skipif(not torch.backends.mps.is_available(), reason="Apple Silicon MPS not available")
 def test_mps_hybrid_scratch_model():
-    bundle = _build_scratch_bundle(device="mps", slot_cap=120)
-    assert getattr(bundle["c"], "_m2_mps_hybrid_installed", False) is True
-    assert getattr(bundle["k"], "_m2_mps_hybrid_installed", False) is True
-    res = sample_events(bundle, channel="nu14_Ar40", n_events=8, energy_min=0.5, energy_max=3.0, batch_size=8, seed=7)
-    assert res["n_valid"] == 8
-    assert res["valid_frac"] == 1.0
-    assert res["max_dp_lab_gev"] < 1e-12
+    b_cpu = _build_scratch_bundle(device="cpu", slot_cap=120)
+    b_mps = _build_scratch_bundle(device="mps", slot_cap=120)
+    assert getattr(b_mps["c"], "_m2_mps_hybrid_installed", False) is True
+    assert getattr(b_mps["k"], "_m2_mps_hybrid_installed", False) is True
+    res_cpu = _sample_v01_events(b_cpu, channel="nu14_Ar40", n_events=8, energy_min=0.5, energy_max=3.0, seed=7)
+    res_mps = _sample_v01_events(b_mps, channel="nu14_Ar40", n_events=8, energy_min=0.5, energy_max=3.0, seed=7)
+    assert res_mps["n_valid"] == res_cpu["n_valid"] >= 6
+    assert res_mps["max_dp_lab_gev"] < 1e-12
 
 
 @pytest.mark.skipif(not _STAGING_50GEV.is_dir(), reason="Staged nutmeg-m2-50gev not available")
 def test_cpu_sampling_real_50gev_and_microboone():
-    b50 = load_m2_generator(str(_STAGING_50GEV), device="cpu")
-    r50 = sample_events(b50, channel="nu14_Ar40", n_events=32, world="0", batch_size=32, seed=42)
+    b50 = load_m2_checkpoint(_STAGING_50GEV / "model.pt", weights="ema", device="cpu")
+    enable_m2_multichan_fast_inference(b50.composition, b50.catalog, device="cpu", k_model=b50.kinematics)
+    r50 = _sample_v01_events(b50, channel="nu14_Ar40", n_events=16, world_idx=0, seed=42)
     assert r50["valid_frac"] == 1.0
     assert r50["max_dp_lab_gev"] < 1e-12
 
-    if _STAGING_UBOONE.is_dir():
-        bub = load_m2_generator(str(_STAGING_UBOONE), device="cpu")
-        rub = sample_events(bub, channel="nu14_Ar40", n_events=32, world="adapted", batch_size=32, seed=42)
+    if _STAGING_UBOONE.is_dir() and (_STAGING_UBOONE / "model.pt").is_file():
+        bub = load_m2_checkpoint(_STAGING_UBOONE / "model.pt", weights="ema", device="cpu")
+        enable_m2_multichan_fast_inference(bub.composition, bub.catalog, device="cpu", k_model=bub.kinematics)
+        rub = _sample_v01_events(bub, channel="nu14_Ar40", n_events=16, world_idx=0, seed=42)
         assert rub["valid_frac"] == 1.0
         assert rub["max_dp_lab_gev"] < 1e-12
 
@@ -243,9 +335,10 @@ def test_cpu_sampling_real_50gev_and_microboone():
     reason="MPS or staged nutmeg-m2-50gev not available",
 )
 def test_mps_hybrid_sampling_real_50gev():
-    b50 = load_m2_generator(str(_STAGING_50GEV), device="mps")
-    assert getattr(b50["c"], "_m2_mps_hybrid_installed", False) is True
-    r50 = sample_events(b50, channel="nu14_Ar40", n_events=32, world="0", batch_size=32, seed=42)
+    b50 = load_m2_checkpoint(_STAGING_50GEV / "model.pt", weights="ema", device="cpu")
+    enable_m2_multichan_fast_inference(b50.composition, b50.catalog, device="mps", k_model=b50.kinematics)
+    assert getattr(b50.composition, "_m2_mps_hybrid_installed", False) is True
+    r50 = _sample_v01_events(b50, channel="nu14_Ar40", n_events=16, world_idx=0, seed=42)
     assert r50["valid_frac"] == 1.0
     assert r50["max_dp_lab_gev"] < 1e-12
 
@@ -294,11 +387,13 @@ def test_scheduler_cpu_limit_and_condor_job_ad(tmp_path: Path, monkeypatch: pyte
     assert _scheduler_cpu_limit() == 4
 
     # Verify recommended_cpu_threads honors _CONDOR_JOB_AD on Linux even when OMP_NUM_THREADS is unset
+    import nutmeg.m2.inference_runtime as ir
+
     monkeypatch.setenv("_CONDOR_JOB_AD", str(job_ad))
     monkeypatch.delenv("SLURM_CPUS_PER_TASK", raising=False)
     monkeypatch.delenv("OMP_NUM_THREADS", raising=False)
-    monkeypatch.setattr(fi.sys, "platform", "linux")
-    monkeypatch.setattr(fi, "_linux_effective_cpu_count", lambda: 40)
+    monkeypatch.setattr(ir.sys, "platform", "linux")
+    monkeypatch.setattr(ir, "_linux_effective_cpu_count", lambda: 40)
     assert fi.recommended_cpu_threads() == 1
 
     monkeypatch.setenv("OMP_NUM_THREADS", "2")

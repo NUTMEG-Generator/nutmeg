@@ -1,7 +1,7 @@
+"""HDF5 event-selection condition schema, canonical JSON, and tensor serialization."""
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
 from enum import IntEnum
 from pathlib import Path
 from typing import Any, Mapping, Sequence
@@ -100,21 +100,6 @@ ROLE_ALIASES = {
     "final_emitted_particle": RoleID.FINAL_EMITTED_PARTICLE,
     "remnant": RoleID.REMNANT,
 }
-OBSERVABLE_DEFAULT_SCALES = {
-    SelectionObservableID.Q2: 1.0,
-    SelectionObservableID.W_LEPTONIC: 1.0,
-    SelectionObservableID.P: 1.0,
-    SelectionObservableID.THETA_BEAM: 1.0,
-    SelectionObservableID.OMEGA: 1.0,
-}
-
-
-@dataclass(frozen=True)
-class SelectionSource:
-    default: dict[str, np.ndarray] | None
-    max_constraints: int
-    active: bool
-    has_per_event: bool = False
 
 
 def selection_enabled(config: Mapping[str, Any] | None) -> bool:
@@ -198,7 +183,9 @@ def _role_id(value: Any | None) -> RoleID:
     return ROLE_ALIASES[key]
 
 
-def _subject_ids(subject: Mapping[str, Any], species_table: SpeciesTable) -> tuple[SelectionSubjectKindID, int, int, RoleID]:
+def _subject_ids(
+    subject: Mapping[str, Any], species_table: SpeciesTable
+) -> tuple[SelectionSubjectKindID, int, int, RoleID]:
     kind_value = subject.get("kind", "event")
     if isinstance(kind_value, (int, np.integer)):
         try:
@@ -251,13 +238,19 @@ def _subject_ids(subject: Mapping[str, Any], species_table: SpeciesTable) -> tup
 def _normalize_condition(condition: Mapping[str, Any], species_table: SpeciesTable) -> dict[str, Any]:
     observable = _observable_id(condition.get("observable"))
     subject_payload = condition.get("subject")
-    if subject_payload is None and "applies_to" in condition:
-        subject_payload = {"kind": condition["applies_to"]}
-    if subject_payload is None:
-        subject_payload = {"kind": "event"}
-    if not isinstance(subject_payload, Mapping):
-        raise ValueError("selection condition subject must be a mapping")
-    kind, species_id, group_id, role = _subject_ids(subject_payload, species_table)
+    if subject_payload is None and "subject_kind" in condition:
+        kind = SelectionSubjectKindID(int(condition["subject_kind"]))
+        species_id = int(condition.get("subject_species_id", 0))
+        group_id = int(condition.get("subject_group", SelectionSubjectGroupID.NONE))
+        role = _role_id(condition.get("subject_role"))
+    else:
+        if subject_payload is None and "applies_to" in condition:
+            subject_payload = {"kind": condition["applies_to"]}
+        if subject_payload is None:
+            subject_payload = {"kind": "event"}
+        if not isinstance(subject_payload, Mapping):
+            raise ValueError("selection condition subject must be a mapping")
+        kind, species_id, group_id, role = _subject_ids(subject_payload, species_table)
     has_min = "min" in condition and condition["min"] is not None
     has_max = "max" in condition and condition["max"] is not None
     if not has_min and not has_max:
@@ -331,7 +324,9 @@ def _pad_selection_tensors(tensors: Mapping[str, Any], max_constraints: int) -> 
     return out
 
 
-def selection_tensors_equal(left: Mapping[str, Any], right: Mapping[str, Any], max_constraints: int | None = None) -> bool:
+def selection_tensors_equal(
+    left: Mapping[str, Any], right: Mapping[str, Any], max_constraints: int | None = None
+) -> bool:
     if max_constraints is None:
         left_k = int(np.asarray(left["selection_mask"]).shape[0])
         right_k = int(np.asarray(right["selection_mask"]).shape[0])
@@ -384,402 +379,26 @@ def h5_selection_signature(path: str | Path, split: str) -> dict[str, Any]:
         return {}
 
 
-def read_h5_selection_batch(group: Any, sl: slice, max_constraints: int) -> dict[str, np.ndarray] | None:
-    selection = _selection_group(group)
-    if selection is None:
-        return None
-    missing = [key for key in SELECTION_KEYS if key not in selection]
-    if missing:
-        raise ValueError(f"incomplete HDF5 selection group; missing {missing}")
-    batch: dict[str, np.ndarray] = {}
-    for key in SELECTION_KEYS:
-        arr = np.asarray(selection[key][sl])
-        shape0 = arr.shape[0]
-        if arr.shape[1] == max_constraints:
-            batch[key] = arr.astype(empty_selection_tensors(max_constraints)[key].dtype, copy=False)
-            continue
-        padded = np.stack([empty_selection_tensors(max_constraints)[key] for _ in range(shape0)], axis=0)
-        k = min(arr.shape[1], max_constraints)
-        padded[:, :k] = arr[:, :k].astype(padded.dtype, copy=False)
-        batch[key] = padded
-    return batch
-
-
-def read_h5_selection_item(group: Any, idx: int, max_constraints: int) -> dict[str, np.ndarray] | None:
-    batch = read_h5_selection_batch(group, slice(int(idx), int(idx) + 1), max_constraints)
-    if batch is None:
-        return None
-    return {key: value[0] for key, value in batch.items()}
-
-
-def _apply_selection_default(item: dict[str, Any], default: Mapping[str, Any] | None, max_constraints: int) -> dict[str, Any]:
-    has_selection = all(key in item for key in SELECTION_KEYS)
-    if has_selection:
-        row = _pad_selection_tensors(item, max_constraints)
-        if bool(row["selection_mask"].any()) or default is None:
-            item.update(row)
-            return item
-    if default is not None:
-        item.update({key: np.asarray(value).copy() for key, value in _pad_selection_tensors(default, max_constraints).items()})
-    return item
-
-
-def ensure_item_selection(item: dict[str, Any], default: Mapping[str, Any] | None, max_constraints: int) -> dict[str, Any]:
-    return _apply_selection_default(item, default, max_constraints)
-
-
-def ensure_batch_selection(batch: dict[str, Any], default: Mapping[str, Any] | None, max_constraints: int) -> dict[str, Any]:
-    if default is None and not all(key in batch for key in SELECTION_KEYS):
-        return batch
-    n = None
-    for value in batch.values():
-        if hasattr(value, "shape") and len(value.shape) > 0:
-            n = int(value.shape[0])
-            break
-    if n is None:
-        return batch
-    default_row = empty_selection_tensors(max_constraints) if default is None else _pad_selection_tensors(default, max_constraints)
-    for key in SELECTION_KEYS:
-        if key not in batch:
-            batch[key] = np.stack([default_row[key] for _ in range(n)], axis=0)
-            continue
-        value = np.asarray(batch[key])
-        if value.shape[1] == max_constraints:
-            out = value.copy()
-        else:
-            out = np.stack([empty_selection_tensors(max_constraints)[key] for _ in range(n)], axis=0)
-            k = min(value.shape[1], max_constraints)
-            out[:, :k] = value[:, :k]
-        if default is not None and key == "selection_mask":
-            empty_rows = ~out.any(axis=1)
-            if empty_rows.any():
-                for fill_key in SELECTION_KEYS:
-                    if fill_key in batch:
-                        fill_value = np.asarray(batch[fill_key])
-                        if fill_value.shape[1] == max_constraints:
-                            fill_out = fill_value.copy()
-                        else:
-                            fill_out = np.stack([empty_selection_tensors(max_constraints)[fill_key] for _ in range(n)], axis=0)
-                            k2 = min(fill_value.shape[1], max_constraints)
-                            fill_out[:, :k2] = fill_value[:, :k2]
-                    else:
-                        fill_out = np.stack([empty_selection_tensors(max_constraints)[fill_key] for _ in range(n)], axis=0)
-                    fill_out[empty_rows] = default_row[fill_key]
-                    batch[fill_key] = fill_out
-                return batch
-        batch[key] = out
-    return batch
-
-
-def resolve_selection_source(
-    path: str | Path | None,
-    split: str,
-    config: Mapping[str, Any] | None = None,
-    species_table: SpeciesTable | None = None,
-) -> SelectionSource:
-    table = species_table or default_species_table()
-    cfg = config or {}
-    composition = str(cfg.get("composition", "match")).strip().lower()
-    if composition not in {"match", "append"}:
-        raise ValueError(
-            "selection.composition must be either 'match' or 'append', "
-            f"got {composition!r}"
-        )
-    raw_config_conditions = cfg.get("conditions", [])
-    config_present = isinstance(raw_config_conditions, Sequence) and not isinstance(raw_config_conditions, (str, bytes)) and len(raw_config_conditions) > 0
-    config_conditions = raw_config_conditions if config_present else []
-    config_k = selection_max_constraints(cfg, len(config_conditions) if isinstance(config_conditions, Sequence) else 0)
-    h5_split_text = h5_root_text = None
-    has_per_event = False
-    per_event_k = 0
-    split_conditions: list[dict[str, Any]] = []
-    root_conditions: list[dict[str, Any]] = []
-    if path is not None:
-        import h5py
-
-        with h5py.File(path, "r") as handle:
-            group = handle[split] if split in handle else next(iter(handle.values()))
-            h5_split_text = _decode_attr(group.attrs.get(SELECTION_ATTR))
-            h5_root_text = _decode_attr(handle.attrs.get(SELECTION_ATTR))
-            if h5_split_text:
-                split_conditions = normalize_conditions(json.loads(h5_split_text), table)
-            if h5_root_text:
-                root_conditions = normalize_conditions(json.loads(h5_root_text), table)
-            selection = _selection_group(group)
-            if selection is not None:
-                missing = [key for key in SELECTION_KEYS if key not in selection]
-                if missing:
-                    raise ValueError(f"incomplete HDF5 selection group in {path}:{split}; missing {missing}")
-                has_per_event = True
-                per_event_k = int(selection["selection_mask"].shape[1])
-    if composition == "append" and config_present and has_per_event:
-        raise ValueError(
-            "selection.composition='append' is not supported for HDF5 per-event "
-            f"selection tensors in {path}:{split}; materialize the composed rows first"
-        )
-    appended_conditions = normalize_conditions(
-        {"conditions": config_conditions}, table
-    ) if config_present else []
-    combined_condition_count = (
-        max(len(split_conditions), len(root_conditions)) + len(appended_conditions)
-        if composition == "append"
-        else len(appended_conditions)
-    )
-    lengths = [config_k, per_event_k, len(split_conditions), len(root_conditions), combined_condition_count]
-    max_constraints = max([value for value in lengths if value is not None] or [0])
-    h5_specs: list[tuple[str, dict[str, np.ndarray]]] = []
-    if h5_split_text:
-        h5_specs.append(("split_attr", selection_tensors_from_conditions(json.loads(h5_split_text), table, max_constraints)))
-    if h5_root_text:
-        h5_specs.append(("root_attr", selection_tensors_from_conditions(json.loads(h5_root_text), table, max_constraints)))
-    h5_default = h5_specs[0][1] if h5_specs else None
-    for name, tensors in h5_specs[1:]:
-        if not selection_tensors_equal(h5_default, tensors, max_constraints):
-            raise ValueError(
-                f"conflicting selection conditions between {h5_specs[0][0]} and {name} "
-                f"for {path or '<memory>'}:{split}"
-            )
-
-    if composition == "append":
-        base_conditions = split_conditions or root_conditions
-        base_identities = {
-            (
-                row["observable"],
-                row["subject_kind"],
-                row["subject_species_id"],
-                row["subject_group"],
-                row["subject_role"],
-            )
-            for row in base_conditions
-        }
-        for row in appended_conditions:
-            identity = (
-                row["observable"],
-                row["subject_kind"],
-                row["subject_species_id"],
-                row["subject_group"],
-                row["subject_role"],
-            )
-            if identity in base_identities:
-                raise ValueError(
-                    "selection.composition='append' cannot overwrite or duplicate an "
-                    f"HDF5 selection identity for {path or '<memory>'}:{split}"
-                )
-            base_identities.add(identity)
-        combined_conditions = [*base_conditions, *appended_conditions]
-        default = (
-            _selection_tensors_from_normalized_conditions(
-                combined_conditions, max_constraints
-            )
-            if combined_conditions
-            else None
-        )
-    else:
-        specs = list(h5_specs)
-        if config_present:
-            specs.append(
-                (
-                    "config",
-                    selection_tensors_from_conditions(
-                        {"conditions": config_conditions}, table, max_constraints
-                    ),
-                )
-            )
-        default = specs[0][1] if specs else None
-        for name, tensors in specs[1:]:
-            if not selection_tensors_equal(default, tensors, max_constraints):
-                raise ValueError(
-                    f"conflicting selection conditions between {specs[0][0]} and {name} "
-                    f"for {path or '<memory>'}:{split}"
-                )
-    if path is not None and has_per_event and default is not None:
-        import h5py
-
-        with h5py.File(path, "r") as handle:
-            group = handle[split] if split in handle else next(iter(handle.values()))
-            n_events = int(group["selection"]["selection_mask"].shape[0]) if SELECTION_GROUP in group else int(group["selection_mask"].shape[0])
-            batch_size = 8192
-            for start in range(0, n_events, batch_size):
-                stop = min(start + batch_size, n_events)
-                batch = read_h5_selection_batch(group, slice(start, stop), max_constraints)
-                if batch is None:
-                    continue
-                mask = np.asarray(batch["selection_mask"], dtype=np.bool_)
-                for local in np.nonzero(mask.any(axis=1))[0].tolist():
-                    row = {key: value[local] for key, value in batch.items()}
-                    if not selection_tensors_equal(row, default, max_constraints):
-                        raise ValueError(
-                            f"conflicting per-event selection row {start + local} with fallback selection for {path}:{split}"
-                        )
-    active = has_per_event or default is not None or selection_enabled(cfg)
-    if default is None and active:
-        default = empty_selection_tensors(max_constraints)
-    return SelectionSource(default=default, max_constraints=max_constraints, active=active, has_per_event=has_per_event)
-
-
-def hard_selection_acceptance_from_observables(
-    selection: Mapping[str, Any],
-    observables: Mapping[str, Any],
-) -> tuple[np.ndarray, dict[str, Any]]:
-    """Evaluate one canonical hard-selection tensor row on event observables.
-
-    This is the deployment/evaluation counterpart of the ordinary ``S``
-    tensor contract.  It intentionally accepts the canonical tensors emitted
-    by :func:`resolve_selection_source`, rather than a second ad-hoc list of
-    cuts.  Lower bounds are inclusive and upper bounds are exclusive, matching
-    indexed-view filtering and the Q2/theta checkpoint gates.
-
-    The compact event-observable table currently supports the event-level
-    leptonic observables plus distinguished-particle momentum and beam angle.
-    Species/group subjects require a particle-level table and therefore fail
-    closed here instead of silently evaluating the wrong particle.
-    """
-
-    required = (
-        "selection_observable_id",
-        "selection_subject_kind_id",
-        "selection_value",
-        "selection_bound_mask",
-        "selection_hard_mask",
-        "selection_mask",
-    )
-    missing = [key for key in required if key not in selection]
-    if missing:
-        raise KeyError(f"selection tensors missing keys: {missing}")
-
-    tensors = {key: np.asarray(selection[key]) for key in required}
-    for key, value in tensors.items():
-        expected_ndim = 2 if key == "selection_value" or key == "selection_bound_mask" else 1
-        if value.ndim != expected_ndim:
-            raise ValueError(
-                "hard observable acceptance requires one canonical selection row; "
-                f"{key} has shape {value.shape}"
-            )
-    k = int(tensors["selection_mask"].shape[0])
-    if any(int(value.shape[0]) != k for value in tensors.values()):
-        raise ValueError("selection tensor widths do not match")
-    if tensors["selection_value"].shape[1:] != (2,) or tensors[
-        "selection_bound_mask"
-    ].shape[1:] != (2,):
-        raise ValueError("selection bound tensors must have trailing width two")
-
-    n_events: int | None = None
-    for key, value in observables.items():
-        array = np.asarray(value)
-        if array.ndim < 1:
-            continue
-        if n_events is None:
-            n_events = int(array.shape[0])
-        elif int(array.shape[0]) != n_events:
-            raise ValueError(
-                f"observable row-count mismatch for {key!r}: "
-                f"{array.shape[0]} != {n_events}"
-            )
-    if n_events is None:
-        raise ValueError("observable table is empty")
-
-    accepted = np.ones(n_events, dtype=np.bool_)
-    reports: list[dict[str, Any]] = []
-    active = tensors["selection_mask"].astype(np.bool_) & tensors[
-        "selection_hard_mask"
-    ].astype(np.bool_)
-    event_level = {
-        int(SelectionObservableID.Q2): ("Q2", 1.0),
-        int(SelectionObservableID.W_LEPTONIC): ("W_leptonic", 1.0),
-        int(SelectionObservableID.OMEGA): ("omega", 1.0),
-    }
-    distinguished = {
-        int(SelectionObservableID.P): ("lepton_p", 1.0),
-        int(SelectionObservableID.THETA_BEAM): (
-            "lepton_theta_deg",
-            np.pi / 180.0,
-        ),
-    }
-    for slot in np.nonzero(active)[0].tolist():
-        observable_id = int(tensors["selection_observable_id"][slot])
-        subject_kind = int(tensors["selection_subject_kind_id"][slot])
-        if observable_id in event_level:
-            if subject_kind not in {
-                int(SelectionSubjectKindID.EVENT),
-                int(SelectionSubjectKindID.DISTINGUISHED),
-            }:
-                raise ValueError(
-                    f"observable id {observable_id} with subject kind {subject_kind} "
-                    "requires a particle-level acceptance table"
-                )
-            key, conversion = event_level[observable_id]
-        elif observable_id in distinguished:
-            if subject_kind != int(SelectionSubjectKindID.DISTINGUISHED):
-                raise ValueError(
-                    f"observable id {observable_id} requires a distinguished subject, "
-                    f"got kind {subject_kind}"
-                )
-            key, conversion = distinguished[observable_id]
-        else:
-            raise ValueError(
-                f"hard selection observable id {observable_id} is not available in "
-                "the compact generated-observable table"
-            )
-        if key not in observables:
-            raise KeyError(
-                f"hard selection observable id {observable_id} requires generated key {key!r}"
-            )
-        values = np.asarray(observables[key], dtype=np.float64).reshape(-1) * float(
-            conversion
-        )
-        if values.size != n_events:
-            raise ValueError(
-                f"generated key {key!r} has {values.size} rows, expected {n_events}"
-            )
-        finite = np.isfinite(values)
-        local = finite.copy()
-        bounds = tensors["selection_bound_mask"][slot].astype(np.bool_)
-        limits = tensors["selection_value"][slot].astype(np.float64)
-        lower_failed = np.zeros(n_events, dtype=np.bool_)
-        upper_failed = np.zeros(n_events, dtype=np.bool_)
-        if bool(bounds[0]):
-            lower_failed = finite & (values < float(limits[0]))
-            local &= values >= float(limits[0])
-        if bool(bounds[1]):
-            upper_failed = finite & (values >= float(limits[1]))
-            local &= values < float(limits[1])
-        accepted &= local
-        reports.append(
-            {
-                "slot": int(slot),
-                "observable_id": observable_id,
-                "subject_kind_id": subject_kind,
-                "generated_key": key,
-                "conversion_to_selection_units": float(conversion),
-                "lower_active": bool(bounds[0]),
-                "lower": float(limits[0]) if bool(bounds[0]) else None,
-                "upper_active": bool(bounds[1]),
-                "upper": float(limits[1]) if bool(bounds[1]) else None,
-                "accepted_count": int(local.sum()),
-                "lower_rejected_count": int(lower_failed.sum()),
-                "upper_rejected_count": int(upper_failed.sum()),
-                "nonfinite_rejected_count": int((~finite).sum()),
-            }
-        )
-    receipt = {
-        "schema": "canonical_hard_selection_observable_acceptance_v1",
-        "interval_semantics": "lower_inclusive_upper_exclusive",
-        "event_count": int(n_events),
-        "hard_constraint_count": int(active.sum()),
-        "accepted_count": int(accepted.sum()),
-        "rejected_count": int((~accepted).sum()),
-        "constraints": reports,
-    }
-    return accepted, receipt
-
-
-def selection_scale_tensor(device, dtype=None):
-    import torch
-
-    if dtype is None:
-        dtype = torch.float32
-    size = max(int(obs) for obs in SelectionObservableID) + 1
-    values = torch.ones(size, dtype=dtype, device=device)
-    for obs, scale in OBSERVABLE_DEFAULT_SCALES.items():
-        values[int(obs)] = float(scale)
-    return values
+__all__ = [
+    "GROUP_ALIASES",
+    "OBSERVABLE_ALIASES",
+    "ROLE_ALIASES",
+    "SELECTION_ATTR",
+    "SELECTION_BOOL_KEYS",
+    "SELECTION_GROUP",
+    "SELECTION_KEYS",
+    "SELECTION_LONG_KEYS",
+    "SUBJECT_KIND_ALIASES",
+    "SelectionObservableID",
+    "SelectionSubjectGroupID",
+    "SelectionSubjectKindID",
+    "canonical_selection_json",
+    "empty_selection_tensors",
+    "h5_has_per_event_selection",
+    "h5_selection_signature",
+    "normalize_conditions",
+    "selection_enabled",
+    "selection_max_constraints",
+    "selection_tensors_equal",
+    "selection_tensors_from_conditions",
+]

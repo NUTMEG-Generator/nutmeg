@@ -472,22 +472,18 @@ def build_unified_open_catalog(*, force_rebuild: bool = False) -> dict:
     if _UNIFIED_CATALOG_CACHE is not None and not force_rebuild:
         return _UNIFIED_CATALOG_CACHE
 
-    from .kinematics import _standalone_cache_dir, ensure_m2_standalone_env
+    from .nuclear import catalog as orc
 
-    ensure_m2_standalone_env()
-
-    import lb65
-    from open_remnant91 import catalog as orc
-
-    # Ensure lb65.PARTICLE_Q registers nu_e (12) cleanly.
-    lb65.PARTICLE_Q.setdefault(12, (0, 0, 1, 0))
+    # Ensure PARTICLE_Q registers nu_e (12) cleanly.
+    particle_q = dict(orc.PARTICLE_Q)
+    particle_q.setdefault(12, (0, 0, 1, 0))
 
     stock_cat_path = Path(__file__).resolve().parent / "reference" / "stock_open_catalog_v1.json"
     disk_cache: Path | None = None
     if stock_cat_path.is_file():
         raw_bytes = stock_cat_path.read_bytes()
         sig = hashlib.sha256(raw_bytes).hexdigest()[:16]
-        disk_cache = _standalone_cache_dir() / f"nutmeg_unified_open_catalog_v2_{sig}.pt"
+        disk_cache = orc.standalone_cache_dir() / f"nutmeg_unified_open_catalog_v2_{sig}.pt"
         if not force_rebuild and disk_cache.is_file():
             try:
                 out = torch.load(disk_cache, map_location="cpu", weights_only=False)
@@ -507,12 +503,9 @@ def build_unified_open_catalog(*, force_rebuild: bool = False) -> dict:
             "reference_mass": torch.tensor(stock_data["reference_mass"], dtype=torch.float64),
         }
     else:
-        from zp.build_world import _ar
+        mapping = orc.load_stock_open_catalog_mapping()
 
-        base = _ar().env("cpu")["m"].catalog
-        mapping = {"pdg": base.pdg.detach().cpu(), "reference_mass": base.reference_mass.detach().cpu()}
-
-    orig_count = len(orc.build_catalog(mapping, lb65.PARTICLE_Q).pdg)
+    orig_count = len(orc.build_catalog(mapping, particle_q).pdg)
     original_reach = orc.reachable_identities
 
     def extended_reachable(quanta):
@@ -522,7 +515,7 @@ def build_unified_open_catalog(*, force_rebuild: bool = False) -> dict:
 
     orc.reachable_identities = extended_reachable
     try:
-        expanded = orc.build_catalog(mapping, lb65.PARTICLE_Q)
+        expanded = orc.build_catalog(mapping, particle_q)
     finally:
         orc.reachable_identities = original_reach
 

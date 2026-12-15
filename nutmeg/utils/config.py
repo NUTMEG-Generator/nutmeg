@@ -4,9 +4,7 @@ import argparse
 import sys
 from copy import deepcopy
 from pathlib import Path
-from typing import Any
-
-import yaml
+from typing import Any, Sequence
 
 ANSI_RESET = "\033[0m"
 ANSI_BOLD = "\033[1m"
@@ -26,9 +24,15 @@ def deep_update(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any
 
 
 def load_config(path: str | Path) -> dict[str, Any]:
+    import yaml
+
     path = Path(path)
+    if not path.is_file():
+        raise FileNotFoundError(f"config file not found: {path}")
     with path.open("r", encoding="utf-8") as handle:
         cfg = yaml.safe_load(handle) or {}
+    if not isinstance(cfg, dict):
+        raise ValueError(f"expected YAML mapping in {path}, got {type(cfg).__name__}")
     parent = cfg.get("extends")
     if parent:
         parent_path = Path(parent)
@@ -39,8 +43,16 @@ def load_config(path: str | Path) -> dict[str, Any]:
 
 
 def load_raw_config(path: str | Path) -> dict[str, Any]:
-    with Path(path).open("r", encoding="utf-8") as handle:
-        return yaml.safe_load(handle) or {}
+    import yaml
+
+    resolved = Path(path)
+    if not resolved.is_file():
+        raise FileNotFoundError(f"config file not found: {resolved}")
+    with resolved.open("r", encoding="utf-8") as handle:
+        cfg = yaml.safe_load(handle) or {}
+    if not isinstance(cfg, dict):
+        raise ValueError(f"expected YAML mapping in {resolved}, got {type(cfg).__name__}")
+    return cfg
 
 
 def parent_config_path(path: str | Path) -> Path | None:
@@ -86,6 +98,8 @@ def _has_path(value: Any, path: tuple[str, ...]) -> bool:
 
 
 def _inline_yaml(value: Any) -> str:
+    import yaml
+
     dumped = yaml.safe_dump(value, default_flow_style=True, sort_keys=False).splitlines()
     lines = [line for line in dumped if line != "..."]
     return lines[0] if lines else "null"
@@ -104,6 +118,8 @@ def _plain_yaml(value: Any, indent: int = 0) -> list[tuple[str, tuple[str, ...]]
             else:
                 lines.append((f"{pad}{key}: {_inline_yaml(child)}", path))
     else:
+        import yaml
+
         for line in yaml.safe_dump(value, sort_keys=False).splitlines():
             lines.append((f"{pad}{line}", ()))
     return lines
@@ -154,18 +170,28 @@ def dump_config_yaml(
     return "\n".join(out) + "\n"
 
 
-def config_dump_main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description="Dump a resolved GENIE NUTMEG YAML config.")
-    parser.add_argument("config", help="Config YAML file to resolve.")
+def config_dump_main(argv: Sequence[str] | None = None, prog: str | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog=prog,
+        description="Resolve a NUTMEG YAML/JSON config (expanding `extends:` inheritance) and print the merged result.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Examples:\n"
+            "  nutmeg config-dump configs/m2_train_fast_defaults.json\n"
+            "  nutmeg config-dump path/to/child.yaml --color never"
+        ),
+    )
+    parser.add_argument("config", help="Config YAML or JSON file to resolve.")
     parser.add_argument(
         "--color",
         choices=("auto", "always", "never"),
         default="auto",
-        help="Color target-file values green and inherited values dim.",
+        help="Color target-file values green, matching parent values cyan, and inherited values dim (default: auto).",
     )
-    args = parser.parse_args(argv)
+    args = parser.parse_args(list(argv) if argv is not None else None)
     use_color = args.color == "always" or (args.color == "auto" and sys.stdout.isatty())
     sys.stdout.write(dump_config_yaml(args.config, color=use_color))
+    return 0
 
 
 def get_cfg(cfg: dict[str, Any], dotted: str, default: Any = None) -> Any:

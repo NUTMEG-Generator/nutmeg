@@ -36,7 +36,7 @@ Trained jointly across diverse Monte Carlo neutrino event generators (GENIE, NuW
 - **Direct adaptation to experimental data releases:** Fine-tune pretrained checkpoints directly on published or custom differential cross-section measurements (`nutmeg adapt`) via latent-space, parameter-efficient LoRA, or full-weight adaptation — with built-in loaders for **MicroBooNE**, **T2K ND280**, and **MINERvA LE**, plus a simple custom-dataset API for any experiment.
 - **Theory-guided adaptation & weak-scattering constraints:** Enforces model-independent scattering physics during both training and experimental adaptation — including Born one-boson-exchange energy scaling, finite-lepton-mass response-tensor positivity, lepton-flavor universality ($\nu_\mu \leftrightarrow \nu_e$), and charge symmetry ($\nu \leftrightarrow \bar{\nu}$) — preventing unphysical drift on narrow-beam fits while improving blind holdout and cross-energy generalization. Penalties are enforced softly allowing the model to learn departures from approximate rules.
 - **Calibrated experimental + nuclear-model uncertainties:** Combines experimental statistical and systematic covariances with nuclear-model uncertainty learned across the generator ensemble, enabling reliable uncertainty propagation to unseen observables, cross-nucleus transfers ($^{40}\mathrm{Ar} \to \mathrm{CH}$), and long-baseline oscillation contours without retraining.
-- **Generator-to-HDF5 data toolkit & macOS/Linux portability:** CLI tools convert **GENIE GST** and **NUISANCE flat ROOT trees** (NuWro, NEUT, GiBUU, GENIE) into validated HDF5 event shards. Pure-Python standalone installation works out of the box on macOS (CPU) and Linux (CPU & multi-GPU NVIDIA CUDA) with zero `PYTHONPATH` setup.
+- **Generator-to-HDF5 data toolkit & macOS/Linux portability:** CLI tools convert **GENIE GST** and **NUISANCE flat ROOT trees** (NuWro, NEUT, GiBUU, GENIE) into validated HDF5 event shards. Pure-Python wheel installation works out of the box on macOS (CPU) and Linux (CPU & multi-GPU NVIDIA CUDA) with zero `PYTHONPATH` setup.
 
 ---
 
@@ -142,7 +142,7 @@ Enforcing differentiable Born one-boson-exchange scaling, finite-lepton-mass res
 
 ## Installation
 
-NUTMEG requires **Python 3.11 or 3.12** on **macOS** or **Linux**. We recommend [`uv`](https://docs.astral.sh/uv/) for fast, reproducible environments (`pip` works equally well).
+NUTMEG requires **Python 3.11–3.13** on **macOS** or **Linux**. We recommend [`uv`](https://docs.astral.sh/uv/) for fast, reproducible environments (`pip` works equally well). Core dependencies stay lightweight (`torch`, `numpy`, `scipy`, `h5py`, `PyYAML`, `huggingface-hub`), with modular extras (`[root]`, `[plot]`, `[train]`, `[parquet]`, `[jit]`, `[all]`, `[dev]`).
 
 ### Using `uv` (recommended)
 
@@ -151,7 +151,7 @@ git clone https://github.com/NUTMEG-Generator/nutmeg.git
 cd nutmeg
 uv venv --python 3.12
 source .venv/bin/activate
-uv pip install -e ".[dev]"
+uv pip install -e ".[all,dev]"
 ```
 
 ### Using `pip`
@@ -162,23 +162,11 @@ cd nutmeg
 python3.12 -m venv .venv
 source .venv/bin/activate
 pip install --upgrade pip
-pip install -e .
+pip install -e .             # lean inference, HDF5 & bundled adaptation core
+pip install -e ".[all]"      # include ROOT, matplotlib, tensorboard, parquet & numba extras
 ```
 
-### Making `nutmeg` available on your `PATH`
-
-With `.venv` activated (`source .venv/bin/activate`), `nutmeg` is already on your `PATH` in the current shell. You can also run commands without activating via `uv run nutmeg ...`, or make `nutmeg` available globally in every new terminal:
-
-```bash
-# Option A (with uv): expose all nutmeg CLI commands in ~/.local/bin
-uv tool install --python 3.12 -e .
-
-# Option B: add this repository's .venv/bin to your shell profile (zsh on macOS / bash on Linux)
-echo "export PATH=\"$PWD/.venv/bin:\$PATH\"" >> ~/.zshrc   # use ~/.bashrc for bash
-source ~/.zshrc
-```
-
-> **Linux + NVIDIA GPU:** Install a CUDA-enabled PyTorch wheel matching your cluster driver (see [`docs/installation.md`](docs/installation.md) for CUDA, CERN LXPLUS, and NERSC Perlmutter instructions).
+> **Linux + NVIDIA GPU:** Install a CUDA-enabled PyTorch wheel matching your cluster driver (see [`docs/installation.md`](docs/installation.md) for extras, CUDA, CERN LXPLUS, and NERSC Perlmutter instructions).
 
 Verify your installation:
 
@@ -190,22 +178,21 @@ nutmeg info
 
 ## Quick Start
 
-### 1. Browse and download pretrained models from Hugging Face
+### 1. Browse and download official v0.1 models from Hugging Face
 
-Released checkpoints and experimental tunes are hosted at **[huggingface.co/NUTMEG-Generator](https://huggingface.co/NUTMEG-Generator)** (starting with the `0.11–50 GeV` multi-channel foundation model and MicroBooNE experimental tunes):
+Official v0.1 releases are hosted at **[huggingface.co/NUTMEG-Generator](https://huggingface.co/NUTMEG-Generator)** (`NUTMEG-Generator/nutmeg-m2-50gev` foundation model and `NUTMEG-Generator/nutmeg-m2-microboone-tune` MicroBooNE tune & 112D UQ release):
 
 ```bash
-# List published and planned NUTMEG models
+# List published NUTMEG models
 nutmeg models
 
 # Download a model release from Hugging Face Hub
-# (Behind strict HTTP proxies, prefix with `HF_HUB_DISABLE_XET=1` if Xet stalls)
 nutmeg download NUTMEG-Generator/nutmeg-m2-50gev --sha256
 ```
 
-### 2. Sample neutrino–nucleus events
+### 2. Sample, score, and inspect neutrino–nucleus events
 
-Generate events directly from a Hugging Face model ID or a local checkpoint, verify exact four-momentum conservation, and save to `.npz` or NUTMEG v2 `.h5`:
+Generate events directly from a Hugging Face model ID or a local checkpoint, verify exact four-momentum conservation, and save to NUTMEG v2 `.h5` or `.npz`:
 
 ```bash
 # Sample 5,000 nu_mu + Ar40 events between 0.2 and 5.0 GeV
@@ -219,14 +206,17 @@ nutmeg sample \
 
 See [`docs/h5_format.md`](docs/h5_format.md) for the complete HDF5 schema and [`examples/read_and_plot_h5.py`](examples/read_and_plot_h5.py) to inspect conservation residuals and plot generated events.
 
-Or from Python (see [`examples/quickstart_sample.py`](examples/quickstart_sample.py)):
+Or use the typed top-level Python API (see [`examples/quickstart_sample.py`](examples/quickstart_sample.py)):
 
 ```python
-from nutmeg.cli.sample import load_m2_generator, sample_events
+import nutmeg
 
-gen = load_m2_generator("NUTMEG-Generator/nutmeg-m2-50gev")
-events = sample_events(gen, channel="nu14_Ar40", n_events=2000, energy_gev=1.5)
-print(f"Valid: {events['valid_frac']:.4%}, max |dP_lab| = {events['max_dp_lab_gev']:.2e} GeV")
+gen = nutmeg.load("NUTMEG-Generator/nutmeg-m2-50gev")
+events = nutmeg.sample(gen, channel="nu14_Ar40", n_events=2000, energy_gev=1.5)
+lp = nutmeg.log_prob(gen, events)
+sigma = nutmeg.cross_section(gen, channel="nu14_Ar40", energy_gev=1.5)
+print(f"Valid: {events.valid_frac:.4%}, max |dP_lab| = {events.max_dp_lab_gev:.2e} GeV, sigma = {sigma:.3f}e-38 cm^2")
+events.to_h5("numu_ar40_1p5gev.h5")
 ```
 
 ### 3. Adapt a pretrained model to an experimental data release
@@ -241,7 +231,6 @@ nutmeg adapt list-releases
 nutmeg adapt demo --release t2k_nd280_cc0pi_stv
 
 # Adapt a pretrained checkpoint directly on bundled T2K ND280 data with blind MINERvA LE holdout
-# (To also include MicroBooNE, first download DataRelease.root per data/experimental/microboone_2609_40237/README.md and pass --release microboone_cc0pi_np)
 nutmeg adapt run \
   --model NUTMEG-Generator/nutmeg-m2-50gev \
   --release t2k_nd280_cc0pi_stv \
@@ -253,7 +242,7 @@ nutmeg adapt run \
 ### 4. Convert GENIE or NUISANCE ROOT files to NUTMEG HDF5
 
 ```bash
-# Convert GENIE GST ROOT files (*.gst.root)
+# Convert GENIE GST ROOT files (*.gst.root; requires `pip install "nutmeg-generator[root]"`)
 nutmeg convert-gst \
   --input-dir /path/to/genie_gst_files \
   --output-dir ./h5_v2/genie_ar40 \
@@ -268,7 +257,7 @@ nutmeg convert-nuisflat \
   --workers 4
 
 # Verify the HDF5 schema contract on any generated shard
-nutmeg h5-contract ./h5_v2/genie_ar40/train/numu_ar40_train_0000.h5
+nutmeg h5-contract ./h5_v2/genie_ar40/train/numu_ar40_train_0000.h5 --strict --require-known
 ```
 
 ### 5. Verify everything offline (no external downloads required)
@@ -286,20 +275,23 @@ Every tool is available both as `nutmeg <command>` and as a standalone `nutmeg-<
 
 | Command | Standalone Alias | Purpose |
 | --- | --- | --- |
-| `nutmeg info` | `nutmeg-info` | Inspect installation, PyTorch backend, and supported channels |
+| `nutmeg info` | `nutmeg-info` | Inspect installation, PyTorch/CUDA backend, and supported channels |
 | `nutmeg models` | `nutmeg-models` | List models on [huggingface.co/NUTMEG-Generator](https://huggingface.co/NUTMEG-Generator) |
 | `nutmeg download` | `nutmeg-download` | Download a model snapshot from Hugging Face Hub |
 | `nutmeg sample` | `nutmeg-sample` | Generate events to `.h5` or `.npz` with conservation audit |
 | `nutmeg adapt` | `nutmeg-adapt` | Adapt pretrained models to published or custom experimental releases |
-| `nutmeg convert-gst` | `nutmeg-convert-gst` | Convert GENIE GST ROOT files to validated HDF5 shards |
+| `nutmeg convert-gst` | `nutmeg-convert-gst` | Convert GENIE GST ROOT files to validated v2 HDF5 shards |
 | `nutmeg convert-nuisflat` | `nutmeg-convert-nuisflat` | Convert NUISANCE flat ROOT files (NuWro/NEUT/GiBUU/GENIE) |
 | `nutmeg build-shards` | `nutmeg-build-shards` | Build multi-channel training shards and world registry (`worlds.json`) |
 | `nutmeg h5-contract` | `nutmeg-h5-contract` | Validate and inspect an HDF5 event shard contract |
-| `nutmeg h5-explorer` | `nutmeg-h5-explorer` | Compute and cache physics observables from HDF5 files |
+| `nutmeg h5-explorer` | `nutmeg-h5-explorer` | Describe HDF5 shards and cache physics observables |
 | `nutmeg train` | `nutmeg-train` | Train a multi-channel NUTMEG event generator (single GPU or DDP) |
 | `nutmeg validate` | `nutmeg-validate` | Run physics validation and generate `master_plots.pdf` + CSVs |
-| `nutmeg uq` | `nutmeg-uq` | Run uncertainty quantification and compact sensitivity-bundle pipelines |
-| `nutmeg check-defaults` | `nutmeg-check-defaults` | Preflight registered training and UQ default JSON profiles |
+| `nutmeg validate-matrix` | `nutmeg-validate-matrix` | Run full multi-channel, multi-world validation matrix |
+| `nutmeg uq` | `nutmeg-uq` | Run uncertainty quantification and 112D JVP release-bundle pipelines |
+| `nutmeg check-defaults` | `nutmeg-check-defaults` | Preflight packaged training, inference, and UQ default JSON profiles |
+| `nutmeg config-dump` | `nutmeg-config-dump` | Resolve and print nested YAML/JSON configuration files |
+| `nutmeg log` | `nutmeg-log` | Inspect and follow a training log CSV |
 | `nutmeg banner` | `nutmeg-banner` | Display the Ouroboros Chipmunk terminal banner |
 
 > **Scripting & batch logs:** Interactive terminals display the Ouroboros Chipmunk banner (auto-sizing between full and compact half-block sprites, or strict 7-bit ASCII when `NO_COLOR` is set). Non-TTY batch logs automatically fall back to a clean single-line header. Pass `--no-banner` or set `NUTMEG_NO_BANNER=1` to silence it completely.
@@ -310,7 +302,7 @@ Every tool is available both as `nutmeg <command>` and as a standalone `nutmeg-<
 
 | Topic | Guide |
 | --- | --- |
-| macOS & Linux install, CUDA setup, runnable examples | [`docs/installation.md`](docs/installation.md) |
+| macOS & Linux install, extras, CUDA setup, runnable examples | [`docs/installation.md`](docs/installation.md) |
 | Adapting NUTMEG to published or custom experimental releases | [`docs/experimental_adaptation.md`](docs/experimental_adaptation.md) |
 | Full CLI & generator-to-HDF5 conversion guide | [`docs/cli_guide.md`](docs/cli_guide.md) |
 | Multi-channel generator architecture, cross-section head & Born constraints | [`docs/architecture.md`](docs/architecture.md) |
@@ -331,7 +323,7 @@ All NUTMEG logos and brand assets live under [`assets/`](assets/):
 - [`assets/logos/`](assets/logos/) — transparent chipmunk logos (Marquee, Hoard, and Tumble, in gold and blue) for talks, posters, and papers. Each comes without a subtitle and with a subtitle for light backgrounds (`-subtitle-on-light`), dark backgrounds (`-subtitle-on-dark`), or either (`-subtitle-on-any`, outlined text for pages that follow light/dark mode).
 - [`assets/logos/square/`](assets/logos/square/) — square, padded versions for avatars and profile pictures.
 - [`assets/banners/`](assets/banners/) — the README banners (2400×800 pixel-art event displays around the Tumble logo), one for dark mode and one for light mode.
-- [`assets/showcase/`](assets/showcase/) — the showcase figures used above.
+- [`assets/showcase/`](assets/showcase/) — the showcase figures used above and in `website/`.
 
 ---
 

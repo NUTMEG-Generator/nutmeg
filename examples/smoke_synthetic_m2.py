@@ -14,7 +14,11 @@ from nutmeg.data.particle_registry import default_particle_registry_v2
 from nutmeg.m2.channels import CHANNELS, NUISANCE_CHANNELS, TARGET_INFO, channel_support
 from nutmeg.m2.composition import RateHeadM2
 from nutmeg.theory.born_basis import BornFreeMultiChannel
-from nutmeg.uq.t1_bounds import compute_rank_aware_t1_shrinkage
+
+try:
+    from nutmeg.uq.bounds import compute_rank_aware_t1_shrinkage
+except ModuleNotFoundError:
+    from nutmeg.uq.t1_bounds import compute_rank_aware_t1_shrinkage
 
 
 def main() -> None:

@@ -1,25 +1,21 @@
 from __future__ import annotations
 
-import json
-import subprocess
+import inspect
 
 import h5py
 import numpy as np
 
+import nutmeg.evaluation.h5_physics_explorer as explorer_mod
+from nutmeg.data.h5_writer import write_generated_h5_shard
 from nutmeg.evaluation.h5_physics_explorer import (
     build_observable_cache,
-    build_remote_cache_commands,
-    bytes_from_gb,
     describe_h5,
-    ensure_local_h5,
-    ensure_local_h5_set,
     expand_h5_paths,
     load_observable_cache,
-    local_raw_cache_path,
     plan_event_indices,
-    run_remote_cache_query,
 )
-from nutmeg.evaluation.observables import p4_from_pdg_p3_numpy
+from nutmeg.physics.nuclear import ground_state_nuclear_mass
+from nutmeg.physics.registry import p4_from_pdg_p3_numpy
 
 
 def _write_tiny_h5(path, *, split="val", n=8):
@@ -170,94 +166,65 @@ def test_cache_round_trip_and_beam_energy_filter(tmp_path):
 
 
 
-def test_local_or_pull_resolves_existing_local_cache(tmp_path):
-    remote_path = "/eos/example/large_val.h5"
-    target = local_raw_cache_path(remote_path, cache_dir=tmp_path)
-    target.parent.mkdir(parents=True)
-    target.write_bytes(b"cached")
-
-    assert ensure_local_h5(remote_path, cache_dir=tmp_path, pull=False) == target
+def test_explorer_has_no_hardcoded_lxplus_or_ssh_wrappers():
+    src = inspect.getsource(explorer_mod)
+    assert "lxplus.cern.ch" not in src
+    assert not hasattr(explorer_mod, "DEFAULT_REMOTE_HOST")
+    assert not hasattr(explorer_mod, "run_remote_cache_query")
 
 
-def test_local_or_pull_set_respects_cached_size_limit(tmp_path):
-    remote_path = "/eos/example/large_val.h5"
-    target = local_raw_cache_path(remote_path, cache_dir=tmp_path)
-    target.parent.mkdir(parents=True)
-    target.write_bytes(b"cached")
+def test_v2_hyperon_lambda0_exact_charge_and_baryon_conservation(tmp_path):
+    """Regression check: 545-species ParticleRegistry v2 resolves Lambda0 (3122) charge=0, baryon=1 cleanly."""
+    shard = tmp_path / "hyperon_v2.h5"
+    m_ar40 = ground_state_nuclear_mass(40, 18)
+    m_cl39 = ground_state_nuclear_mass(39, 17)
+    # nu_mu (14) + Ar40 (1000180400) -> mu- (13) + K+ (321) + Lambda0 (3122) + Cl39 remnant (A=39, Z=17)
+    # Initial: Q=18, B=40, L_mu=1. Final: mu- (Q=-1,L_mu=1) + K+ (Q=+1,B=0) + Lambda0 (Q=0,B=1) + Cl39 (Q=17,B=39)?
+    # Wait: Q_final = -1 + 1 + 0 + 17 = 17 != 18! Use Ar39 remnant (A=39, Z=18): Q_final = -1 + 1 + 0 + 18 = 18, B_final = 1 + 39 = 40!
+    m_ar39 = ground_state_nuclear_mass(39, 18)
+    del m_cl39
+    final_pdg = np.asarray([[13, 321, 3122]], dtype=np.int64)
+    final_p3 = np.asarray([[[0.1, 0.0, 1.5], [-0.1, 0.1, 0.6], [0.0, -0.1, 0.8]]], dtype=np.float32)
+    final_p4 = p4_from_pdg_p3_numpy(final_pdg, final_p3)
+    e_sum_vis = float(final_p4[0, :, 0].sum())
+    e_nu = e_sum_vis + m_ar39 - m_ar40
+    rem_p3 = np.asarray([[0.0, 0.0, e_nu]], dtype=np.float64) - final_p4[0, :, 1:].sum(axis=0, keepdims=True)
+    rem_e = float(np.sqrt(m_ar39**2 + float((rem_p3**2).sum())))
+    # Adjust e_nu so energy closes too (solve E_nu + m_Ar40 = E_vis + sqrt(m_Ar39^2 + (E_nu - pz_vis)^2 + pT_vis^2))
+    pz_vis = float(final_p4[0, :, 3].sum())
+    pt2_vis = float(final_p4[0, :, 1].sum() ** 2 + final_p4[0, :, 2].sum() ** 2)
+    # Let A_const = e_sum_vis - m_ar40; (E_nu - A_const)^2 = m_ar39^2 + pt2_vis + (E_nu - pz_vis)^2
+    a_const = e_sum_vis - m_ar40
+    e_nu_exact = (m_ar39**2 + pt2_vis + pz_vis**2 - a_const**2) / (2.0 * (pz_vis - a_const))
+    rem_p3_exact = np.asarray([[-float(final_p4[0, :, 1].sum()), -float(final_p4[0, :, 2].sum()), e_nu_exact - pz_vis]], dtype=np.float32)
+    del rem_e
 
-    assert ensure_local_h5_set(remote_path, cache_dir=tmp_path, pull=False, max_total_size_bytes=6) == [target]
-    try:
-        ensure_local_h5_set(remote_path, cache_dir=tmp_path, pull=False, max_total_size_bytes=2)
-    except ValueError as exc:
-        assert "exceeding max_total_size_bytes" in str(exc)
-    else:
-        raise AssertionError("expected size limit to reject cached file")
-
-
-def test_local_or_pull_remote_glob_limits_before_scp(tmp_path, monkeypatch):
-    calls = []
-
-    def fake_run(command, **kwargs):
-        calls.append(command)
-        if command[0] == "ssh":
-            manifest = [
-                {"path": "/eos/example/a.h5", "size": 4},
-                {"path": "/eos/example/b.h5", "size": 4},
-            ]
-            return subprocess.CompletedProcess(command, 0, stdout=json.dumps(manifest))
-        if command[0] == "scp":
-            target = command[-1]
-            with open(target, "wb") as handle:
-                handle.write(b"data")
-            return subprocess.CompletedProcess(command, 0)
-        raise AssertionError(command)
-
-    monkeypatch.setattr("subprocess.run", fake_run)
-
-    paths = ensure_local_h5_set(
-        "/eos/example/*.h5",
-        cache_dir=tmp_path,
-        pull=True,
-        max_files=1,
-        max_total_size_bytes=8,
-    )
-
-    assert len(paths) == 1
-    assert paths[0].exists()
-    assert [call[0] for call in calls] == ["ssh", "scp"]
-    assert "/eos/example/a.h5" in calls[1][2]
-
-
-def test_remote_command_is_bounded_and_not_condor(tmp_path):
-    commands = build_remote_cache_commands(
-        "/eos/example/large_val.h5",
+    initial_pdg = np.asarray([[14, 1000180400]], dtype=np.int64)
+    initial_p4 = np.asarray([[[e_nu_exact, 0.0, 0.0, e_nu_exact], [m_ar40, 0.0, 0.0, 0.0]]], dtype=np.float32)
+    write_generated_h5_shard(
+        shard,
+        {
+            "initial_pdg": initial_pdg,
+            "initial_p4": initial_p4,
+            "initial_mask": np.ones((1, 2), dtype=np.bool_),
+            "final_pdg": final_pdg,
+            "final_p3": final_p3,
+            "final_p4": final_p4.astype(np.float32),
+            "final_mask": np.ones((1, 3), dtype=np.bool_),
+            "remnant_present": np.asarray([True]),
+            "remnant_A": np.asarray([39], dtype=np.int64),
+            "remnant_Z": np.asarray([18], dtype=np.int64),
+            "remnant_N": np.asarray([21], dtype=np.int64),
+            "remnant_ground_mass": np.asarray([m_ar39], dtype=np.float32),
+            "remnant_p3": rem_p3_exact,
+            "remnant_excitation": np.asarray([0.0], dtype=np.float32),
+            "remnant_valid_AZ": np.asarray([True]),
+            "remnant_valid_closure": np.asarray([True]),
+        },
         split="val",
-        max_events=123,
-        sample_mode="stride",
-        max_files=2,
-        max_total_size_bytes=bytes_from_gb(1.0),
-        local_cache_dir=tmp_path,
     )
-
-    ssh = commands.ssh_shell
-    assert "python -m nutmeg.evaluation.h5_physics_explorer cache" in ssh
-    assert "--max-events 123" in ssh
-    assert "--max-files 2" in ssh
-    assert "--max-size-bytes 1073741824" in ssh
-    assert "condor" not in ssh.lower()
-    assert str(commands.local_output).startswith(str(tmp_path))
-
-
-def test_remote_query_dry_run_does_not_execute(tmp_path, monkeypatch):
-    calls = []
-
-    def fail_run(*args, **kwargs):
-        calls.append(args)
-        raise AssertionError("subprocess should not run in dry-run mode")
-
-    monkeypatch.setattr("subprocess.run", fail_run)
-
-    commands = run_remote_cache_query("/eos/example/large_val.h5", local_cache_dir=tmp_path, dry_run=True)
-
-    assert calls == []
-    assert commands.scp_command[0] == "scp"
+    out_npz = tmp_path / "hyperon_obs.npz"
+    build_observable_cache(shard, split="val", output=out_npz, max_events=1)
+    arrays, _ = load_observable_cache(out_npz)
+    assert np.isfinite(arrays["charge_residual"][0]) and arrays["charge_residual"][0] == 0.0
+    assert np.isfinite(arrays["baryon_residual"][0]) and arrays["baryon_residual"][0] == 0.0

@@ -9,27 +9,31 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from nutmeg.uq.global_tension_evaluators import (
+from nutmeg.experiments import combine_ch_per_nucleon
+from nutmeg.experiments.kinematics import (
     MUON_MASS_GEV,
     PION_CHARGED_MASS_GEV,
     PROTON_MASS_GEV,
-    MINERvACC1Pi2017Evaluator,
-    MINERvACCIncEvaluator,
-    T2KND280CC1PiEvaluator,
-    combine_ch_per_nucleon,
+    compute_gki_kinematics,
     compute_minerva_w_exp,
     compute_t2k_adler_angles,
-    select_minerva_cc1pi_2017,
-    select_minerva_ccinc_low_recoil,
-    select_t2k_nd280_cc1pi_1909,
 )
-from nutmeg.uq.joint_rate_shape import ExperimentBlockSpec
-from nutmeg.uq.microboone_gki_2310 import (
+from nutmeg.experiments.microboone.gki_2310 import (
     GKI_ALL_OBSERVABLES,
     MicroBooNEGKI2310Evaluator,
-    compute_gki_kinematics,
     select_microboone_gki_cc1p0pi,
 )
+from nutmeg.experiments.minerva import (
+    MINERvACC1Pi2017Evaluator,
+    MINERvACCIncEvaluator,
+    select_minerva_cc1pi_2017,
+    select_minerva_ccinc_low_recoil,
+)
+from nutmeg.experiments.t2k import (
+    T2KND280CC1PiEvaluator,
+    select_t2k_nd280_cc1pi_1909,
+)
+from nutmeg.uq.tension import ExperimentBlockSpec
 
 PHASE_B_DIR = Path("data/experimental/phase_b_global_tension")
 

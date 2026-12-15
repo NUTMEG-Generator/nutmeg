@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12"]
+        python-version: ["3.11", "3.12", "3.13"]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -32,7 +32,7 @@ jobs:
           uv pip install -e ".[dev]"
 
       - name: Lint (ruff)
-        run: uv run ruff check nutmeg scripts tests examples
+        run: uv run ruff check nutmeg tests examples
 
       - name: CLI smoke check
         run: |
@@ -40,13 +40,48 @@ jobs:
           uv run nutmeg --no-banner info
           uv run nutmeg --no-banner models --offline
           uv run nutmeg --no-banner adapt demo
+          uv run nutmeg --no-banner check-defaults m2-train --tier exact
           uv run nutmeg --banner ascii --help >/dev/null
 
-      - name: Unit tests
+      - name: Fast unit tests
         run: uv run pytest -m "not slow"
 
+  wheel-isolation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+
+      - name: Build wheel
+        run: |
+          uv python install 3.12
+          uv build --wheel --out-dir dist
+
+      - name: Verify standalone wheel in /tmp without repository checkout
+        run: |
+          WHEEL_PATH="$(ls "$PWD"/dist/nutmeg_generator-*.whl)"
+          SMOKE_SCRIPT="$PWD/examples/smoke_synthetic_m2.py"
+          ADAPT_SCRIPT="$PWD/examples/adapt_to_experiment.py"
+          mkdir -p /tmp/nutmeg-wheel-check
+          cd /tmp/nutmeg-wheel-check
+          uv venv --python 3.12 /tmp/nutmeg-wheel-venv
+          uv pip install --python /tmp/nutmeg-wheel-venv/bin/python "$WHEEL_PATH"
+          /tmp/nutmeg-wheel-venv/bin/python -c "import nutmeg; assert 'load' in nutmeg.__all__; print('nutmeg', nutmeg.__version__)"
+          /tmp/nutmeg-wheel-venv/bin/nutmeg --version
+          /tmp/nutmeg-wheel-venv/bin/nutmeg --no-banner info
+          /tmp/nutmeg-wheel-venv/bin/nutmeg --no-banner models --offline
+          /tmp/nutmeg-wheel-venv/bin/nutmeg --no-banner adapt demo
+          /tmp/nutmeg-wheel-venv/bin/nutmeg --no-banner check-defaults m2-train --tier exact
+          /tmp/nutmeg-wheel-venv/bin/nutmeg --no-banner check-defaults uq eval --print-profile >/dev/null
+          /tmp/nutmeg-wheel-venv/bin/nutmeg build-shards --help >/dev/null
+          /tmp/nutmeg-wheel-venv/bin/nutmeg uq --help >/dev/null
+          /tmp/nutmeg-wheel-venv/bin/nutmeg h5-contract --help >/dev/null
+          /tmp/nutmeg-wheel-venv/bin/python "$SMOKE_SCRIPT"
+          /tmp/nutmeg-wheel-venv/bin/python "$ADAPT_SCRIPT"
+
   macos-check:
-    if: github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
@@ -67,7 +102,7 @@ jobs:
           uv pip install -e ".[dev]"
 
       - name: Lint (ruff)
-        run: uv run ruff check nutmeg scripts tests examples
+        run: uv run ruff check nutmeg tests examples
 
       - name: CLI smoke check
         run: |
@@ -75,7 +110,8 @@ jobs:
           uv run nutmeg --no-banner info
           uv run nutmeg --no-banner models --offline
           uv run nutmeg --no-banner adapt demo
+          uv run nutmeg --no-banner check-defaults m2-train --tier exact
           uv run nutmeg --banner ascii --help >/dev/null
 
-      - name: Unit tests
+      - name: Fast unit tests
         run: uv run pytest -m "not slow"

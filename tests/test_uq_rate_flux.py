@@ -1021,13 +1021,11 @@ def test_lock_norm_offset_normalized_shape_optimization_and_registered_defaults(
     assert np.linalg.norm(th_cur[1:]) > 0.03
     assert fin_chi2 < 0.05 * init_chi2
 
-    # 3. Verify registered UQ JSON profiles & scripts/check_uq_defaults.py CLI
-    repo_root = Path(__file__).resolve().parents[1]
-    checker_script = repo_root / "scripts" / "check_uq_defaults.py"
+    # 3. Verify registered UQ JSON profiles & `nutmeg check-defaults uq` CLI
     for kind, loader in (("eval", load_eval_defaults), ("solver", load_solver_defaults)):
         prof = loader()
         s = prof["settings"]
-        assert s["m2_multichan_base_step"] == 100000
+        assert s["m2_multichan_base_step"] == 80000
         assert s["observable_mode"] == "rate_shape"
         assert s["rate_model"] == "blogspline_k5_matern32"
         assert s["rate_knots"] == 5
@@ -1037,7 +1035,7 @@ def test_lock_norm_offset_normalized_shape_optimization_and_registered_defaults(
         rec_path = tmp_path / f"rec_{kind}.json"
         rec_path.write_text(json.dumps({"profile": prof["profile"], "settings": s}), encoding="utf-8")
         proc = subprocess.run(
-            [sys.executable, str(checker_script), kind, str(rec_path)],
+            [sys.executable, "-m", "nutmeg", "check-defaults", "uq", kind, str(rec_path)],
             capture_output=True,
             text=True,
             check=False,

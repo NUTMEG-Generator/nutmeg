@@ -2,49 +2,105 @@
 from __future__ import annotations
 
 import argparse
+import difflib
 import json
+import math
 import os
-import sys
 import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, Literal
 
-import numpy as np
-import torch
-
-import nutmeg._runtime  # noqa: F401
-from nutmeg.cli.banner import print_banner
+from nutmeg.cli._common import prepare_subcommand_cli, print_cli_error
 from nutmeg.cli.hf import _configure_hf_proxy_defaults, is_hf_repo_id, resolve_model_checkpoint
+
+if TYPE_CHECKING:
+    import numpy as np
+    import torch
+
+_SUPPORTED_CHANNELS: tuple[tuple[str, str, str], ...] = (
+    ("nu14_Ar40", "nu_mu (PDG 14)", "Ar-40 (PDG 1000180400)"),
+    ("nu-14_Ar40", "anti-nu_mu (PDG -14)", "Ar-40 (PDG 1000180400)"),
+    ("nu12_Ar40", "nu_e (PDG 12)", "Ar-40 (PDG 1000180400)"),
+    ("nu-12_Ar40", "anti-nu_e (PDG -12)", "Ar-40 (PDG 1000180400)"),
+    ("nu14_C12", "nu_mu (PDG 14)", "C-12 (PDG 1000060120)"),
+    ("nu-14_C12", "anti-nu_mu (PDG -14)", "C-12 (PDG 1000060120)"),
+    ("nu12_C12", "nu_e (PDG 12)", "C-12 (PDG 1000060120)"),
+    ("nu-12_C12", "anti-nu_e (PDG -12)", "C-12 (PDG 1000060120)"),
+    ("nu14_O16", "nu_mu (PDG 14)", "O-16 (PDG 1000080160)"),
+    ("nu-14_O16", "anti-nu_mu (PDG -14)", "O-16 (PDG 1000080160)"),
+    ("nu12_O16", "nu_e (PDG 12)", "O-16 (PDG 1000080160)"),
+    ("nu-12_O16", "anti-nu_e (PDG -12)", "O-16 (PDG 1000080160)"),
+    ("nu14_p", "nu_mu (PDG 14)", "proton (PDG 2212)"),
+    ("nu-14_p", "anti-nu_mu (PDG -14)", "proton (PDG 2212)"),
+    ("nu12_p", "nu_e (PDG 12)", "proton (PDG 2212)"),
+    ("nu-12_p", "anti-nu_e (PDG -12)", "proton (PDG 2212)"),
+    ("nu14_n", "nu_mu (PDG 14)", "neutron (PDG 2112)"),
+    ("nu-14_n", "anti-nu_mu (PDG -14)", "neutron (PDG 2112)"),
+)
+_KNOWN_CHANNEL_NAMES: tuple[str, ...] = tuple(name for name, _, _ in _SUPPORTED_CHANNELS)
+
+
+def format_channels_table() -> str:
+    """Format the 18 supported neutrino-nucleus reaction channels."""
+    lines = [f"Supported neutrino-nucleus channels ({len(_SUPPORTED_CHANNELS)}):"]
+    for name, proj, tgt in _SUPPORTED_CHANNELS:
+        lines.append(f"  {name:<12}  {proj:<20} on {tgt}")
+    return "\n".join(lines)
+
+
+def _validate_sample_device(device: str) -> str:
+    req = device.strip().lower()
+    if req in {"auto", "cpu", "mps", "cuda"}:
+        return req
+    if req.startswith("cuda:") and req[5:].isdigit():
+        return req
+    if req.startswith("mps:") and req[4:].isdigit():
+        return req
+    raise ValueError(f"Unsupported --device {device!r}; expected auto, cpu, mps, cuda, or cuda:<idx>.")
+
+
+def _parse_batch_size_arg(raw: str) -> int | Literal["auto"]:
+    val = raw.strip().lower()
+    if val == "auto":
+        return "auto"
+    try:
+        parsed = int(val)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"expected 'auto' or positive integer, got {raw!r}") from exc
+    return parsed
 
 
 def _select_device(requested: str) -> torch.device:
+    import torch
+
     req = requested.strip().lower()
     if req == "auto":
         if torch.cuda.is_available():
             return torch.device("cuda")
-        # Note: M2 exact-closure geometry uses FP64 arithmetic; CPU is the
-        # safest default on Apple Silicon where MPS lacks float64 support.
         return torch.device("cpu")
     return torch.device(req)
 
 
-def _resolve_world_index(registry: dict[str, Any], world_spec: str) -> tuple[int, dict[str, Any]]:
+def _resolve_world_index(registry: Mapping[str, Any], world_spec: str) -> tuple[int, dict[str, Any]]:
     worlds = registry.get("worlds", [])
     if not worlds:
         raise ValueError("worlds.json contains no worlds")
     try:
         idx = int(world_spec)
         if 0 <= idx < len(worlds):
-            return idx, worlds[idx]
+            return idx, dict(worlds[idx])
     except ValueError:
         pass
     needle = world_spec.strip().lower()
     for i, w in enumerate(worlds):
         label = f"{w.get('name', '')}/{w.get('release', '')}/{w.get('tune', '')}".lower()
         if needle == label or needle in label or needle == str(w.get("key", "")).lower():
-            return i, w
-    available = [f"{i}: {w.get('name')}/{w.get('release')}/{w.get('tune')}" for i, w in enumerate(list_unique_worlds(registry)[:16])]
+            return i, dict(w)
+    available = [
+        f"{entry['index']}: {entry.get('name')}/{entry.get('release')}/{entry.get('tune')}"
+        for entry in list_unique_worlds(registry)[:16]
+    ]
     raise ValueError(f"World {world_spec!r} not found. Available unique worlds:\n  " + "\n  ".join(available))
 
 
@@ -73,6 +129,8 @@ def list_unique_worlds(registry: Mapping[str, Any]) -> list[dict[str, Any]]:
 
 def _parse_zprime_spec(spec: str | Path | Sequence[float] | np.ndarray, expected_dim: int) -> np.ndarray:
     """Parse an explicit latent ``z'`` vector from array, string, or `.npy`/`.npz`/`.json` path."""
+    import numpy as np
+
     arr: np.ndarray | None = None
     if isinstance(spec, (np.ndarray, list, tuple)):
         arr = np.asarray(spec, dtype=np.float32)
@@ -125,6 +183,9 @@ def _compute_centroid_zprime(
     family_balanced: bool = True,
 ) -> tuple[np.ndarray, dict[str, Any]]:
     """Compute the latent centroid across unique generator worlds (family-balanced or uniform)."""
+    import numpy as np
+    import torch
+
     uniq = list_unique_worlds(registry)
     if not uniq:
         raise ValueError("worlds.json contains no worlds to compute a centroid.")
@@ -175,7 +236,7 @@ def format_worlds_table(
         lines.append(f"  {entry['index']:3d}: {entry['label']}{marker}")
     lines.append("")
     lines.append("Special selectors:")
-    if has_adapted:
+    if has_adapted and adapted_meta is not None:
         arm = str(adapted_meta.get("arm") or adapted_meta.get("theory_recipe") or "default")
         lines.append(f"  adapted          : fitted experimental z' ({arm})  [default]")
     lines.append("  centroid         : family-balanced latent mean across all generator families")
@@ -193,6 +254,8 @@ def _load_worlds_and_meta(
     lora_adapter: str | Path | None = None,
 ) -> tuple[Path, dict[str, Any], dict[str, Any] | None]:
     """Load ``worlds.json`` and lightweight checkpoint ``adapted_meta`` for ``--list-worlds``."""
+    import torch
+
     ckpt_path, resolved_worlds = resolve_model_checkpoint(model_or_path, filename=filename, revision=revision)
     w_path = Path(worlds_path) if worlds_path else resolved_worlds
     saved = torch.load(ckpt_path, map_location="cpu", weights_only=False)
@@ -240,6 +303,8 @@ def _load_lora_payload(
     model_or_path: str,
     revision: str | None = None,
 ) -> dict[str, Any]:
+    import torch
+
     lora_p = Path(lora_adapter).expanduser()
     if not lora_p.is_file() and is_hf_repo_id(model_or_path):
         _configure_hf_proxy_defaults()
@@ -265,7 +330,12 @@ def _apply_lora_payload(
     use_raw: bool,
     adapted_meta: dict[str, Any] | None,
 ) -> tuple[dict[str, Any], str | None]:
-    from nutmeg.uq.fast_lora_zp import load_lora_checkpoint_into_models
+    import torch
+
+    try:
+        from nutmeg.uq.lora import load_lora_checkpoint_into_models
+    except ImportError:
+        from nutmeg.uq.fast_lora_zp import load_lora_checkpoint_into_models
 
     lora_which = "raw" if (use_raw and "raw" in lora_payload) else ("ema" if "ema" in lora_payload else "raw")
     c.float()
@@ -310,6 +380,8 @@ def load_m2_generator(
     lora_adapter: str | Path | None = None,
 ) -> dict[str, Any]:
     """Load a NUTMEG multi-channel M2 model from local disk or Hugging Face Hub."""
+    import torch
+
     from nutmeg.evaluation.m2_physics_validation import resolve_validation_contract
     from nutmeg.m2.channels import build_unified_open_catalog
     from nutmeg.m2.composition import load_multichan_network_state_dict, make_multichan_composition
@@ -372,7 +444,7 @@ def load_m2_generator(
     if dev.type == "mps" and not (hasattr(torch.backends, "mps") and torch.backends.mps.is_available()):
         raise RuntimeError("MPS device requested, but torch.backends.mps.is_available() is False.")
     build_dev = torch.device("cpu") if dev.type == "mps" else dev
-    contract = resolve_validation_contract(saved, registry)
+    contract = resolve_validation_contract(dict(saved), registry)
     active_channels = sorted(registry["channels"].keys())
     ucat = build_unified_open_catalog()
     zmap = build_zmap_from_registry(registry, seed, build_dev)
@@ -470,8 +542,8 @@ def _build_chunk_rows_cpu(
     world_idx: int,
     z_cent_np: np.ndarray | None,
 ) -> dict[str, torch.Tensor]:
-    from nutmeg._runtime._brc.full_event_cm_brc_stage_a import brc_kmag
-    from nutmeg._runtime._brc.full_event_cm_invariants_first import scalar_context
+    import numpy as np
+    import torch
 
     bsz = int(len(e_chunk))
     e_f64 = np.asarray(e_chunk, dtype=np.float64)
@@ -485,8 +557,12 @@ def _build_chunk_rows_cpu(
     p_tot64 = pf64.sum(dim=1)
     w64 = (p_tot64[:, 0].square() - p_tot64[:, 1:].square().sum(dim=-1)).clamp_min(1e-12).sqrt()
     basis64 = torch.eye(3, dtype=torch.float64).unsqueeze(0).expand(bsz, 3, 3).contiguous()
-    kmag_t = brc_kmag(beam64, p_tot64, w64).float()
-    scal_t = scalar_context(pf64[:, 0, 0], w64).float()
+    kp = beam64[:, 0] * p_tot64[:, 0] - (beam64[:, 1:] * p_tot64[:, 1:]).sum(dim=-1)
+    kmag_t = (kp / w64).float()
+    scal_t = torch.stack(
+        (pf64[:, 0, 0].clamp_min(1e-6).log(), w64.clamp_min(1e-6).log()),
+        dim=-1,
+    ).float()
 
     init_pdg_t = torch.tensor([int(proj_pdg), int(tgt_pdg)], dtype=torch.long).unsqueeze(0).expand(bsz, 2).contiguous()
     init_cls_t = tbl.initial_classes.detach().cpu().long().unsqueeze(0).expand(bsz, 2).contiguous()
@@ -527,9 +603,44 @@ def _build_chunk_rows_cpu(
     )
 
 
-@torch.inference_mode()
 def sample_events(
-    bundle: dict[str, Any],
+    bundle: Mapping[str, Any],
+    *,
+    channel: str,
+    n_events: int,
+    energy_gev: float | None = None,
+    energy_min: float = 0.2,
+    energy_max: float = 5.0,
+    world: str | None = None,
+    world_spec: str | None = None,
+    zprime: str | Path | Sequence[float] | np.ndarray | None = None,
+    batch_size: int | Literal["auto"] = "auto",
+    seed: int = 42,
+) -> dict[str, Any]:
+    """Draw ``n_events`` events from a loaded NUTMEG M2 model with exact conservation."""
+    import torch
+
+    from nutmeg.api import resolve_auto_batch_size
+
+    resolved_bsz = resolve_auto_batch_size(batch_size, device=bundle["device"])
+    with torch.inference_mode():
+        return _sample_events_impl(
+            bundle,
+            channel=channel,
+            n_events=n_events,
+            energy_gev=energy_gev,
+            energy_min=energy_min,
+            energy_max=energy_max,
+            world=world,
+            world_spec=world_spec,
+            zprime=zprime,
+            batch_size=resolved_bsz,
+            seed=seed,
+        )
+
+
+def _sample_events_impl(
+    bundle: Mapping[str, Any],
     *,
     channel: str,
     n_events: int,
@@ -542,7 +653,9 @@ def sample_events(
     batch_size: int = 1024,
     seed: int = 42,
 ) -> dict[str, Any]:
-    """Draw ``n_events`` events from a loaded NUTMEG M2 model with exact conservation."""
+    import numpy as np
+    import torch
+
     from nutmeg.evaluation.m2_physics_validation import sample_multichan_chunk
     from nutmeg.m2.channels import CHANNELS, TARGET_INFO
     from nutmeg.m2.fast_inference import (
@@ -579,7 +692,7 @@ def sample_events(
             eff_world = "adapted" if has_adapted_z else "0"
         world_key = str(eff_world).strip().lower()
         if world_key == "adapted":
-            if not has_adapted_z:
+            if not has_adapted_z or adapted_meta is None:
                 raise ValueError("world='adapted' requested, but loaded bundle has no adapted_meta['z_cent'].")
             z_cent_np = np.asarray(adapted_meta["z_cent"], dtype=np.float32).reshape(-1)
             if z_cent_np.size != int(zmap.zdim):
@@ -607,7 +720,13 @@ def sample_events(
     else:
         with torch.no_grad():
             z_dev = next(zmap.parameters()).device
-            z_active = zmap.label_z(torch.tensor([world_idx], dtype=torch.long, device=z_dev)).detach().cpu().numpy()[0].astype(np.float32)
+            z_active = (
+                zmap.label_z(torch.tensor([world_idx], dtype=torch.long, device=z_dev))
+                .detach()
+                .cpu()
+                .numpy()[0]
+                .astype(np.float32)
+            )
     z_norm = float(np.linalg.norm(z_active))
 
     proj_pdg, tgt_pdg = CHANNELS[channel]
@@ -744,6 +863,8 @@ def sample_events(
 
 def sampled_events_to_h5_arrays(res: Mapping[str, Any]) -> dict[str, np.ndarray]:
     """Convert ``sample_events()`` output into NUTMEG H5 arrays with separated remnant datasets."""
+    import numpy as np
+
     from nutmeg.data.h5_writer import tensor_table_to_h5_arrays
     from nutmeg.data.nuclear_pdg import ion_pdg_code_to_AZ
     from nutmeg.data.remnant import DEFAULT_NUCLEAR_MASSES, ground_state_nuclear_mass
@@ -874,39 +995,67 @@ def sampled_events_to_h5_arrays(res: Mapping[str, Any]) -> dict[str, np.ndarray]
     )
 
 
-def sample_main(argv: list[str] | None = None) -> int:
-    """CLI entrypoint for ``nutmeg sample`` / ``nutmeg-sample``."""
-    if sys.argv[0].endswith("nutmeg-sample"):
-        print_banner(stream=sys.stderr)
+def build_sample_parser(prog: str) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="nutmeg sample",
+        prog=prog,
         description="Sample neutrino-nucleus events from a local or Hugging Face NUTMEG M2 checkpoint.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Examples:\n"
+            f"  {prog} --list-channels\n"
+            f"  {prog} --model NUTMEG-Generator/nutmeg-m2-50gev --list-worlds\n"
+            f"  {prog} --model NUTMEG-Generator/nutmeg-m2-50gev --channel nu14_Ar40 --events 1000 --out events.h5\n"
+            f"  {prog} --model ./checkpoints/model.pt --world centroid --energy 1.5 --events 5000 --out out.npz"
+        ),
     )
-    parser.add_argument(
+
+    model_group = parser.add_argument_group("Model & World Selection")
+    model_group.add_argument(
         "--model",
         "--checkpoint",
         dest="model",
-        required=True,
+        default=None,
         help="Local checkpoint .pt file, model directory, or Hugging Face repo ID (e.g. NUTMEG-Generator/nutmeg-m2-50gev).",
     )
-    parser.add_argument("--worlds", default=None, help="Path to worlds.json (optional if colocated or embedded).")
-    parser.add_argument("--channel", default="nu14_Ar40", help="Interaction channel (default: nu14_Ar40).")
-    parser.add_argument(
+    model_group.add_argument("--worlds", default=None, help="Path to worlds.json (optional if colocated or embedded).")
+    model_group.add_argument(
         "--world",
         default=None,
-        help="Generator world index, name/tune substring, 'adapted', 'centroid', or 'centroid-uniform' (default: 'adapted' when adapted_meta exists, else '0' standard reference tune).",
+        help=(
+            "Generator world index, name/tune substring, 'adapted', 'centroid', or 'centroid-uniform' "
+            "(default: 'adapted' when adapted_meta exists, else '0' standard reference tune)."
+        ),
     )
-    parser.add_argument(
+    model_group.add_argument(
         "--zprime",
         default=None,
         help="Explicit latent z' vector (comma-separated floats, JSON list, or path to .npy/.npz/.json).",
     )
-    parser.add_argument(
+    model_group.add_argument(
         "--list-worlds",
         action="store_true",
         help="List unique generator worlds and special selectors for the model and exit.",
     )
-    parser.add_argument(
+    model_group.add_argument(
+        "--list-channels",
+        action="store_true",
+        help="List the 18 supported neutrino-nucleus channels and exit.",
+    )
+    model_group.add_argument("--revision", default=None, help="Optional Hugging Face Hub git revision.")
+    model_group.add_argument(
+        "--filename",
+        default=None,
+        help="Optional checkpoint filename inside a model directory or Hugging Face repo (e.g. model_r10_bma_full.pt).",
+    )
+    model_group.add_argument(
+        "--lora-adapter",
+        default=None,
+        help="Optional LoRA adapter checkpoint (.pt) to merge onto the loaded model.",
+    )
+
+    sampling_group = parser.add_argument_group("Kinematics & Sampling")
+    sampling_group.add_argument("--channel", default="nu14_Ar40", help="Interaction channel (default: nu14_Ar40).")
+    sampling_group.add_argument(
         "--events",
         "--n-events",
         "-n",
@@ -915,81 +1064,139 @@ def sample_main(argv: list[str] | None = None) -> int:
         default=1000,
         help="Number of events to sample (default: 1000).",
     )
-    parser.add_argument("--energy", type=float, default=None, help="Fixed incoming neutrino energy in GeV.")
-    parser.add_argument(
+    sampling_group.add_argument("--energy", type=float, default=None, help="Fixed incoming neutrino energy in GeV.")
+    sampling_group.add_argument(
         "--energy-min",
         "--e-min",
+        "--e-lo",
         dest="energy_min",
         type=float,
         default=0.2,
-        help="Min uniform energy in GeV if --energy is omitted.",
+        help="Min uniform energy in GeV if --energy is omitted (default: 0.2).",
     )
-    parser.add_argument(
+    sampling_group.add_argument(
         "--energy-max",
         "--e-max",
+        "--e-hi",
         dest="energy_max",
         type=float,
         default=5.0,
-        help="Max uniform energy in GeV if --energy is omitted.",
+        help="Max uniform energy in GeV if --energy is omitted (default: 5.0).",
     )
-    parser.add_argument("--batch-size", type=int, default=1024, help="Sampling batch size (default: 1024).")
-    parser.add_argument("--device", default="auto", help="Compute device: auto, cpu, mps, or cuda (default: auto).")
-    parser.add_argument("--seed", type=int, default=42, help="Random seed (default: 42).")
-    parser.add_argument("--use-raw", action="store_true", help="Use raw weights instead of EMA weights.")
-    parser.add_argument("--revision", default=None, help="Optional Hugging Face Hub git revision.")
-    parser.add_argument(
-        "--filename",
-        default=None,
-        help="Optional checkpoint filename inside a model directory or Hugging Face repo (e.g. model_r10_bma_full.pt).",
+    sampling_group.add_argument(
+        "--batch-size",
+        "--chunk",
+        dest="batch_size",
+        type=_parse_batch_size_arg,
+        default="auto",
+        help="Sampling batch size: 'auto' (32768 on >=38 GiB CUDA, 16384 on CUDA, 1024 on CPU/MPS) or integer.",
     )
-    parser.add_argument(
-        "--lora-adapter",
-        default=None,
-        help="Optional LoRA adapter checkpoint (.pt) to merge onto the loaded model.",
+    sampling_group.add_argument("--seed", type=int, default=42, help="Random seed (default: 42).")
+
+    runtime_group = parser.add_argument_group("Output & Runtime")
+    runtime_group.add_argument("--out", "-o", "--output", dest="out", default=None, help="Output path (.npz or .h5).")
+    runtime_group.add_argument(
+        "--device",
+        default="auto",
+        help="Compute device: auto, cpu, mps, cuda, or cuda:<idx> (default: auto).",
     )
-    parser.add_argument("--out", "-o", default=None, help="Output path (.npz or .h5).")
-    args = parser.parse_args(argv)
+    runtime_group.add_argument("--use-raw", action="store_true", help="Use raw weights instead of EMA weights.")
+    return parser
+
+
+def sample_main(argv: list[str] | None = None) -> int:
+    """CLI entrypoint for ``nutmeg sample`` / ``nutmeg-sample``."""
+    clean_argv, prog, early_rc = prepare_subcommand_cli(argv, "sample")
+    if early_rc is not None:
+        return early_rc
+
+    parser = build_sample_parser(prog)
+    args = parser.parse_args(clean_argv)
+
+    if args.list_channels:
+        print(format_channels_table())
+        return 0
+
+    if not args.model:
+        parser.error("--model is required (unless --list-channels is passed)")
 
     if args.world is not None and args.zprime is not None:
         parser.error("--world and --zprime cannot be used together.")
 
+    try:
+        device = _validate_sample_device(args.device)
+    except ValueError as exc:
+        parser.error(str(exc))
+
+    if args.channel not in _KNOWN_CHANNEL_NAMES:
+        matches = difflib.get_close_matches(args.channel, _KNOWN_CHANNEL_NAMES, n=3, cutoff=0.4)
+        hint = f" Did you mean: {', '.join(matches)}?" if matches else ""
+        parser.error(
+            f"Unknown channel {args.channel!r}.{hint} Run `{prog} --list-channels` to see all {len(_KNOWN_CHANNEL_NAMES)} supported channels."
+        )
+
+    if args.events <= 0:
+        parser.error("--events must be a positive integer.")
+    if args.batch_size != "auto" and int(args.batch_size) <= 0:
+        parser.error("--batch-size must be 'auto' or a positive integer.")
+    if args.energy is not None:
+        if not math.isfinite(args.energy) or args.energy <= 0:
+            parser.error("--energy must be a finite positive number (GeV).")
+    else:
+        if (
+            not math.isfinite(args.energy_min)
+            or not math.isfinite(args.energy_max)
+            or args.energy_min <= 0
+            or args.energy_min >= args.energy_max
+        ):
+            parser.error("--energy-min and --energy-max must satisfy 0 < energy-min < energy-max.")
+    if args.out is not None and Path(args.out).suffix.lower() not in {".h5", ".npz"}:
+        parser.error("--out must have a .h5 or .npz extension.")
+
     if args.list_worlds:
-        ckpt_path, registry, adapted_meta = _load_worlds_and_meta(
+        try:
+            ckpt_path, registry, adapted_meta = _load_worlds_and_meta(
+                args.model,
+                worlds_path=args.worlds,
+                revision=args.revision,
+                filename=args.filename,
+                lora_adapter=args.lora_adapter,
+            )
+        except (FileNotFoundError, ValueError, RuntimeError, OSError) as exc:
+            return print_cli_error(prog, exc)
+        print(format_worlds_table(registry, adapted_meta=adapted_meta, checkpoint=str(ckpt_path)))
+        return 0
+
+    try:
+        t_load0 = time.perf_counter()
+        bundle = load_m2_generator(
             args.model,
             worlds_path=args.worlds,
+            device=device,
+            use_raw=args.use_raw,
+            seed=args.seed,
             revision=args.revision,
             filename=args.filename,
             lora_adapter=args.lora_adapter,
         )
-        print(format_worlds_table(registry, adapted_meta=adapted_meta, checkpoint=str(ckpt_path)))
-        return 0
+        t_load = time.perf_counter() - t_load0
+        t_sample0 = time.perf_counter()
+        res = sample_events(
+            bundle,
+            channel=args.channel,
+            n_events=args.events,
+            energy_gev=args.energy,
+            energy_min=args.energy_min,
+            energy_max=args.energy_max,
+            world=args.world,
+            zprime=args.zprime,
+            batch_size=args.batch_size,
+            seed=args.seed,
+        )
+        t_sample = time.perf_counter() - t_sample0
+    except (FileNotFoundError, ValueError, RuntimeError, OSError) as exc:
+        return print_cli_error(prog, exc)
 
-    t_load0 = time.perf_counter()
-    bundle = load_m2_generator(
-        args.model,
-        worlds_path=args.worlds,
-        device=args.device,
-        use_raw=args.use_raw,
-        seed=args.seed,
-        revision=args.revision,
-        filename=args.filename,
-        lora_adapter=args.lora_adapter,
-    )
-    t_load = time.perf_counter() - t_load0
-    t_sample0 = time.perf_counter()
-    res = sample_events(
-        bundle,
-        channel=args.channel,
-        n_events=args.events,
-        energy_gev=args.energy,
-        energy_min=args.energy_min,
-        energy_max=args.energy_max,
-        world=args.world,
-        zprime=args.zprime,
-        batch_size=args.batch_size,
-        seed=args.seed,
-    )
-    t_sample = time.perf_counter() - t_sample0
     w = res["world"]
     is_default = bool(res.get("world_is_default", False))
     if w.get("adapted"):
@@ -1015,24 +1222,32 @@ def sample_main(argv: list[str] | None = None) -> int:
         f"Timing     : load {t_load:.2f}s | sample {t_sample:.2f}s "
         f"({res['n_events']/max(t_sample, 1e-6):.1f} ev/s)"
     )
-    print(f"Valid      : {res['n_valid']}/{res['n_events']} ({100.0*res['valid_frac']:.2f}%) | max|ΔP_lab| = {res['max_dp_lab_gev']:.3e} GeV")
+    print(
+        f"Valid      : {res['n_valid']}/{res['n_events']} ({100.0*res['valid_frac']:.2f}%) | "
+        f"max|ΔP_lab| = {res['max_dp_lab_gev']:.3e} GeV"
+    )
 
     if args.out:
-        out_p = Path(args.out)
-        out_p.parent.mkdir(parents=True, exist_ok=True)
-        if out_p.suffix == ".h5":
-            from nutmeg.data.h5_writer import write_generated_h5_shard
+        import numpy as np
 
-            h5_arr = sampled_events_to_h5_arrays(res)
-            write_generated_h5_shard(out_p, h5_arr, split="train", overwrite=True)
-        else:
-            np.savez_compressed(
-                out_p,
-                initial_pdg=res["initial_pdg"],
-                initial_p4=res["initial_p4"],
-                final_pdg=res["final_pdg"],
-                final_p4=res["final_p4"],
-                final_mask=res["final_mask"],
-            )
+        out_p = Path(args.out)
+        try:
+            out_p.parent.mkdir(parents=True, exist_ok=True)
+            if out_p.suffix.lower() == ".h5":
+                from nutmeg.data.h5_writer import write_generated_h5_shard
+
+                h5_arr = sampled_events_to_h5_arrays(res)
+                write_generated_h5_shard(out_p, h5_arr, split="train", overwrite=True)
+            else:
+                np.savez_compressed(
+                    out_p,
+                    initial_pdg=res["initial_pdg"],
+                    initial_p4=res["initial_p4"],
+                    final_pdg=res["final_pdg"],
+                    final_p4=res["final_p4"],
+                    final_mask=res["final_mask"],
+                )
+        except (FileNotFoundError, ValueError, RuntimeError, OSError) as exc:
+            return print_cli_error(prog, exc)
         print(f"Saved      : {out_p}")
     return 0

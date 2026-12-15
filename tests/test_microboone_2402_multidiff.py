@@ -1,48 +1,39 @@
 """Comprehensive mathematical, physical, and end-to-end tests for Track 5a MicroBooNE arXiv:2402.19216 (704 bins)."""
 from __future__ import annotations
 
-import importlib.util
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-from nutmeg.uq.microboone_2402_19216 import (
+from nutmeg.experiments.kinematics import (
+    PION_CHARGED_MASS_GEV,
+    PROTON_MASS_GEV,
+    compute_wirecell_e_avail,
+)
+from nutmeg.experiments.microboone.ccinc_2402 import (
     ALL_14_BLOCKS,
     ALL_BLOCKS,
     BLOCKS_1D,
     BLOCKS_REMAINING_7,
     MULTIDIFF_SUITES,
-    PION_CHARGED_MASS_GEV,
-    PRD_TABLE4_GENERATORS,
-    PROTON_MASS_GEV,
     SIGMA_1E38_TO_1E36,
     MicroBooNE240219216Evaluator,
-    compute_wirecell_e_avail,
+    load_prd_table4_generators,
 )
-from nutmeg.uq.microboone_2609_40237 import (
-    BNBFluxSpectrum,
-)
+from nutmeg.uq.linalg import whitened_quad_nll_and_coverage
+from nutmeg.uq.rate_flux import BNBFluxSpectrum
+
+PRD_TABLE4_GENERATORS = load_prd_table4_generators()
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DATA_2402_DIR = REPO_ROOT / "data" / "experimental" / "microboone_2402_19216"
-DATA_2609_DIR = REPO_ROOT / "data" / "experimental" / "microboone_2609_40237"
 FLUX_PATH = DATA_2402_DIR / "numu_flux.txt"
-BINS_2609_PATH = DATA_2609_DIR / "bin_definitions.json"
-SPLIT_A_RS_NPZ = DATA_2609_DIR / "targets" / "uboone_2609_40237_rs_split_a_train.npz"
 
 HAS_2402_FULL = all(
     (DATA_2402_DIR / fn).exists()
     for fn in ("xs.txt", "pred.txt", "cov.txt", "Ac.txt", "real_bins.txt", "numu_flux.txt")
 )
-
-
-def _load_script_module(name: str, rel_path: str):
-    spec = importlib.util.spec_from_file_location(name, REPO_ROOT / rel_path)
-    assert spec is not None and spec.loader is not None
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
 
 
 def _p4_from_ke(ke: float, mass: float, cos_t: float = 1.0, phi: float = 0.0) -> list[float]:
@@ -406,7 +397,6 @@ def test_all_14_blocks_indicators_sparse_kish_and_h_energy_inc_closure():
 def test_all_7_multidiff_suites_scale_free_rank_spd_and_gl_invariance():
     """Verify scale-free Corr(C) rank filtering, strict SPD, Cholesky, and GL(d) invariance on all 7 suites."""
     ev = MicroBooNE240219216Evaluator.load(DATA_2402_DIR)
-    pipe = _load_script_module("m2mc_pipe_t5a", "scripts/microboone_2609_40237_m2mc_pipeline.py")
 
     expected_ranks = {
         "1d_non_redundant": (95, 93, 0),
@@ -452,21 +442,23 @@ def test_all_7_multidiff_suites_scale_free_rank_spd_and_gl_invariance():
         if sname in ("2d_0pNp", "multidiff_7blocks"):
             rng = np.random.default_rng(1234 + exp_ndof)
             r_q = q.T @ res_raw
-            m_base = pipe._whitened_quad_and_nll(r_q, c_q, None)
+            m_base = whitened_quad_nll_and_coverage(r_q, c_q, None)
 
             # 1. Arbitrary 1e8 diagonal rescaling -> exact < 1e-13 invariance
             d_big = np.exp(rng.uniform(-9.0, 9.0, size=exp_ndof))
-            m_diag = pipe._whitened_quad_and_nll(d_big * r_q, (d_big[:, None] * c_q) * d_big[None, :], None)
+            m_diag = whitened_quad_nll_and_coverage(
+                d_big * r_q, (d_big[:, None] * c_q) * d_big[None, :], None
+            )
             assert abs(m_diag["chi2"] - m_base["chi2"]) / max(m_base["chi2"], 1.0) < 1e-12
 
             # 2. Orthogonal rotation O(d) + moderate dense GL(d) within float64 dynamic range
             q_orth, _ = np.linalg.qr(rng.normal(size=(exp_ndof, exp_ndof)))
-            m_orth = pipe._whitened_quad_and_nll(q_orth @ r_q, q_orth @ c_q @ q_orth.T, None)
+            m_orth = whitened_quad_nll_and_coverage(q_orth @ r_q, q_orth @ c_q @ q_orth.T, None)
             assert abs(m_orth["chi2"] - m_base["chi2"]) / max(m_base["chi2"], 1.0) < 1e-5
 
             d_mod = np.exp(rng.uniform(-1.0, 1.0, size=exp_ndof))
             a_gl = q_orth @ np.diag(d_mod)
-            m_gl = pipe._whitened_quad_and_nll(a_gl @ r_q, a_gl @ c_q @ a_gl.T, None)
+            m_gl = whitened_quad_nll_and_coverage(a_gl @ r_q, a_gl @ c_q @ a_gl.T, None)
             assert abs(m_gl["chi2"] - m_base["chi2"]) / max(m_base["chi2"], 1.0) < 5e-5
 
     # Explicit scale-free correlation-rank invariance check: rescaling bins by 1e8 leaves ndof & chi2 invariant!
@@ -493,12 +485,6 @@ def test_all_7_multidiff_suites_scale_free_rank_spd_and_gl_invariance():
         u1 = ev_scaled.evaluate_ub_tune_suite(sname, corr_eig_tol=1e-11)
         assert u1["ndof"] == u0["ndof"]
         assert abs(u1["chi2_joint_rate_shape"] - u0["chi2_joint_rate_shape"]) / max(u0["chi2_joint_rate_shape"], 1.0) < 5e-5
-
-
-@pytest.mark.skipif(
-    not (HAS_2402_FULL and SPLIT_A_RS_NPZ.exists() and BINS_2609_PATH.exists()),
-    reason="Full 2402.19216 or 2609.40237 target files not present",
-)
 
 
 @pytest.mark.skipif(not HAS_2402_FULL, reason="MicroBooNE 2402.19216 full release files not present")

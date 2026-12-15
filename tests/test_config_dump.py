@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import yaml
 
-from nutmeg.utils.config import dump_config_yaml, load_config
+from nutmeg.cli.config_dump import dump_config_yaml, load_config
 
 
 def test_dump_config_yaml_resolves_inheritance_without_color(tmp_path):

@@ -1,15 +1,14 @@
-"""Hugging Face Hub integration for downloading and discovering NUTMEG models."""
+"""Hugging Face Hub integration for downloading and discovering official NUTMEG v0.1 releases."""
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
 import os
-import sys
 from pathlib import Path
 from typing import Any
 
-from nutmeg.cli.banner import print_banner
+from nutmeg.cli._common import prepare_subcommand_cli, print_cli_error
 
 HF_ORG = "NUTMEG-Generator"
 HF_ORG_URL = f"https://huggingface.co/{HF_ORG}"
@@ -21,24 +20,39 @@ def _configure_hf_proxy_defaults() -> None:
     if has_proxy and "HF_HUB_DISABLE_XET" not in os.environ:
         os.environ["HF_HUB_DISABLE_XET"] = "1"
 
-# Curated catalog shown offline or before repositories are published
-CATALOG_MODELS: tuple[dict[str, str], ...] = (
+
+# Official v0.1 Hugging Face model catalog
+CATALOG_MODELS: tuple[dict[str, Any], ...] = (
     {
         "repo_id": f"{HF_ORG}/nutmeg-m2-50gev",
-        "status": "upcoming",
+        "status": "released",
+        "default_checkpoint": "model.pt",
+        "step": 80000,
+        "qmax": 60.0,
+        "slot_cap": 120,
+        "rate_knots": 16,
+        "worlds": 16,
         "energy_range": "0.11 - 50.0 GeV",
         "channels": "18 (nu_mu, anti-nu_mu, nu_e, anti-nu_e on Ar40, C12, O16, p, n)",
-        "description": "Flagship multi-channel foundation model (up to 120 final-state particles, native cross-section head, Born-level consistency constraints).",
+        "description": (
+            "Flagship 50 GeV multi-channel foundation model (step=80,000 EMA, qmax=60.0, slot_cap=120, "
+            "16-world z' manifold, 16-knot RateHeadM2 direct_log_sigma_over_e, Born T1 consistency)."
+        ),
     },
     {
         "repo_id": f"{HF_ORG}/nutmeg-m2-microboone-tune",
-        "status": "upcoming",
+        "status": "released",
+        "default_checkpoint": "model.pt",
+        "variants": ["model.pt", "model_r10_bma_full.pt", "lora_adapter_r10_bma.pt"],
+        "uq_bundle": "jvp_release_112d.npz",
+        "qmax": 60.0,
+        "slot_cap": 120,
         "energy_range": "0.11 - 50.0 GeV",
         "channels": "Ar40 + cross-nucleus CH transfer",
         "description": (
             "Experimental tune adapted to MicroBooNE Ar40 measurements on QMAX=60 "
-            "(R10_full + p2_bma_lora default and R10_full + p2_bma_full variant) "
-            "with a 112D universal JVP UQReleaseBundle."
+            "(R10_full + p2_bma_lora default model.pt and R10_full + p2_bma_full model_r10_bma_full.pt) "
+            "with a 112D universal JVP UQReleaseBundle (jvp_release_112d.npz)."
         ),
     },
 )
@@ -137,7 +151,7 @@ def _find_checkpoint_in_dir(root: Path, *, filename: str | None = None) -> tuple
         if not cand.is_file():
             raise FileNotFoundError(f"Expected checkpoint file {cand} not found")
         return cand, worlds_path
-    for preferred in ("model.pt", "checkpoint.pt", "ema.pt", "step_0100000.pt"):
+    for preferred in ("model.pt", "adapted_model.pt", "checkpoint.pt", "ema.pt"):
         cand = root / preferred
         if cand.is_file():
             return cand, worlds_path
@@ -168,16 +182,25 @@ def list_hub_models(*, author: str = HF_ORG, token: str | None = None) -> list[d
 
 def models_main(argv: list[str] | None = None) -> int:
     """CLI entrypoint for ``nutmeg models`` / ``nutmeg-models``."""
-    if sys.argv[0].endswith("nutmeg-models"):
-        print_banner(stream=sys.stderr)
+    clean_argv, prog, early_rc = prepare_subcommand_cli(argv, "models")
+    if early_rc is not None:
+        return early_rc
+
     parser = argparse.ArgumentParser(
-        prog="nutmeg models",
+        prog=prog,
         description=f"List NUTMEG models published under {HF_ORG_URL}.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Examples:\n"
+            f"  {prog}\n"
+            f"  {prog} --offline\n"
+            f"  {prog} --offline --json"
+        ),
     )
     parser.add_argument("--org", default=HF_ORG, help=f"Hugging Face organization (default: {HF_ORG}).")
-    parser.add_argument("--offline", action="store_true", help="Show the built-in curated catalog without querying the Hub.")
+    parser.add_argument("--offline", action="store_true", help="Show the built-in official catalog without querying the Hub.")
     parser.add_argument("--json", action="store_true", help="Emit JSON output.")
-    args = parser.parse_args(argv)
+    args = parser.parse_args(clean_argv)
 
     live: list[dict[str, Any]] = []
     live_error: str | None = None
@@ -188,7 +211,18 @@ def models_main(argv: list[str] | None = None) -> int:
             live_error = str(exc)
 
     if args.json:
-        print(json.dumps({"org": args.org, "org_url": f"https://huggingface.co/{args.org}", "published": live, "catalog": list(CATALOG_MODELS), "error": live_error}, indent=2))
+        print(
+            json.dumps(
+                {
+                    "org": args.org,
+                    "org_url": f"https://huggingface.co/{args.org}",
+                    "published": live,
+                    "catalog": list(CATALOG_MODELS),
+                    "error": live_error,
+                },
+                indent=2,
+            )
+        )
         return 0
 
     print(f"Hugging Face organization: https://huggingface.co/{args.org}\n")
@@ -198,23 +232,30 @@ def models_main(argv: list[str] | None = None) -> int:
             print(f"  - {m['repo_id']}  (downloads={m['downloads']})  {m['url']}")
     else:
         if live_error:
-            print(f"(Offline / Hub query skipped: {live_error})")
-        else:
-            print("No public checkpoints uploaded yet on Hugging Face Hub.")
-        print("\nPlanned flagship releases:")
+            print(f"(Offline / Hub query skipped: {live_error})\n")
+        print("Official v0.1 model releases:")
         for entry in CATALOG_MODELS:
-            print(f"  - {entry['repo_id']} [{entry['energy_range']}]")
+            print(f"  - {entry['repo_id']} [{entry['energy_range']}] ({entry['status']})")
             print(f"      {entry['description']}")
     return 0
 
 
 def download_main(argv: list[str] | None = None) -> int:
     """CLI entrypoint for ``nutmeg download`` / ``nutmeg-download``."""
-    if sys.argv[0].endswith("nutmeg-download"):
-        print_banner(stream=sys.stderr)
+    clean_argv, prog, early_rc = prepare_subcommand_cli(argv, "download")
+    if early_rc is not None:
+        return early_rc
+
     parser = argparse.ArgumentParser(
-        prog="nutmeg download",
+        prog=prog,
         description=f"Download a NUTMEG model release from Hugging Face Hub ({HF_ORG_URL}).",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Examples:\n"
+            f"  {prog} {HF_ORG}/nutmeg-m2-50gev\n"
+            f"  {prog} {HF_ORG}/nutmeg-m2-microboone-tune --filename model_r10_bma_full.pt --sha256\n"
+            f"  {prog} {HF_ORG}/nutmeg-m2-50gev --local-dir ./checkpoints/nutmeg-m2-50gev"
+        ),
     )
     parser.add_argument(
         "repo_id",
@@ -222,21 +263,24 @@ def download_main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--filename", default=None, help="Optional single file inside the repo to download.")
     parser.add_argument("--revision", default=None, help="Git revision, tag, or commit hash on Hugging Face.")
-    parser.add_argument("--local-dir", default=None, help="Download directly into this local directory.")
+    parser.add_argument("--local-dir", "--out-dir", "--outdir", dest="local_dir", default=None, help="Download directly into this local directory.")
     parser.add_argument("--cache-dir", default=None, help="Override the Hugging Face cache directory.")
     parser.add_argument("--sha256", action="store_true", help="Compute and print SHA-256 of the resolved checkpoint.")
-    args = parser.parse_args(argv)
+    args = parser.parse_args(clean_argv)
 
-    ckpt, worlds = resolve_model_checkpoint(
-        args.repo_id,
-        filename=args.filename,
-        revision=args.revision,
-        cache_dir=args.cache_dir,
-        local_dir=args.local_dir,
-    )
-    print(f"checkpoint : {ckpt}")
-    if worlds is not None:
-        print(f"worlds     : {worlds}")
-    if args.sha256:
-        print(f"sha256     : {_sha256(ckpt)}")
+    try:
+        ckpt, worlds = resolve_model_checkpoint(
+            args.repo_id,
+            filename=args.filename,
+            revision=args.revision,
+            cache_dir=args.cache_dir,
+            local_dir=args.local_dir,
+        )
+        print(f"checkpoint : {ckpt}")
+        if worlds is not None:
+            print(f"worlds     : {worlds}")
+        if args.sha256:
+            print(f"sha256     : {_sha256(ckpt)}")
+    except (FileNotFoundError, ValueError, RuntimeError, OSError) as exc:
+        return print_cli_error(prog, exc)
     return 0

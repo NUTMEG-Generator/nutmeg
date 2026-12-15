@@ -2,8 +2,6 @@
 from __future__ import annotations
 
 import math
-import sys
-import types
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -11,7 +9,7 @@ import numpy as np
 import pytest
 import torch
 
-from nutmeg.m2.builder import _convert_rows_high_e
+from nutmeg.m2.builder import convert_rows_pack
 from nutmeg.m2.qmax import (
     DEFAULT_QMAX,
     assert_qmax_checkpoint_compatible,
@@ -60,23 +58,10 @@ def test_qmax_validation_resolution_and_compat():
         assert_qmax_checkpoint_compatible(10.0, {"qmax": 50.0})
 
 
-def test_install_k_qmax_and_verify_heads(monkeypatch):
-    fake_g29 = types.ModuleType("geom29")
-    fake_g29.QMAX = 10.0
-    fake_g29.S_GRID = 1e-3
-    fake_g29.U_Q = math.asinh(10.0 / 1e-3)
-    fake_g91 = types.ModuleType("geom91")
-    fake_g91.QMAX = 10.0
-    monkeypatch.setitem(sys.modules, "geom29", fake_g29)
-    monkeypatch.setitem(sys.modules, "geom91", fake_g91)
-
+def test_install_k_qmax_and_verify_heads():
+    # In v0.1, QMAX is per-instance (zero process-global geom29/geom91 mutation).
     res = install_k_qmax(50.0)
     assert res["qmax"] == 50.0
-    assert res["patched_geom29"] == 1.0
-    assert res["patched_geom91"] == 1.0
-    assert fake_g29.QMAX == 50.0
-    assert fake_g91.QMAX == 50.0
-    assert math.isclose(fake_g29.U_Q, math.asinh(50.0 / 1e-3), rel_tol=1e-12)
 
     good_model = SimpleNamespace(
         q_head=SimpleNamespace(s=1e-3, u1=math.asinh(50.0 / 1e-3)),
@@ -116,18 +101,17 @@ def test_install_k_qmax_and_verify_heads(monkeypatch):
     verify_k_model_qmax(pret_model, 50.0)
 
 
-def test_convert_rows_high_e_admits_f32_shell_ulp_and_uses_brc_roundtrip():
-    """Verify _convert_rows_high_e:
+def test_convert_rows_high_e_admits_f32_shell_ulp_and_uses_brc_roundtrip(monkeypatch):
+    """Verify convert_rows_pack(..., high_e=True):
     - Admits a 40 GeV row whose float32 p^2-m^2 residual is ~1e-4 GeV^2 (within 2e-6 * E^2)
       and whose legacy tp.decode() would fail, as long as BRC decode roundtrips cleanly.
     - Rejects a genuinely corrupted off-shell row (residual >> 2e-6 * E^2).
     - Rejects a row whose BRC decode fails roundtrip tolerance.
     """
+    import nutmeg.m2.data.packing as pack_mod
+
     n = 3
     m_mu = 0.105658
-    # Row 0: clean high-E row with tiny f32 shell ULP rounding (|p^2-m^2| ~ 1e-4 at E=40 GeV -> 6e-8 * E^2)
-    # Row 1: genuinely corrupted off-shell row (|p^2-m^2| = 10.0 GeV^2 -> MUST fail target_cut)
-    # Row 2: clean on-shell row, but BRC decode fails roundtrip (MUST fail roundtrip_cut)
     p4_cm = torch.zeros((n, 2, 4), dtype=torch.float64)
     for i in range(n):
         pz = 40.0
@@ -142,30 +126,17 @@ def test_convert_rows_high_e_admits_f32_shell_ulp_and_uses_brc_roundtrip():
     variable = torch.zeros((n, 2), dtype=torch.bool)
     classes = torch.tensor([[0, 1]] * n, dtype=torch.long)
 
-    def _sub(d, idx):
-        if torch.is_tensor(idx) and idx.dtype == torch.bool:
-            idx = idx.nonzero().flatten()
-        out = {}
-        n_ref = len(d["W"]) if "W" in d else len(d["initial_p4"])
-        for k, v in d.items():
-            if torch.is_tensor(v) and v.ndim >= 1 and len(v) == n_ref:
-                out[k] = v[idx]
-            else:
-                out[k] = v
-        return out
-
-    class _FakeFatal(RuntimeError):
-        pass
-
     class _FakeTP:
         def decode(self, t):
-            raise AssertionError("Legacy flow-matching tp.decode MUST NOT be called in _convert_rows_high_e")
+            raise AssertionError("Legacy flow-matching tp.decode MUST NOT be called in convert_rows_pack(high_e=True)")
 
         def prepare_initial(self, raw):
             m_n = len(raw["initial_p4"])
             return dict(
                 initial_p4=raw["initial_p4"],
+                initial_mask=torch.ones((m_n, 2), dtype=torch.bool),
                 initial_species_id=torch.zeros((m_n, 2), dtype=torch.int32),
+                initial_properties=torch.zeros((m_n, 2, 4), dtype=torch.float32),
                 projectile_index=torch.zeros((m_n,), dtype=torch.int8),
                 initial_masses=torch.zeros((m_n, 2), dtype=torch.float32),
                 event_loss_weight=raw["event_loss_weight"],
@@ -188,10 +159,12 @@ def test_convert_rows_high_e_admits_f32_shell_ulp_and_uses_brc_roundtrip():
 
         def decode(self, radial, direction, mass_coordinate, fixed_mass64, mass_lower, variable, slot_mask, P, basis, reference_mass=None):
             m_n = len(radial)
-            # Row 0 (surviving index 0) matches exact proj p4_cm; Row 2 (surviving index 1) fails roundtrip!
             out_p4 = p4_cm[torch.tensor([0, 2])].clone()
             out_p4[1, 0, 0] += 1e-2  # 10 MeV roundtrip error -> MUST fail roundtrip_cut
             return dict(valid=torch.ones(m_n, dtype=torch.bool), p4_cm=out_p4)
+
+        brc_kmag = staticmethod(lambda beam, P, W: torch.ones(len(W), dtype=torch.float64))
+        scalar_context = staticmethod(lambda e0, W: torch.stack([e0.log(), W.log()], dim=-1))
 
     class _FakeM:
         catalog = SimpleNamespace(
@@ -217,7 +190,7 @@ def test_convert_rows_high_e_admits_f32_shell_ulp_and_uses_brc_roundtrip():
         source_row_id=torch.arange(n, dtype=torch.int64),
     )
 
-    def _build_targets_safe(E_, raw_):
+    def _build_targets_skip_unknown(E_, raw_, stats_):
         m_n = len(raw_["initial_p4"])
         t = dict(
             p4=p4_cm,
@@ -234,7 +207,6 @@ def test_convert_rows_high_e_admits_f32_shell_ulp_and_uses_brc_roundtrip():
             radial=torch.zeros((m_n, 2), dtype=torch.float64),
             direction=torch.zeros((m_n, 2, 3), dtype=torch.float64),
             mass_coordinate=torch.zeros((m_n, 2), dtype=torch.float64),
-            # Row 0 & Row 1 both failed legacy fixed 1e-5 shell_valid!
             valid=torch.tensor([False, False, True], dtype=torch.bool),
             shell_valid=torch.tensor([False, False, True], dtype=torch.bool),
             closure_valid=torch.ones(m_n, dtype=torch.bool),
@@ -244,23 +216,13 @@ def test_convert_rows_high_e_admits_f32_shell_ulp_and_uses_brc_roundtrip():
         )
         return t, np.arange(m_n), 0
 
-    A_fake = SimpleNamespace(sub=_sub, _build_targets_safe=_build_targets_safe, Fatal=_FakeFatal)
-    E_fake = dict(
-        tp=_FakeTP(),
-        geometry=SimpleNamespace(SHELL_TOL=1e-5),
-        brc=_FakeBRC(),
-        peel=_FakePeel(),
-        m=_FakeM(),
-        INIT_KEYS=("initial_p4", "initial_species_id", "projectile_index", "initial_masses"),
-        brc_kmag=lambda beam, P, W: torch.ones(len(W), dtype=torch.float64),
-        scalar_context=lambda e0, W: torch.stack([e0.log(), W.log()], dim=-1),
-    )
+    monkeypatch.setattr(pack_mod, "_build_targets_skip_unknown", _build_targets_skip_unknown)
+    monkeypatch.setattr(pack_mod, "brc", _FakeBRC())
+    monkeypatch.setattr(pack_mod, "brc_peel", _FakePeel())
+    E_fake = dict(tp=_FakeTP(), m=_FakeM())
     stats = dict(flag_cut=0, build_exception=0, target_cut=0, roundtrip_cut=0, brc_cut=0, decode_cut=0)
-    out = _convert_rows_high_e(E_fake, raw, stats, A_fake)
+    out = convert_rows_pack(E_fake, raw, stats, high_e=True)
     assert out is not None
-    # Row 0 survived (f32 ULP shell_valid admitted + BRC roundtrip exact)!
-    # Row 1 dropped in target_cut (corrupted off-shell)!
-    # Row 2 dropped in roundtrip_cut (BRC roundtrip 10 MeV > 1e-6)!
     assert out["source_row_id"].tolist() == [0]
     assert stats["target_cut"] == 1
     assert stats["roundtrip_cut"] == 1
@@ -896,47 +858,17 @@ def test_partition_sorted_k_buckets_contract():
     assert profile["expected_throughput_a100"]["alarm_floor_gpu_ev_per_s"] == 400
 
 
-def test_resolve_pair_flux_plan_and_footer_flux_label():
-    from scripts.validate_m2_multichan_full_matrix import _resolve_pair_flux_plan
+def test_fast_inference_zero_uq_dependency():
+    import nutmeg.m2.fast_inference as fi
+    from nutmeg.m2.charts.chart91 import install_fused_inverse
+    from nutmeg.m2.charts.distributions import set_vm_sync_stride
+    from nutmeg.m2.models.composition_kv import sample_composition_kv
 
-    w_low = {"channel": "nu14_Ar40", "name": "GENIE", "tune": "AR23_20i_00_000", "tag": "nu14_Ar40__ar23_20i", "e_lo_w": 0.11, "e_hi_w": 9.0, "s_term": {"mode": "stock"}}
-    w_mid = {"channel": "nu14_Ar40", "name": "GENIE", "tune": "AR23_20i_00_000", "tag": "nu14_Ar40__ar23_20i_highe_8to10", "e_lo_w": 8.0, "e_hi_w": 10.0, "s_term": {"mode": "stock"}}
-    w_hi = {"channel": "nu14_Ar40", "name": "GENIE", "tune": "AR23_20i_00_000", "tag": "nu14_Ar40__ar23_20i_highe_invE", "e_lo_w": 10.0, "e_hi_w": 50.0, "s_term": {"mode": "flux_tilt", "flux": {"source": "p2:1/E", "support": [10.0, 50.0]}}}
-
-    p_low = _resolve_pair_flux_plan({"channel": "nu14_Ar40", "generator": "GENIE/AR23_20i_00_000", "worlds": [(3, w_low)]}, e_min=0.11, e_max=8.0, flux_mode="auto", energy_sampling="rate_head")
-    assert p_low["resolved_flux"] == "flat"
-    assert abs(p_low["e_lo_eff"] - 0.11) < 1e-9 and abs(p_low["e_hi_eff"] - 8.0) < 1e-9
-    assert "flat [0.11, 8) GeV" in p_low["flux_label"] and "sampled E_beam" in p_low["flux_label"]
-
-    p_mid = _resolve_pair_flux_plan({"channel": "nu14_Ar40", "generator": "GENIE/AR23_20i_00_000", "worlds": [(9, w_mid)]}, e_min=8.0, e_max=10.0, flux_mode="auto", energy_sampling="rate_head")
-    assert p_mid["resolved_flux"] == "flat"
-    assert abs(p_mid["e_lo_eff"] - 8.0) < 1e-9 and abs(p_mid["e_hi_eff"] - 10.0) < 1e-9
-
-    p_hi = _resolve_pair_flux_plan({"channel": "nu14_Ar40", "generator": "GENIE/AR23_20i_00_000", "worlds": [(10, w_hi)]}, e_min=10.0, e_max=50.0, flux_mode="auto", energy_sampling="rate_head")
-    assert p_hi["resolved_flux"] == "inv_e"
-    assert "1/E [10, 50) GeV" in p_hi["flux_label"]
-
-    p_merged = _resolve_pair_flux_plan({"channel": "nu14_Ar40", "generator": "GENIE/AR23_20i_00_000", "worlds": [(3, w_low), (9, w_mid), (10, w_hi)]}, e_min=None, e_max=None, flux_mode="auto", energy_sampling="rate_head")
-    assert p_merged["resolved_flux"] == "inv_e"
-    assert "1/E [0.11, 50) GeV" in p_merged["flux_label"]
-
-
-def test_import_fast_uq_modules_survives_shadowed_nutmeg(monkeypatch):
-    import sys
-    import types
-
-    from nutmeg.m2.fast_inference import _import_fast_uq_modules
-
-    stub_pkg = types.ModuleType("nutmeg")
-    monkeypatch.setitem(sys.modules, "nutmeg", stub_pkg)
-    for mod_name in list(sys.modules):
-        if mod_name == "uq_fast" or mod_name.startswith("uq_fast.") or mod_name.startswith("nutmeg.uq"):
-            monkeypatch.delitem(sys.modules, mod_name, raising=False)
-    monkeypatch.delitem(sys.modules, "_m2_uq_fast_c_sample", raising=False)
-    monkeypatch.delitem(sys.modules, "_m2_uq_fast_uq_sampler", raising=False)
-
-    fns = _import_fast_uq_modules()
-    assert len(fns) == 3 and all(callable(fn) for fn in fns)
+    assert callable(install_fused_inverse)
+    assert callable(set_vm_sync_stride)
+    assert callable(sample_composition_kv)
+    assert callable(fi.enable_m2_multichan_fast_inference)
+    assert not hasattr(fi, "_import_fast_uq_modules")
 
 
 def test_load_multichan_network_state_dict_enforces_qmax_contract_and_inductor_fix():
@@ -1058,20 +990,13 @@ def test_multichannel_tables_high_e_argon_continuum_floor_and_light_parity():
     import torch
 
     from nutmeg.m2.channels import CHANNELS, build_unified_open_catalog, stock_argon_continuum_floor
-    from nutmeg.m2.composition import DEFAULT_SLOT_CAP, MultiChannelTables, configure_c_slot_cap
-    from nutmeg.m2.kinematics import ensure_m2_standalone_env
+    from nutmeg.m2.composition import MultiChannelTables
 
-    ensure_m2_standalone_env()
-    import lb67
-
-    if getattr(lb67, "S_MAX", 32) > 32:
-        configure_c_slot_cap(DEFAULT_SLOT_CAP)
-    native = lb67.tables("cpu")
     ucat = build_unified_open_catalog()
 
     energies = torch.tensor([0.5, 5.0, 8.9, 9.5, 14.0, 20.0, 40.0, 50.0], dtype=torch.float64)
 
-    tbl_ar = MultiChannelTables(native, ucat, *CHANNELS["nu14_Ar40"], e_lo=0.11, e_hi=50.0)
+    tbl_ar = MultiChannelTables(ucat, *CHANNELS["nu14_Ar40"], e_lo=0.11, e_hi=50.0)
     ss = int(ucat["stock_size"])
     stock_heavy_mask = (tbl_ar.nucCls > 0) & (tbl_ar.nucCls < ss) & (tbl_ar.nucA >= 33) & (tbl_ar.nucA <= 40)
     cls_heavy = tbl_ar.nucCls[stock_heavy_mask]
@@ -1093,7 +1018,7 @@ def test_multichannel_tables_high_e_argon_continuum_floor_and_light_parity():
 
     # Light targets (C12, O16) remain strictly 0.0 for all stock A <= 16 residuals at 20 and 40 GeV.
     for ch_name in ("nu14_C12", "nu-12_O16"):
-        tbl_light = MultiChannelTables(native, ucat, *CHANNELS[ch_name], e_lo=0.11, e_hi=50.0)
+        tbl_light = MultiChannelTables(ucat, *CHANNELS[ch_name], e_lo=0.11, e_hi=50.0)
         light_cls = tbl_light.nucCls[(tbl_light.nucCls > 0) & (tbl_light.nucCls < ss)]
         cfl_light = tbl_light.continuum_floor(light_cls[:, None], torch.tensor([[20.0, 40.0]], dtype=torch.float64))
         assert bool((cfl_light == 0.0).all()), f"Unexpected nonzero continuum_floor on {ch_name}"

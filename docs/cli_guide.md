@@ -1,12 +1,36 @@
 # NUTMEG CLI Reference
 
-Every tool can be invoked either through the unified dispatcher `nutmeg <command>` or directly via its standalone console script `nutmeg-<command>`.
+Every tool can be invoked in any of three equivalent ways:
+
+- Unified dispatcher: `nutmeg <command> [options]`
+- Module invocation: `python -m nutmeg <command> [options]` (or `python -m nutmeg.cli.main`)
+- Standalone console script: `nutmeg-<command> [options]`
+
+Running bare `nutmeg` (or `nutmeg help`) displays the same top-level command directory as `nutmeg --help`, and `nutmeg help <command>` opens `<command> --help`. Every subcommand builds its CLI parser lazily before importing heavy numerical libraries so `--help` completes in `< 0.35 s`.
+
+All unified and standalone commands support global `--no-banner`, `--banner <style>`, and `-V` / `--version` flags (both before and after the subcommand name), as well as standardized option aliases across subcommands:
+- Model / checkpoint: `--model` (alias `--checkpoint`)
+- Output file / directory: `--out` / `-o` or `--out-dir` (alias `--outdir`, `--output-dir`)
+- Energy window bounds: `--energy-min` / `--energy-max` (aliases `--e-min` / `--e-max`, `--e-lo` / `--e-hi`)
+- Event counts & batching: `--events` / `--n-events` / `-n` and `--batch-size` (alias `--chunk`)
+
+---
+
+## Command Categories
+
+| Category | Commands |
+| --- | --- |
+| **Setup & Discovery** | `info`, `banner`, `models`, `download` |
+| **Generation & Adaptation** | `sample`, `adapt` |
+| **Data Conversion & HDF5 Tools** | `convert-gst`, `convert-nuisflat`, `build-shards`, `h5-contract`, `h5-explorer` |
+| **Training, Validation & UQ** | `train`, `validate`, `validate-matrix`, `uq`, `check-defaults` |
+| **Utilities** | `config-dump`, `log` |
 
 ---
 
 ## Terminal Banner Options
 
-Interactive terminal sessions display the **Ouroboros Chipmunk** banner using Unicode half-block cells (`▀`/`▄`) with 24-bit ANSI truecolor (77×15 columns on wide terminals, 49×9 compact sprite below 78 columns). In `NO_COLOR` / `TERM=dumb` environments it renders a strict 7-bit ASCII chipmunk; in piped or Slurm/HTCondor batch logs it emits a single plain-text line on `stderr` so `stdout` pipelines stay machine-readable.
+Interactive terminal sessions display the **Ouroboros Chipmunk** banner using Unicode half-block cells (`▀`/`▄`) with 24-bit ANSI truecolor (77×15 columns on wide terminals, 49×9 compact sprite below 78 columns). In `NO_COLOR` / `TERM=dumb` environments it renders a strict 7-bit ASCII chipmunk; in piped or Slurm/HTCondor batch logs it emits a single plain-text line on `stderr` so `stdout` pipelines stay machine-readable. The `stderr` banner is automatically suppressed for `--help`, `--version`, `--json`, and distributed workers with `RANK > 0`.
 
 | Flag / Environment Variable | Effect |
 | --- | --- |
@@ -29,10 +53,10 @@ nutmeg banner --style ascii
 ## Model Discovery, Download & Sampling
 
 ### `nutmeg info` / `nutmeg-info`
-Reports package version, Python/OS, PyTorch version, available hardware backends (`cuda`, `mps`, `cpu`), and supported channels. Pass `--json` for machine-readable output.
+Reports package version, Python/OS, PyTorch version, available hardware backends (`cuda`, `mps`, `cpu`), and supported channels. Pass `--all-channels` to print every channel name, `--check-cuda` to run a CUDA kernel smoke check, or `--json` for machine-readable output.
 
 ### `nutmeg models` / `nutmeg-models`
-Lists models published under [`https://huggingface.co/NUTMEG-Generator`](https://huggingface.co/NUTMEG-Generator) (with `--offline` fallback showing the curated catalog and `--json` output).
+Lists official models published under [`https://huggingface.co/NUTMEG-Generator`](https://huggingface.co/NUTMEG-Generator) (`NUTMEG-Generator/nutmeg-m2-50gev` and `NUTMEG-Generator/nutmeg-m2-microboone-tune`), with `--offline` fallback and `--json` output.
 
 ### `nutmeg download` / `nutmeg-download`
 Downloads a Hugging Face model release into the local cache or `--local-dir`:
@@ -59,7 +83,9 @@ Key flags:
 - `--channel`: one of the 18 channels (`nu14_Ar40`, `nu-14_Ar40`, `nu12_Ar40`, `nu-12_Ar40`, `nu14_C12`, `nu-14_C12`, `nu12_C12`, `nu-12_C12`, `nu14_O16`, `nu-14_O16`, `nu12_O16`, `nu-12_O16`, `nu14_p`, `nu-14_p`, `nu12_p`, `nu-12_p`, `nu14_n`, `nu-14_n`)
 - `--world`: world integer index, name/tune substring, `adapted`, `centroid` (family-balanced mean), or `centroid-uniform` (defaults to `adapted` on tuned models, or reference tune `0` on base models)
 - `--zprime`: explicit latent $z'$ vector (comma-separated floats, JSON list, or `.npy`/`.npz`/`.json` path)
+- `--batch-size` / `--chunk`: `'auto'` (`32768` on `>=38 GiB` CUDA, `16384` on CUDA, `1024` on CPU/MPS) or explicit integer
 - `--list-worlds`: list unique generator worlds and special selectors for a model and exit
+- `--list-channels`: list all 18 supported neutrino–nucleus channels without loading a checkpoint and exit
 - `--device`: `auto`, `cpu`, `mps` (hybrid Apple Silicon Metal NN + FP64 CPU closure), or `cuda`
 - `--energy` (fixed GeV) or `--energy-min` / `--energy-max` (uniform GeV)
 - `--use-raw`: evaluate raw weights instead of default EMA weights
@@ -74,8 +100,7 @@ nutmeg adapt list-releases
 # Run an instant offline CPU demo on bundled T2K ND280 data
 nutmeg adapt demo --release t2k_nd280_cc0pi_stv
 
-# Adapt a pretrained model with LoRA + blind cross-experiment transfer (bundled T2K/MINERvA data)
-# (For MicroBooNE, download DataRelease.root per data/experimental/microboone_2609_40237/README.md and use --release microboone_cc0pi_np)
+# Adapt a pretrained model with LoRA + blind cross-experiment transfer
 nutmeg adapt run \
   --model NUTMEG-Generator/nutmeg-m2-50gev \
   --release t2k_nd280_cc0pi_stv \
@@ -115,17 +140,17 @@ nutmeg convert-nuisflat \
 ```
 
 ### `nutmeg h5-contract` / `nutmeg-h5-contract`
-Validates any NUTMEG v2 HDF5 shard against the canonical `gst_event_shard` v2.0.0 schema and reports its hash, splits, event counts, and rate contract:
+Validates any NUTMEG v2 HDF5 shard against the packaged `gst_event_shard` v2.0.0 schema and reports its hash, splits, event counts, and rate contract:
 
 ```bash
-nutmeg h5-contract /path/to/shard.h5
+nutmeg h5-contract /path/to/shard.h5 --strict --require-known
 ```
 
 ### `nutmeg h5-explorer` / `nutmeg-h5-explorer`
-Computes and caches standard neutrino-scattering kinematic and TKI observables from v2 HDF5 shards.
+Describes v2 HDF5 shard trees (`nutmeg h5-explorer describe --path ...`) and computes cached neutrino-scattering kinematic and TKI observables (`nutmeg h5-explorer cache --path ...`).
 
 ### `nutmeg build-shards` / `nutmeg-build-shards`
-Builds multi-channel M2 training/validation shard sets (`shards/`, `parse/`, `worlds.json`, `m2_receipt.json`) from converted v2 HDF5 banks.
+Builds multi-channel M2 training/validation shard sets (`plan`, `build`, `finalize`, `strip` subcommands producing `shards/`, `parse/`, `worlds.json`, and `m2_receipt.json`) from converted v2 HDF5 banks.
 
 ---
 
@@ -136,16 +161,19 @@ Launches multi-channel M2 training (`nutmeg.m2.trainer`) with EMA tracking, nati
 
 ### `nutmeg validate` / `nutmeg-validate` & `nutmeg validate-matrix`
 Runs high-statistics physics validation using EMA weights at $T=1.0$, auditing exact four-momentum and quantum-number conservation and writing:
-- `master_plots.pdf` (compact vector PDF with truth & generated event counts on every page)
+- `master_plots.pdf` (compact vector PDF with truth & generated event counts on every page; pass `--keep-pngs` to retain standalone PNGs)
 - `plot_data/manifest.csv` and per-plot CSV sidecars
 - `summary.json`
 
 ### `nutmeg uq` / `nutmeg-uq` & `nutmeg check-defaults`
-Runs the $\mathrm{T1} \times \mathrm{T2}$ JVP release pipeline and validates registered default JSON profiles:
+Runs the $\mathrm{T1} \times \mathrm{T2}$ 112D universal JVP release pipeline and validates packaged default JSON profiles (`nutmeg.configs`):
 
 ```bash
 nutmeg check-defaults m2-train --tier exact
+nutmeg check-defaults m2-train --tier bf16 --print-env
+nutmeg check-defaults m2-inference --print-profile
 nutmeg check-defaults uq eval --print-profile
+nutmeg check-defaults uq solver --print-profile
 ```
 
 ### `nutmeg config-dump` & `nutmeg log`

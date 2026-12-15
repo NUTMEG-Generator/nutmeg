@@ -1,25 +1,12 @@
-"""Regression & algebraic parity tests for promoted UQ fast defaults (Layer A1 + A2 + B1)."""
+"""Regression & algebraic parity tests for wheel-safe UQ defaults, Woodbury profiling, and V2.5 T1 x T2 bounds."""
 from __future__ import annotations
 
 import copy
-import sys
-from pathlib import Path
 
 import numpy as np
 import pytest
 import torch
 import torch.nn.functional as F
-
-REPO_ROOT = Path(__file__).resolve().parents[1]
-UQ_FAST_DIR = REPO_ROOT / "nutmeg" / "uq"
-SCRIPTS_DIR = REPO_ROOT / "scripts"
-for _p in (str(UQ_FAST_DIR), str(SCRIPTS_DIR)):
-    if _p not in sys.path:
-        sys.path.insert(0, _p)
-
-import check_uq_defaults
-import fast_global_blocks
-import woodbury_gn93
 
 from nutmeg.uq import (
     DEFAULT_T1_BETA2_1SIGMA,
@@ -56,9 +43,10 @@ from nutmeg.uq import (
     load_solver_defaults,
     mc_var_scale_from_bank,
     stamp_lora_metadata,
+    validate_uq_defaults_record,
     verify_gauss_markov_excess_risk,
 )
-from nutmeg.uq.woodbury import (
+from nutmeg.uq.linalg import (
     build_opaque_woodbury_from_split,
     build_opaque_woodbury_from_total,
     build_woodbury_profile,
@@ -70,23 +58,20 @@ from nutmeg.uq.woodbury import (
 
 
 def test_registered_profiles_and_checker_pass_and_reject():
-    for kind, loader in (("eval", load_eval_defaults), ("solver", load_solver_defaults)):
+    for _kind, loader in (("eval", load_eval_defaults), ("solver", load_solver_defaults)):
         profile = loader()
         assert profile["profile"].startswith("uq-")
         assert isinstance(profile["settings"], dict) and len(profile["settings"]) >= 10
 
-        # Exact defaults pass with zero overrides
         record = {"profile": profile["profile"], "settings": copy.deepcopy(profile["settings"])}
-        check_uq_defaults.check(record, profile)
+        validate_uq_defaults_record(record, profile)
 
-        # Undeclared override must fail
         first_bool = next(k for k, v in profile["settings"].items() if isinstance(v, bool))
         bad_record = copy.deepcopy(record)
         bad_record["settings"][first_bool] = not profile["settings"][first_bool]
         with pytest.raises(ValueError, match="Missing or stale overrides"):
-            check_uq_defaults.check(bad_record, profile)
+            validate_uq_defaults_record(bad_record, profile)
 
-        # Declared override with scope and reason must pass
         good_override = copy.deepcopy(bad_record)
         good_override["overrides"] = {
             first_bool: {
@@ -96,9 +81,8 @@ def test_registered_profiles_and_checker_pass_and_reject():
                 "reason": "verify explicit override acceptance",
             }
         }
-        check_uq_defaults.check(good_override, profile)
+        validate_uq_defaults_record(good_override, profile)
 
-    # Numeric cache_gb override must be accepted on solver profile
     solver = load_solver_defaults()
     rec = {
         "profile": solver["profile"],
@@ -112,20 +96,12 @@ def test_registered_profiles_and_checker_pass_and_reject():
             }
         },
     }
-    check_uq_defaults.check(rec, solver)
+    validate_uq_defaults_record(rec, solver)
 
-    # Verify two_tier_t2 emitted records stay in exact schema sync with registered profiles
-    from nutmeg.uq import two_tier_t2
-
-    check_uq_defaults.check(two_tier_t2.UQ_SOLVER_FAST_V1, load_solver_defaults())
-    check_uq_defaults.check(two_tier_t2.UQ_EVAL_FAST_V1, load_eval_defaults())
-
-    # Verify Track 3, Track 4, Zero-Retraining CH Opener, and WS1-WS4 defaults & qualification receipts are registered
     eval_prof = load_eval_defaults()
     solver_prof = load_solver_defaults()
     for prof in (eval_prof, solver_prof):
         s = prof["settings"]
-        q = prof["qualification"]
         assert s["t1_shrinkage_mode"] == "rank_aware_neff"
         assert s["ood_nuisance_projector"] == "frozen_ref"
         assert s["lora_profile"] == "expanded_v2"
@@ -133,40 +109,32 @@ def test_registered_profiles_and_checker_pass_and_reject():
         assert s["stage2_zprime_workflow"] == "stage2_screen_top3_distinct_families"
         assert s["stage2_init_mode"] == "discrete"
         assert s["nd_fd_osc_transfer_mode"] == "mode_a_t1xt2"
-        for req_q in (
-            "track3_rank_aware_shrinkage_and_ood_gate",
-            "zero_retraining_ch_opener_100k",
-            "ws1_stage2_screen_and_spherical_bma",
-            "ws2_track5b1_cross_nucleus_joint",
-            "ws3_track5b2_nd_fd_oscillation",
-            "ws4_true_ood_holdout_evaluation",
-        ):
-            assert req_q in q, f"Missing qualification receipt {req_q!r}"
-        assert "spherical_bma" in q["ws1_stage2_screen_and_spherical_bma"]["proposal2_spherical_bma_opt_in"]
-        assert "600.2/238" in q["ws1_stage2_screen_and_spherical_bma"]["proposal2_spherical_bma_opt_in"]
-        assert "1.2064" in q["ws1_stage2_screen_and_spherical_bma"]["proposal2_spherical_bma_opt_in"]
+        assert s["tangent_basis_recipe"] == "univ_exp_enu_rff"
+        assert s["tangent_basis_dim"] == 112
     assert solver_prof["settings"]["decoupled_zprime_fisher_step"] is True
     assert solver_prof["settings"]["confirmations_paired_dz_cap"] is True
     assert solver_prof["settings"]["stage2_screen_top_k"] == 3
     assert solver_prof["settings"]["stage2_screen_mode"] == "fast"
     assert solver_prof["settings"]["stage2_screen_selection_metric"] == "blind_j2"
-    # Verify hardened WS2 Fit B cross-nucleus defaults & 4-way ablation receipt
     assert solver_prof["settings"]["cross_nucleus_lam_kl_c12"] == 300.0
     assert solver_prof["settings"]["cross_nucleus_inc_kl_events"] == 16384
     assert solver_prof["settings"]["cross_nucleus_minerva_fit_observables"] == "dpt"
     assert solver_prof["settings"]["cross_nucleus_minerva_cov_policy"] == "unscaled"
     assert solver_prof["settings"]["cross_nucleus_forbid_unscaled_multi_obs"] is True
-    ws2_q = solver_prof["qualification"]["ws2_track5b1_cross_nucleus_joint"]
-    ab = ws2_q["fit_b_mb_plus_minerva_blind_t2k_ablation_4way"]
-    assert "th_c12[0]=+0.188" in ab["fitB_hardened_dpt_only_1obs_unscaled_lam300_16k_WINNER"]
-    assert "ess=0.915" in ab["fitB_hardened_dpt_only_1obs_unscaled_lam300_16k_WINNER"]
-    assert "0.0021" in ab["fitB_hardened_unscaled_4obs_FORBIDDEN"]
-    assert "6.7e-5" in ab["fitB_hardened_unscaled_4obs_FORBIDDEN"]
-    assert "ws1_spherical_bma_opt_in" in solver_prof["legacy_compatibility"]
-    assert "ws2_cross_nucleus_cov_policy" in solver_prof["legacy_compatibility"]
-    assert "ws1_and_track5b_policy" in eval_prof["notes"]
-    assert "track4_expanded_v2_lora_and_audit" in eval_prof["qualification"]
-    assert "track4_expanded_v2_lora_decoupled_zprime_and_confirm" in solver_prof["qualification"]
+
+
+def test_soft_theory_r10_full_solver_defaults_profile():
+    solver_prof = load_solver_defaults()
+    s = solver_prof["settings"]
+    assert s["adaptation_theory_recipe"] == "R10_full"
+    assert abs(float(s["adaptation_theory_lam_scale"]) - 0.50) < 1e-12
+    assert s["adaptation_theory_flux_mode"] == "broadband"
+    assert abs(float(s["adaptation_theory_e_lo_gev"]) - 0.15) < 1e-12
+    assert abs(float(s["adaptation_theory_e_hi_gev"]) - 6.0) < 1e-12
+    assert abs(float(s["adaptation_theory_max_dof_scale"]) - 1.0) < 1e-12
+    assert s["adaptation_theory_pool_events"] == 8192
+    assert "nu14_Ar40" in s["adaptation_theory_channels"] and "nu12_Ar40" in s["adaptation_theory_channels"]
+    assert solver_prof["env_map"]["adaptation_theory_recipe"] == "SC_UQ_THEORY_RECIPE"
 
 
 def test_woodbury_profile_rank_restoration_and_nu_optimality():
@@ -257,80 +225,6 @@ def test_rms_in_linear_lora_hook_merge_algebraic_parity_fp64():
     fixed_err = float((y_merged - y_fixed_hook).abs().max())
     assert buggy_err > 1e-2, f"Expected large buggy error, got {buggy_err}"
     assert fixed_err < 1e-13, f"Expected machine-eps fixed error, got {fixed_err}"
-
-
-def test_balanced_global_blocks_zero_idle_ranks():
-    """Verify balanced multi-GPU block layout eliminates legacy rank-parity idle GPUs."""
-    nrows = 968326
-    chunk = 512
-    nsub = 4
-    watch = 8
-    for world in (2, 4, 8):
-        bal = fast_global_blocks.summarize_balance(
-            n_rows=nrows,
-            chunk=chunk,
-            world=world,
-            nsub=nsub,
-            watch=watch,
-            seed=0,
-            pfrac=4,
-            mode="balanced",
-        )
-        assert bal["total_block_imbalance"] <= 1
-        for s, info in bal["per_subset"].items():
-            assert info["idle_ranks"] == 0, f"world={world} subset={s} had idle ranks: {info}"
-            assert info["block_imbalance"] <= 1, f"world={world} subset={s} imbalanced: {info}"
-            assert info["probe_imbalance"] <= 1, f"world={world} subset={s} probe imbalanced: {info}"
-
-        # Also verify legacy mode reproduces the idle-rank bug on watch / world=8
-        leg = fast_global_blocks.summarize_balance(
-            n_rows=nrows,
-            chunk=chunk,
-            world=world,
-            nsub=nsub,
-            watch=watch,
-            seed=0,
-            pfrac=4,
-            mode="legacy_global",
-        )
-        assert any(info["idle_ranks"] > 0 for info in leg["per_subset"].values())
-
-
-def test_woodbury_gn93_shape_projected_whitener_exact():
-    """Verify woodbury_gn93.compute_woodbury_whitener matches exact projected Woodbury inverse."""
-    torch.manual_seed(99)
-    n_meas, bins_per_meas, n_nu = 4, 10, 5
-    n_act = n_meas * bins_per_meas
-    meas_act = torch.repeat_interleave(torch.arange(n_meas), bins_per_meas)
-
-    a = torch.randn(n_act, n_act, dtype=torch.float64) * 0.05
-    c_base = a @ a.T + 0.05 * torch.eye(n_act, dtype=torch.float64)
-    j_det = torch.randn(n_act, n_nu, dtype=torch.float64) * 0.12
-
-    wb = woodbury_gn93.compute_woodbury_whitener(c_base, j_det, meas_act)
-    assert wb["rank_stat"] == n_act - n_meas
-    assert wb["rank_prof"] == n_act - n_meas
-
-    # L^T L == M_prof to machine precision
-    ltl_err = float((wb["L"].T @ wb["L"] - wb["M_prof"]).norm() / wb["M_prof"].norm())
-    assert ltl_err < 1e-13
-
-    # Exact projected Woodbury identity: M_prof @ (P (C_base + J J^T) P) == P
-    p_mat = torch.eye(n_act, dtype=torch.float64)
-    for j in range(n_meas):
-        e = (meas_act == j).double()
-        e = e / e.norm()
-        p_mat = p_mat - torch.outer(e, e)
-    c_wood_proj = p_mat @ (c_base + j_det @ j_det.T) @ p_mat
-    wood_err = float((wb["M_prof"] @ c_wood_proj - p_mat).norm() / p_mat.norm())
-    assert wood_err < 1e-12
-
-    # First-order optimality of nu_hat on random residual r
-    r = torch.randn(n_act, dtype=torch.float64)
-    nu_hat = wb["nu_map"] @ r
-    w_s = wb["W_s"]
-    grad_nu = -((w_s @ j_det).T @ (w_s @ (r - j_det @ nu_hat))) + nu_hat
-    assert float(grad_nu.norm()) < 1e-12
 
 
 def test_opaque_woodbury_split_total_and_lowrank_nonlin():
@@ -616,6 +510,42 @@ def test_v25_pure_shape_exposure_csyst_invariance_and_noisy_null_blocks():
     assert res_v2.is_stat_ood and res_v2.is_phys_ood
 
 
+def test_v25_physical_reference_blocks_skewed_multiplicative_norm_annihilation():
+    """S_m = I - h0_m 1^T annihilates multiplicative normalization shifts even on skewed [0.9, 0.1]."""
+    h0_0 = np.array([0.9, 0.1], dtype=np.float64)
+    h0_1 = np.array([0.05, 0.25, 0.70], dtype=np.float64)
+    h0_2 = np.array([0.25, 0.25, 0.25, 0.25], dtype=np.float64)
+    h0 = np.concatenate([h0_0, h0_1, h0_2])
+    meas_act = np.array([0, 0, 1, 1, 1, 2, 2, 2, 2], dtype=np.int64)
+    n_ref = 10000.0
+    c_base = np.diag(h0 / n_ref)
+    blks = build_physical_reference_blocks(c_base, None, meas_act, h0, n_ref_phys=n_ref, diag_floor=1e-12)
+    assert len(blks) == 3
+
+    for blk, h0_exp in zip(blks, [h0_0, h0_1, h0_2]):
+        assert "S_m" in blk and "P_m" in blk
+        sm = blk["S_m"]
+        np.testing.assert_allclose(blk["P_m"], sm, atol=0.0)
+        np.testing.assert_allclose(sm @ h0_exp, 0.0, atol=1e-15)
+        np.testing.assert_allclose(np.sum(sm, axis=0), 0.0, atol=1e-15)
+        cov_mult_ref = (np.diag(h0_exp) - np.outer(h0_exp, h0_exp)) / n_ref
+        cov_sm = sm @ (np.diag(h0_exp) / n_ref) @ sm.T
+        np.testing.assert_allclose(cov_sm, cov_mult_ref, rtol=1e-13, atol=1e-16)
+
+    # Pure multiplicative normalization offset eps_m * h0_m -> e2_phys < 1e-24 (even on [0.9, 0.1]!)
+    r_norm = np.concatenate([0.35 * h0_0, -0.22 * h0_1, 0.15 * h0_2])
+    ql_norm, e2_norm = eval_block_ood_stats(r_norm, blks, use_pure_shape=True)
+    assert np.all(e2_norm < 1e-24)
+    assert np.all(ql_norm < 1e-24)
+
+    # Adding a pure multiplicative norm shift to an arbitrary shape residual leaves e2_phys & q_loc invariant
+    r_shape = np.array([0.03, -0.02, 0.01, -0.02, 0.04, -0.01, 0.02, -0.01, 0.0], dtype=np.float64)
+    ql_s, e2_s = eval_block_ood_stats(r_shape, blks, use_pure_shape=True)
+    ql_sn, e2_sn = eval_block_ood_stats(r_shape + r_norm, blks, use_pure_shape=True)
+    np.testing.assert_allclose(ql_sn, ql_s, rtol=1e-12, atol=1e-14)
+    np.testing.assert_allclose(e2_sn, e2_s, rtol=1e-12, atol=1e-14)
+
+
 def test_v25_gauss_markov_term1_lw_floor_blended_scale_and_default_beta2_branches():
     """Verify V2.5 Gauss-Markov excess-risk identity, LW+floor Term-1, blended scale, and beta2=None branches."""
     rng = np.random.default_rng(20261130)
@@ -783,27 +713,4 @@ def test_woodbury_shape_projection_sign_convention_mc_scale_and_lora_version_sta
         check_lora_rms_fix_compatibility(meta_v1, rms_fix=False, strict=True)
     with pytest.warns(RuntimeWarning, match="unstamped legacy"):
         assert check_lora_rms_fix_compatibility({"step": 12}, rms_fix=True, strict=False) is False
-
-
-def test_soft_theory_r10_full_solver_defaults_profile_and_sync():
-    """Verify R10_full soft-theory defaults are registered in uq_solver_defaults.json and pass check_uq_defaults."""
-    from nutmeg.uq import two_tier_t2
-
-    solver_prof = load_solver_defaults()
-    s = solver_prof["settings"]
-    assert s["adaptation_theory_recipe"] == "R10_full"
-    assert abs(float(s["adaptation_theory_lam_scale"]) - 0.50) < 1e-12
-    assert s["adaptation_theory_flux_mode"] == "broadband"
-    assert abs(float(s["adaptation_theory_e_lo_gev"]) - 0.15) < 1e-12
-    assert abs(float(s["adaptation_theory_e_hi_gev"]) - 6.0) < 1e-12
-    assert abs(float(s["adaptation_theory_max_dof_scale"]) - 1.0) < 1e-12
-    assert s["adaptation_theory_pool_events"] == 8192
-    assert "nu14_Ar40" in s["adaptation_theory_channels"] and "nu12_Ar40" in s["adaptation_theory_channels"]
-    assert solver_prof["env_map"]["adaptation_theory_recipe"] == "SC_UQ_THEORY_RECIPE"
-    assert "soft_theory_adaptation_r10_full" in solver_prof["qualification"]
-    assert "soft_theory_adaptation_opt_out" in solver_prof["legacy_compatibility"]
-
-    # Ensure two_tier_t2.UQ_SOLVER_FAST_V1 stays 100% synchronized with uq_solver_defaults.json
-    check_uq_defaults.check(two_tier_t2.UQ_SOLVER_FAST_V1, solver_prof)
-
 

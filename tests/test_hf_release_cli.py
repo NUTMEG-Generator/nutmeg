@@ -473,6 +473,7 @@ def test_adapt_pipeline_offline_demo_and_signatures(monkeypatch: pytest.MonkeyPa
     assert (tmp_path / "adapt_out" / "adapted_model.pt").is_file()
 
 
+@pytest.mark.slow
 def test_standalone_zero_mock_qmax60_build_and_sample(tmp_path: Path):
     """In a clean subprocess with all SC_* env vars stripped, build C+K+Context and sample 2 events on CPU."""
     clean_env = {k: v for k, v in os.environ.items() if not k.startswith("SC_") and k not in ("LB67_CACHE", "T29_V3")}

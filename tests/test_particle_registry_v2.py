@@ -1,71 +1,16 @@
 from __future__ import annotations
 
-import awkward as ak
+import h5py
+import numpy as np
 import pytest
-import torch
 
-from nutmeg.data.ordered_cm_phase_space import construct_ordered_cm_phase_space
+from nutmeg.data.h5_contract import validate_h5_contract
+from nutmeg.data.h5_writer import write_generated_h5_shard
 from nutmeg.data.particle_registry import default_particle_registry_v2
 from nutmeg.data.vocab import (
     particle_registry_v2_species_table,
 )
-
-
-def tiny_gst_arrays():
-    return ak.Array(
-        {
-            "neu": [11, 11],
-            "fspl": [11, 11],
-            "tgt": [1000180400, 1000180400],
-            "Z": [18, 18],
-            "A": [40, 40],
-            "Ev": [4.029, 4.029],
-            "pxv": [0.0, 0.0],
-            "pyv": [0.0, 0.0],
-            "pzv": [4.029, 4.029],
-            "El": [3.0, 2.5],
-            "pxl": [0.1, -0.2],
-            "pyl": [0.0, 0.1],
-            "pzl": [2.9, 2.4],
-            "pdgf": [[2212, 3122], [2112, 211, 22, 22]],
-            "Ef": [[1.0, 1.2], [1.1, 0.2, 0.05, 0.04]],
-            "pxf": [[0.1, -0.1], [0.2, 0.0, 0.01, -0.01]],
-            "pyf": [[0.0, 0.0], [0.0, 0.1, 0.0, 0.0]],
-            "pzf": [[0.3, 0.4], [0.4, 0.2, 0.03, 0.02]],
-            "wght": [0.25, 1.0],
-            "XSec": [2.0e-38, 3.0e-38],
-        }
-    )
-
-
-def _explicit_other_override() -> dict[str, object]:
-    return {
-        "mass_GeV": 1.25,
-        "width_GeV": 0.0,
-        "spin": 0.5,
-        "charge_3": -3,
-        "baryon_3": 3,
-        "lepton_e": 0,
-        "lepton_mu": 0,
-        "lepton_tau": 0,
-        "strangeness": -1,
-        "charm": 0,
-        "bottomness": 0,
-        "topness": 0,
-        "A": 1,
-        "Z": -1,
-        "N": 2,
-        "flags": {"is_baryon": True},
-        "validity": {
-            "mass": True,
-            "charge": True,
-            "baryon": True,
-            "lepton": True,
-            "flavor": True,
-            "nuclear": True,
-            "spin": True,
-        },
-    }
+from nutmeg.physics.registry import p4_from_pdg_p3_numpy, quantum_ledger_for_pdgs_numpy
 
 
 def test_v2_registry_is_complete_stable_and_includes_flavor_quantum_numbers() -> None:
@@ -83,33 +28,46 @@ def test_v2_registry_is_complete_stable_and_includes_flavor_quantum_numbers() ->
     assert table.registry_version == "2.0.0"
 
 
+def test_p4_and_quantum_ledger_for_exotic_and_nuclear_pdgs() -> None:
+    pdgs = np.asarray([[13, 2212, 3122, -2212, 1000180400, 0]], dtype=np.int64)
+    p3 = np.zeros((1, 6, 3), dtype=np.float64)
+    p3[0, 0, 2] = 1.0
+    p4 = p4_from_pdg_p3_numpy(pdgs, p3)
+    assert p4[0, 0, 0] == pytest.approx(np.sqrt(1.0 + 0.1056583755**2), rel=1e-6)
+    assert p4[0, 2, 0] == pytest.approx(1.115683, rel=1e-5)
+    assert p4[0, 5, 0] == 0.0
+
+    q, b, le, lmu, ltau, known = quantum_ledger_for_pdgs_numpy(pdgs)
+    assert q.tolist() == [[-1.0, 1.0, 0.0, -1.0, 18.0, 0.0]]
+    assert b.tolist() == [[0.0, 1.0, 1.0, -1.0, 40.0, 0.0]]
+    assert le.tolist() == [[0.0, 0.0, 0.0, 0.0, 0.0, 0.0]]
+    assert lmu.tolist() == [[1.0, 0.0, 0.0, 0.0, 0.0, 0.0]]
+    assert ltau.tolist() == [[0.0, 0.0, 0.0, 0.0, 0.0, 0.0]]
+    assert known.tolist() == [[True, True, True, True, True, True]]
 
 
-
-
-
-
-def test_closure_mass_atom_and_continuum_share_representation_but_not_measure() -> None:
-    dtype = torch.float64
-    common = {
-        "radial_ratio_logits": torch.empty(2, 0, dtype=dtype),
-        "directions": torch.tensor(
-            [[[0.0, 0.0, 1.0]], [[0.0, 0.0, 1.0]]], dtype=dtype
-        ),
-        "visible_masses_GeV": torch.full((2, 1), 0.5, dtype=dtype),
-        "visible_mask": torch.ones(2, 1, dtype=torch.bool),
-        "M_X_GeV": torch.full((2,), 3.0, dtype=dtype),
-        "remnant_ground_mass_GeV": torch.full((2,), 1.0, dtype=dtype),
-        "remnant_excitation_coordinate": torch.zeros(2, dtype=dtype),
-        "remnant_excitation_mode": "closure_mass_fraction",
-        "remnant_atom_mask": torch.tensor([True, False]),
-    }
-    result = construct_ordered_cm_phase_space(**common)
-
-    assert result.remnant_atom_mask.tolist() == [True, False]
-    assert result.remnant_mass_GeV[0].item() == pytest.approx(1.0, abs=1.0e-12)
-    assert result.remnant_mass_GeV[1].item() == pytest.approx(1.25, abs=1.0e-12)
-    assert result.diagnostics.exact_closure.tolist() == [True, True]
+def test_write_generated_h5_shard_stamps_v2_and_writes_signatures(tmp_path) -> None:
+    out_path = tmp_path / "gen_v2.h5"
+    write_generated_h5_shard(
+        out_path,
+        {
+            "initial_pdg": np.asarray([[14, 1000180400]], dtype=np.int64),
+            "initial_p4": np.asarray([[[2.5, 0.0, 0.0, 2.5], [37.2155, 0.0, 0.0, 0.0]]], dtype=np.float32),
+            "initial_mask": np.ones((1, 2), dtype=np.bool_),
+            "final_pdg": np.asarray([[13, 3122, 321]], dtype=np.int64),
+            "final_p3": np.asarray([[[0.1, 0.0, 1.4], [-0.1, 0.1, 0.6], [0.0, -0.1, 0.5]]], dtype=np.float32),
+            "final_mask": np.ones((1, 3), dtype=np.bool_),
+        },
+        split="generated",
+    )
+    info = validate_h5_contract(out_path, expected_version="2.0.0", require_known=True)
+    assert info.version == "2.0.0"
+    with h5py.File(out_path, "r") as handle:
+        assert "particle_signatures" in handle
+        sig_pdgs = handle["particle_signatures/raw_pdg"][:]
+        grp = handle["generated"]
+        assert "final_property_signature_id" in grp
+        np.testing.assert_array_equal(sig_pdgs[grp["final_property_signature_id"][0] - 1], [13, 3122, 321])
 
 
 

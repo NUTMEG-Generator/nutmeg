@@ -1,0 +1,13 @@
+{
+  "profile": "m2-headline-validation-v1",
+  "schema_version": 1,
+  "scope": "Held-out likelihood and exact conservation evaluation settings for NUTMEG M2 training curves and checkpoint comparisons",
+  "settings": {
+    "heldout_rows_per_channel": 8192,
+    "kinematics_parse_draws_per_row": 4,
+    "validation_interval_updates": 250,
+    "weight_sets": ["raw", "ema"],
+    "auxiliary_loss_weight": 0
+  },
+  "env_map": {}
+}

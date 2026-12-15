@@ -54,51 +54,119 @@ import sys
 import time
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor, as_completed
-from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, Sequence
 
 import numpy as np
 
-_REPO_ROOT = Path(__file__).resolve().parents[1]
+_REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
-def _import_repo_physics_validation():
-    """Import the active repo's `nutmeg.evaluation.physics_validation`.
+def _pad_cat(parts: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    """Concatenate row dicts whose slot capacity may differ (padding slot dims with zeros / False)."""
+    import torch
 
-    Legacy `test21c_brc_stage_a_gpu/common.py` asserts that `nutmeg.__file__`
-    points at its own frozen checkout when loading the M2 model stack. Prepending
-    `_REPO_ROOT / "nutmeg"` to `nutmeg.__path__` after model load lets
-    `nutmeg.evaluation.*` and `nutmeg.plotting.*` resolve from the
-    active repo without disturbing `test21c`'s `__file__` assertion or model imports.
-    """
-    repo_pkg_dir = str(_REPO_ROOT / "nutmeg")
-    repo_root_str = str(_REPO_ROOT)
-    if repo_root_str not in sys.path:
-        sys.path.insert(0, repo_root_str)
-    import nutmeg as _gsv
+    keys = set(parts[0])
+    for p in parts[1:]:
+        keys &= set(p)
+    out: dict[str, Any] = {}
+    for k in sorted(keys):
+        vs = [p[k] for p in parts]
+        if not all(torch.is_tensor(v) and v.ndim for v in vs):
+            continue
+        if all(v.shape[1:] == vs[0].shape[1:] for v in vs):
+            out[k] = torch.cat(vs, dim=0)
+            continue
+        M = max(v.shape[1] for v in vs)
+        padded = []
+        for v in vs:
+            if v.shape[1] < M:
+                pad = torch.zeros((v.shape[0], M - v.shape[1]) + tuple(v.shape[2:]), dtype=v.dtype, device=v.device)
+                v = torch.cat((v, pad), dim=1)
+            padded.append(v)
+        out[k] = torch.cat(padded, dim=0)
+    return out
 
-    if hasattr(_gsv, "__path__") and repo_pkg_dir not in _gsv.__path__:
-        _gsv.__path__.insert(0, repo_pkg_dir)
-    # Clear stale subpackage entries if anything previously imported them from test21c
-    _repo_prefixes = (
-        "nutmeg.evaluation",
-        "nutmeg.plotting",
-        "nutmeg.data",
-        "nutmeg.training",
-        "nutmeg.population_adaptation",
-        "nutmeg.population_inference",
+
+def _init_features(rows: dict[str, Any]) -> dict[str, Any]:
+    """Build C input feature dict from table rows without legacy _runtime imports."""
+    import torch
+
+    p = rows["initial_p4"].double()
+    m = rows["initial_mask"].bool() if "initial_mask" in rows else torch.ones(p.shape[:2], dtype=torch.bool, device=p.device)
+    P = (p * m[..., None]).sum(1)
+    s = P[:, 0].square() - P[:, 1:].square().sum(-1)
+    m2 = (p[..., 0].square() - p[..., 1:].square().sum(-1)).clamp_min(0.0)
+    return dict(
+        sid=rows["initial_species_id"].long(),
+        mass=m2.sqrt(),
+        s=s,
+        W=rows["W"].double(),
     )
-    for mod_name in list(sys.modules):
-        if mod_name.startswith(_repo_prefixes):
-            mod = sys.modules.get(mod_name)
-            mod_file = getattr(mod, "__file__", "") or ""
-            if mod_file and not mod_file.startswith(repo_pkg_dir):
-                del sys.modules[mod_name]
 
-    import nutmeg.evaluation.physics_validation as pv
 
-    return pv
+def _rows_with_s(rows: dict[str, Any], s: Any, kmag_fn: Any, scalar_fn: Any) -> dict[str, Any]:
+    """Rebuild initial-state fields for a new CM invariant s^2 (target at rest, projectile along its beam axis)."""
+    import torch
+
+    r = dict(rows)
+    p = rows["initial_p4"].double().clone()
+    pi = rows["projectile_index"].long()
+    ar = torch.arange(len(p), device=p.device)
+    tgt = 1 - pi
+    m2 = (p[ar, tgt, 0].square() - p[ar, tgt, 1:].square().sum(-1)).clamp_min(0.0).sqrt()
+    if float(p[ar, tgt, 1:].abs().max()) != 0.0:
+        raise ValueError("free s requires the second initial particle at rest")
+    m1 = (p[ar, pi, 0].square() - p[ar, pi, 1:].square().sum(-1)).clamp_min(0.0).sqrt()
+    s_d = s.double().to(p.device)
+    E = (s_d - m1.square() - m2.square()) / (2.0 * m2)
+    k = (E.square() - m1.square()).clamp_min(0.0).sqrt()
+    d = p[ar, pi, 1:] / p[ar, pi, 1:].norm(dim=-1, keepdim=True).clamp_min(1e-300)
+    p[ar, pi, 0] = E
+    p[ar, pi, 1:] = k[:, None] * d
+    r["initial_p4"] = p.to(rows["initial_p4"].dtype)
+    pf = r["initial_p4"].double()
+    beam = pf[ar, pi]
+    P = pf.sum(1)
+    W = (P[:, 0].square() - P[:, 1:].square().sum(-1)).clamp_min(0.0).sqrt()
+    r["beam"] = beam.to(rows["beam"].dtype)
+    r["P"] = P.to(rows["P"].dtype)
+    r["W"] = W.to(rows["W"].dtype)
+    r["kmag"] = kmag_fn(beam, P, W).to(rows["kmag"].dtype)
+    r["scalars"] = scalar_fn(pf[ar, pi, 0], W).to(rows["scalars"].dtype)
+    return r
+
+
+def _to_lab(p_cm: Any, P: Any, basis: Any) -> Any:
+    """Rotate CM 4-vectors from the beam-aligned basis and boost to the lab frame."""
+    import torch
+
+    from nutmeg.physics.lorentz import boost_from_rest_frame
+
+    rot = torch.cat((p_cm[..., :1], torch.einsum("bij,bkj->bki", basis, p_cm[..., 1:])), dim=-1)
+    return boost_from_rest_frame(rot, P).p4
+
+
+def _signed_mass_margin(p: Any, floor: Any) -> Any:
+    """Error-compensated E^2 - |p|^2 - floor^2 using Dekker two-product and two-sum."""
+    import torch
+
+    values = torch.cat((p, floor[:, None]), dim=1)
+    squares = values.square()
+    split = (2**27 + 1.0) * values
+    high = split - (split - values)
+    low = values - high
+    residuals = ((high.square() - squares) + 2.0 * high * low) + low.square()
+    total = squares[:, 0].clone()
+    error = residuals[:, 0].clone()
+    for j in range(1, values.shape[1]):
+        item = -squares[:, j]
+        rounded = total + item
+        other = rounded - total
+        lost = (total - (rounded - other)) + (item - other)
+        error = error + (lost - residuals[:, j])
+        total = rounded
+    return total + error
 
 
 HEADLINE_CHANNELS = [
@@ -266,8 +334,6 @@ def _discover_pairs(
 
 def _take_unique_rows_from_source(src, target_k: int) -> tuple[dict | None, int]:
     """Take up to target_k unique rows from one MultiChanWorldSource without wrapping (pass_ == 0)."""
-    from zp import worlds as ZW
-
     if target_k <= 0:
         return None, 0
 
@@ -279,7 +345,7 @@ def _take_unique_rows_from_source(src, target_k: int) -> tuple[dict | None, int]
     n_avail = min(int(src._buf_len), int(target_k))
     if n_avail <= 0:
         return None, 0
-    buf = src._chunks[0] if len(src._chunks) == 1 else ZW.pad_cat(src._chunks)
+    buf = src._chunks[0] if len(src._chunks) == 1 else _pad_cat(src._chunks)
     out = {kk: v[:n_avail] for kk, v in buf.items()}
     rem = int(len(buf["W"])) - n_avail
     if rem > 0:
@@ -417,7 +483,6 @@ def _load_heldout_rows_for_pair(
 ) -> tuple[dict, dict[str, Any]]:
     """Stream up to n_target unique held-out rows for one (channel, generator) pair."""
     import torch
-    from zp import worlds as ZW
 
     from nutmeg.m2.builder import MultiChanWorldSource
 
@@ -491,7 +556,7 @@ def _load_heldout_rows_for_pair(
 
         if not w_parts:
             continue
-        tab = w_parts[0] if len(w_parts) == 1 else ZW.pad_cat(w_parts)
+        tab = w_parts[0] if len(w_parts) == 1 else _pad_cat(w_parts)
         e_col = tab["zp_E0"].double() if "zp_E0" in tab else tab["initial_p4"][:, 0, 0].double()
         # Filter to requested validation window [lo_clip, hi_clip)
         in_win = (e_col >= float(lo_clip) - 1e-9) & (e_col < float(hi_clip))
@@ -580,7 +645,7 @@ def _load_heldout_rows_for_pair(
     if not parts:
         raise RuntimeError(f"Zero held-out rows loaded for {pair['channel']} / {pair['generator']}")
 
-    merged = parts[0] if len(parts) == 1 else ZW.pad_cat(parts)
+    merged = parts[0] if len(parts) == 1 else _pad_cat(parts)
     if resolved_flux in ("flat", "inv_e") and len(parts) > 1:
         w_m = merged["zp_w"].double().numpy()
         wm_mean = float(np.mean(w_m))
@@ -612,10 +677,8 @@ def _m2_events_to_pv_observables(
     valid_closure: np.ndarray | None = None,
     sample_weights: np.ndarray | None = None,
 ) -> dict[str, np.ndarray]:
-    """Convert lab-frame M2 events into the standard physics_validation.observables_from_arrays() table."""
-    pv = _import_repo_physics_validation()
-    _fine_structure_enabled = pv._fine_structure_enabled
-    observables_from_arrays = pv.observables_from_arrays
+    """Convert lab-frame M2 events into the standard observables_from_arrays() table."""
+    from nutmeg.observables.extract import observables_from_arrays
 
     N, M, _ = p4_lab.shape
     initial_pdg = np.empty((N, 2), dtype=np.int64)
@@ -685,7 +748,7 @@ def _m2_events_to_pv_observables(
         remnant_excitation=remnant_excitation,
         remnant_valid_AZ=remnant_valid_AZ,
         remnant_valid_closure=remnant_valid_closure,
-        fine_structure=_fine_structure_enabled(),
+        fine_structure=True,
     )
     if sample_weights is not None:
         sw = np.asarray(sample_weights, dtype=np.float32).reshape(-1)
@@ -734,10 +797,7 @@ def _sample_chunk_with_optional_cc_rejection(
     k_max_slots: int = 450_000,
 ) -> dict[str, Any]:
     """Sample one chunk; if cc_only_reject=True, apply exact context-preserving CC rejection in C.sample."""
-    import topo76
     import torch
-    from eval24 import to_lab
-    from night_draws.support import signed_mass_margin
 
     from nutmeg.m2.channels import CHANNELS, cc_lepton_pdg
     from nutmeg.m2.fast_inference import pad_slot_dim, partition_sorted_k_buckets
@@ -754,7 +814,7 @@ def _sample_chunk_with_optional_cc_rejection(
     rows_d = _to_device(rows_cpu, device)
     B = int(len(rows_d["W"]))
     tbl = c.reactions[channel]
-    init_d = topo76.init_features(rows_d)
+    init_d = _init_features(rows_d)
     for kk in ("zp_world", "zp_dial", "zp_free"):
         if kk in rows_d:
             init_d[kk] = rows_d[kk]
@@ -918,7 +978,7 @@ def _sample_chunk_with_optional_cc_rejection(
         remm = p_cm[a, n - 1].double()
         var_last = var_all[a, n - 1]
         floor_last = floor_all[a, n - 1]
-        support = (~var_last | (signed_mass_margin(remm, floor_last) > 0)) & (remm[:, 0] > 0)
+        support = (~var_last | (_signed_mass_margin(remm, floor_last) > 0)) & (remm[:, 0] > 0)
 
         finite = (torch.isfinite(p_cm).all(2) | ~mask).all(1)
         positive = ((p_cm[..., 0] > 0) | ~mask).all(1)
@@ -935,7 +995,7 @@ def _sample_chunk_with_optional_cc_rejection(
         cm_res[:, 0] -= phys_m["W"].double()
         cm_close = cm_res.abs().amax(1)
 
-        p_lab = to_lab(p_cm.double(), phys_m["P"].double(), phys_m["basis"].double()).masked_fill(~mask[..., None], 0.0)
+        p_lab = _to_lab(p_cm.double(), phys_m["P"].double(), phys_m["basis"].double()).masked_fill(~mask[..., None], 0.0)
         incoming = phys_m["initial_p4"].double().sum(1)
         lab_close = (p_lab.sum(1) - incoming).abs().amax(1)
         lab_pos = ((p_lab[..., 0] > 0) | ~mask).all(1)
@@ -1123,7 +1183,6 @@ def _build_initial_rows_for_energies(
     scalar_fn,
 ) -> dict[str, Any]:
     """Construct CPU initial rows with sampled incoming energies for C.sample(free_s=False)."""
-    import topo76
     import torch
 
     b = int(e_draws.size)
@@ -1136,7 +1195,7 @@ def _build_initial_rows_for_energies(
         else:
             base[kk] = vv
     s_t = torch.tensor(mt * mt + 2.0 * mt * np.asarray(e_draws, dtype=np.float64), dtype=torch.float64)
-    rows_out = topo76.rows_with_s(base, s_t, kmag_fn, scalar_fn)
+    rows_out = _rows_with_s(base, s_t, kmag_fn, scalar_fn)
     rows_out["zp_world"] = torch.as_tensor(wi_draws, dtype=torch.long)
     rows_out["zp_dial"] = torch.zeros((b, 1, int(ndial)), dtype=torch.float32)
     rows_out["zp_sfac"] = torch.ones((b,), dtype=torch.float64)
@@ -1151,8 +1210,6 @@ def run_generate(args: argparse.Namespace) -> None:
     os.environ["SC_PARSE65"] = str(args.data_dir / "parse" / "s0p")
 
     device = torch.device(f"cuda:{args.gpu_index}" if torch.cuda.is_available() else "cpu")
-
-    from eval24 import to_lab
 
     from nutmeg.m2.channels import CHANNELS, TARGET_INFO, build_unified_open_catalog
     from nutmeg.m2.composition import (
@@ -1244,9 +1301,9 @@ def run_generate(args: argparse.Namespace) -> None:
     network.eval()
     k._val59 = True
     k.cmp_eps = 0.0
-    fast_meta = enable_m2_multichan_fast_inference(c, ucat, device=device)
-    from nutmeg.model.full_event_cm_brc_stage_a import brc_kmag as _brc_kmag
-    from nutmeg.model.full_event_cm_invariants_first import scalar_context as _scalar_context
+    fast_meta = enable_m2_multichan_fast_inference(c, ucat, device=device, k_model=k)
+    from nutmeg.m2.brc import brc_kmag as _brc_kmag
+    from nutmeg.m2.brc import scalar_context as _scalar_context
 
     print(
         f"[rank={args.worker_id} dev={device}] fast_sample={fast_meta} chunk={args.chunk:,d} k_max_slots={args.k_max_slots:,d}",
@@ -1364,7 +1421,7 @@ def run_generate(args: argparse.Namespace) -> None:
                     sm_t = sub["slot_mask"].bool()
                     cls_t = sub["classes"].long().clamp(0, len(pdg_tbl_np) - 1)
                     pdg_t = torch.from_numpy(pdg_tbl_np)[cls_t].masked_fill(~sm_t, 0)
-                    p_lab_t = to_lab(p_cm_t, sub["P"].double(), sub["basis"].double()).masked_fill(~sm_t[..., None], 0.0)
+                    p_lab_t = _to_lab(p_cm_t, sub["P"].double(), sub["basis"].double()).masked_fill(~sm_t[..., None], 0.0)
                     sw_t = sub["zp_w"].double().numpy() if "zp_w" in sub else None
                     truth_tables.append(
                         _m2_events_to_pv_observables(
@@ -1632,17 +1689,20 @@ def run_generate(args: argparse.Namespace) -> None:
 
 # --------------------------------------------------------------------------- Stage 2: CPU Report
 def _render_one_pair_suite(task: dict[str, Any]) -> dict[str, Any]:
-    """Run the standard nutmeg.evaluation.physics_validation full suite for one pair."""
+    """Run the standard nutmeg.evaluation._pair_report full suite for one pair."""
     import matplotlib
 
     matplotlib.use("Agg")
-    pv = _import_repo_physics_validation()
-    ValidationRun = pv.ValidationRun
-    _json_clean = pv._json_clean
-    compute_metrics = pv.compute_metrics
-    write_master_plot_pdf = pv.write_master_plot_pdf
-    write_plots = pv.write_plots
-    write_summary = pv.write_summary
+    from nutmeg.evaluation._pair_report import (
+        ValidationRun,
+        _json_clean,
+        compute_metrics,
+        write_key_metrics_page,
+        write_master_plot_pdf,
+        write_plots,
+        write_summary,
+    )
+    from nutmeg.plotting.validation import collect_saved_figures
 
     pair_dir = Path(task["pair_dir"])
     inv_path = pair_dir / "invariants.json"
@@ -1692,31 +1752,35 @@ def _render_one_pair_suite(task: dict[str, Any]) -> dict[str, Any]:
     labels = (f"Truth ({gen}, {mode_tag})", f"M2 step-{step:,d} ({gen})")
     cs_path = pair_dir / "cross_section.json"
     cs_curve = json.loads(cs_path.read_text()) if cs_path.exists() else None
-    write_plots(
-        truth,
-        generated,
-        metrics,
+    with collect_saved_figures() as collected:
+        write_plots(
+            truth,
+            generated,
+            metrics,
+            pair_dir,
+            bins=bins,
+            training_log=None,
+            plot_workers=1,
+            sample_labels=labels,
+            target_panels=None,
+            enable_target_plots=False,
+            plot_detail=plot_detail,
+            keep_pngs=keep_pngs,
+            cross_section_curve=cs_curve,
+        )
+        sample_counts = {
+            labels[0]: int(len(truth["projectile_energy_GeV"])),
+            labels[1]: int(len(generated["projectile_energy_GeV"])),
+        }
+        counts_payload = {lbl: {"total": int(n), "selected": int(n)} for lbl, n in sample_counts.items()}
+        (pair_dir / "selection_counts.json").write_text(json.dumps(counts_payload, indent=2) + "\n", encoding="utf-8")
+        write_key_metrics_page(pair_dir, list(labels), {labels[1]: metrics}, keep_pngs=keep_pngs)
+    write_master_plot_pdf(
         pair_dir,
-        bins=bins,
-        training_log=None,
-        plot_workers=1,
-        sample_labels=labels,
-        target_panels=None,
-        enable_target_plots=False,
-        plot_detail=plot_detail,
+        sample_counts=sample_counts,
         keep_pngs=keep_pngs,
-        cross_section_curve=cs_curve,
+        collected_figures=collected,
     )
-    sample_counts = {
-        labels[0]: int(len(truth["projectile_energy_GeV"])),
-        labels[1]: int(len(generated["projectile_energy_GeV"])),
-    }
-    counts_payload = {lbl: {"total": int(n), "selected": int(n)} for lbl, n in sample_counts.items()}
-    (pair_dir / "selection_counts.json").write_text(json.dumps(counts_payload, indent=2) + "\n", encoding="utf-8")
-    from nutmeg.evaluation.validation_layout import write_key_metrics_page
-
-    write_key_metrics_page(pair_dir, list(labels), {labels[1]: metrics}, keep_pngs=keep_pngs)
-    write_master_plot_pdf(pair_dir, sample_counts=sample_counts, keep_pngs=keep_pngs)
 
     run_meta = ValidationRun(
         checkpoint=Path(inv["checkpoint"]),
@@ -1972,15 +2036,20 @@ def run_summarize(args: argparse.Namespace) -> None:
                 w.writerow([ch] + ["" if not math.isfinite(v) else f"{v:.6f}" for v in mat[i]])
         return p
 
+    from nutmeg.plotting import PALETTE, sequential_cmap, theme_colors
+    from nutmeg.plotting.validation import validation_style
+
+    theme = theme_colors()
+
     def _plot_heatmap_grid(filename: str, suptitle: str, specs: list[tuple[str, str, float]], pdf: PdfPages) -> None:
         fig, axes = plt.subplots(2, 2, figsize=(18, 13), constrained_layout=True)
-        fig.suptitle(suptitle, fontsize=15, fontweight="bold")
+        fig.suptitle(suptitle, fontsize=15, fontweight="bold", color=theme["ink"])
         for ax, (key, title, vmax) in zip(axes.flat, specs):
             mat = _matrix_for(key)
             csv_p = _write_matrix_csv(f"{Path(filename).stem}__{key}", key, mat)
             manifest_rows.append(dict(plot_png=f"plots/{filename}", csv_file=f"plot_data/{csv_p.name}", metric=key, title=title))
-            cmap = plt.cm.YlOrRd.copy()
-            cmap.set_bad(color="#ececec")
+            cmap = sequential_cmap(paper=True).copy()
+            cmap.set_bad(color=theme["faint"])
             im = ax.imshow(mat, aspect="auto", vmin=0.0, vmax=vmax, cmap=cmap, rasterized=True)
             ax.set_title(title, fontsize=12, fontweight="bold")
             ax.set_xticks(np.arange(len(generators)))
@@ -1991,7 +2060,7 @@ def run_summarize(args: argparse.Namespace) -> None:
                 for j in range(len(generators)):
                     v = mat[i, j]
                     if math.isfinite(v):
-                        txt_col = "white" if v > 0.65 * vmax else "black"
+                        txt_col = "white" if v > 0.65 * vmax else theme["ink"]
                         ax.text(j, i, f"{v:.3f}", ha="center", va="center", fontsize=6.5, color=txt_col)
             fig.colorbar(im, ax=ax, fraction=0.03, pad=0.02)
         if keep_pngs:
@@ -2005,23 +2074,20 @@ def run_summarize(args: argparse.Namespace) -> None:
     max_lab_all = max(float(r["max_lab_closure_GeV"]) for r in rows)
     min_valid_all = min(float(r["valid_frac"]) for r in rows)
     min_ledger_all = min(float(r["ledger_exact_frac"]) for r in rows)
+    counts_tag = f"Truth N={tot_req:,d} | Generated N={tot_events:,d}"
 
     pdf_out = summary_dir / "summary_plots.pdf"
-    try:
-        from nutmeg.plotting.validation import validation_style
-
-        style_ctx = validation_style()
-    except Exception:
-        style_ctx = nullcontext()
+    style_ctx = validation_style()
 
     with style_ctx, PdfPages(pdf_out) as pdf:
         # Page 0: Executive Scorecard
         fig = plt.figure(figsize=(15, 10))
         fig.suptitle(
             f"M2 Multi-Channel Step-{step:,d} Full-Matrix Validation Summary "
-            f"({len(rows)} pairs, {len(channels)} channels × {len(generators)} generators, {tot_events:,d} events)",
-            fontsize=14,
+            f"({len(rows)} pairs, {len(channels)} channels × {len(generators)} generators; {counts_tag})",
+            fontsize=13.5,
             fontweight="bold",
+            color=theme["ink"],
             y=0.96,
         )
         ax = fig.add_subplot(111)
@@ -2060,7 +2126,8 @@ def run_summarize(args: argparse.Namespace) -> None:
             f"Max |dP_lab| across ALL {tot_events:,d} events: {max_lab_all:.2e} GeV"
         )
         ax.text(0.5, 0.90, header_text, ha="center", va="center", fontsize=10.5, fontweight="bold",
-                bbox=dict(boxstyle="round,pad=0.5", facecolor="#eef5ff", edgecolor="#4a7bb7"))
+                color=theme["ink"],
+                bbox=dict(boxstyle="round,pad=0.5", facecolor=theme["faint"], edgecolor=PALETTE[0]))
         tbl = ax.table(
             cellText=table_data,
             colLabels=["Observable / Metric", "Median (across pairs)", "90th Percentile", "Worst Pair Max"],
@@ -2071,11 +2138,12 @@ def run_summarize(args: argparse.Namespace) -> None:
         tbl.auto_set_font_size(False)
         tbl.set_fontsize(10)
         for (ri, ci), cell in tbl.get_celld().items():
+            cell.set_edgecolor(theme["grid"])
             if ri == 0:
-                cell.set_facecolor("#2b4c7e")
+                cell.set_facecolor(PALETTE[0])
                 cell.set_text_props(color="white", fontweight="bold")
             elif ri % 2 == 0:
-                cell.set_facecolor("#f7f9fc")
+                cell.set_facecolor(theme["faint"])
         if keep_pngs:
             fig.savefig(plots_dir / "00_executive_scorecard.png", dpi=150)
         pdf.savefig(fig)
@@ -2086,7 +2154,7 @@ def run_summarize(args: argparse.Namespace) -> None:
         n_tag = f"N={med_n // 1000}k/pair" if med_n >= 1000 else f"N={med_n}/pair"
         _plot_heatmap_grid(
             "01_heatmap_kinematics_ks.png",
-            f"Lepton & Inclusive Kinematics KS across All {len(channels)} Channels × {len(generators)} Generators (Step {step:,d}, {n_tag})",
+            f"Lepton & Inclusive Kinematics KS across All {len(channels)} Channels × {len(generators)} Generators (Step {step:,d}, {n_tag}; {counts_tag})",
             [
                 ("lepton_p_ks", "Lepton Momentum |p_lep| KS", 0.08),
                 ("lepton_costheta_ks", "Lepton cos(theta_lep) KS", 0.08),
@@ -2099,7 +2167,7 @@ def run_summarize(args: argparse.Namespace) -> None:
         # Page 2: Hadron, TKI & Remnant KS Heatmaps
         _plot_heatmap_grid(
             "02_heatmap_hadron_tki_ks.png",
-            f"Hadronic, TKI & Remnant KS across All {len(channels)} Channels × {len(generators)} Generators (Step {step:,d})",
+            f"Hadronic, TKI & Remnant KS across All {len(channels)} Channels × {len(generators)} Generators (Step {step:,d}; {counts_tag})",
             [
                 ("h_visible_E_ks", "Visible Hadronic Energy KS", 0.08),
                 ("delta_pT_ks", "TKI delta_pT KS", 0.10),
@@ -2112,7 +2180,7 @@ def run_summarize(args: argparse.Namespace) -> None:
         # Page 3: Topology & Multiplicity Heatmaps
         _plot_heatmap_grid(
             "03_heatmap_topology_rates.png",
-            f"Topology Rate Residuals & Multiplicity W1 across All {len(channels)} Channels × {len(generators)} Generators (Step {step:,d})",
+            f"Topology Rate Residuals & Multiplicity W1 across All {len(channels)} Channels × {len(generators)} Generators (Step {step:,d}; {counts_tag})",
             [
                 ("cc_abs_diff", "CC Fraction |Gen - Truth|", 0.05),
                 ("topo_1p0pi_abs_diff", "1p0pi Rate |Gen - Truth|", 0.05),
@@ -2124,7 +2192,12 @@ def run_summarize(args: argparse.Namespace) -> None:
 
         # Page 4: Per-Channel Aggregated Bars
         fig, axes = plt.subplots(1, 2, figsize=(16, 8), constrained_layout=True)
-        fig.suptitle(f"Per-Channel Aggregated Physics Agreement (Mean & Max across Active Generators, Step {step:,d})", fontsize=13, fontweight="bold")
+        fig.suptitle(
+            f"Per-Channel Aggregated Physics Agreement (Mean across Active Generators, Step {step:,d}; {counts_tag})",
+            fontsize=13,
+            fontweight="bold",
+            color=theme["ink"],
+        )
         for ax, (keys, labels_k, title) in zip(
             axes,
             [
@@ -2137,9 +2210,9 @@ def run_summarize(args: argparse.Namespace) -> None:
             for ki, (k, lk) in enumerate(zip(keys, labels_k)):
                 vals = []
                 for ch in channels:
-                    vs = [r[k] for r in rows if r["channel"] == ch and r[k] is not None and math.isfinite(r[k])]
-                    vals.append(float(np.mean(vs)) if vs else 0.0)
-                ax.barh(y + (ki - 1.5) * w_bar, vals, height=w_bar, label=lk)
+                    vs_vals = [r[k] for r in rows if r["channel"] == ch and r[k] is not None and math.isfinite(r[k])]
+                    vals.append(float(np.mean(vs_vals)) if vs_vals else 0.0)
+                ax.barh(y + (ki - 1.5) * w_bar, vals, height=w_bar, color=PALETTE[ki % len(PALETTE)], label=lk)
             ax.set_yticks(y)
             ax.set_yticklabels(channels, fontsize=9)
             ax.invert_yaxis()
@@ -2154,7 +2227,12 @@ def run_summarize(args: argparse.Namespace) -> None:
 
         # Page 5: Per-Generator Aggregated Bars
         fig, axes = plt.subplots(1, 2, figsize=(16, 7), constrained_layout=True)
-        fig.suptitle(f"Per-Generator Aggregated Physics Agreement (Mean across Active Channels, Step {step:,d})", fontsize=13, fontweight="bold")
+        fig.suptitle(
+            f"Per-Generator Aggregated Physics Agreement (Mean across Active Channels, Step {step:,d}; {counts_tag})",
+            fontsize=13,
+            fontweight="bold",
+            color=theme["ink"],
+        )
         for ax, (keys, labels_k, title) in zip(
             axes,
             [
@@ -2167,9 +2245,9 @@ def run_summarize(args: argparse.Namespace) -> None:
             for ki, (k, lk) in enumerate(zip(keys, labels_k)):
                 vals = []
                 for g in generators:
-                    vs = [r[k] for r in rows if r["generator"] == g and r[k] is not None and math.isfinite(r[k])]
-                    vals.append(float(np.mean(vs)) if vs else 0.0)
-                ax.barh(y + (ki - 1.5) * w_bar, vals, height=w_bar, label=lk)
+                    vs_vals = [r[k] for r in rows if r["generator"] == g and r[k] is not None and math.isfinite(r[k])]
+                    vals.append(float(np.mean(vs_vals)) if vs_vals else 0.0)
+                ax.barh(y + (ki - 1.5) * w_bar, vals, height=w_bar, color=PALETTE[ki % len(PALETTE)], label=lk)
             ax.set_yticks(y)
             ax.set_yticklabels(generators, fontsize=9)
             ax.invert_yaxis()
@@ -2184,10 +2262,15 @@ def run_summarize(args: argparse.Namespace) -> None:
 
         # Page 6: GiBUU Inclusive P(CC) Gauge Anchor + Max Closure Audit
         fig, axes = plt.subplots(1, 2, figsize=(16, 7), constrained_layout=True)
-        fig.suptitle(f"Exact Closure Audit & GiBUU Gauge-Anchored Inclusive P(CC) (Step {step:,d})", fontsize=13, fontweight="bold")
+        fig.suptitle(
+            f"Exact Closure Audit & GiBUU Gauge-Anchored Inclusive P(CC) (Step {step:,d}; {counts_tag})",
+            fontsize=13,
+            fontweight="bold",
+            color=theme["ink"],
+        )
         ax = axes[0]
         closures = [max(float(r["max_lab_closure_GeV"]), 1e-16) for r in rows]
-        ax.hist(np.log10(closures), bins=25, color="#2b6cb0", edgecolor="black", alpha=0.85)
+        ax.hist(np.log10(closures), bins=25, color=PALETTE[0], edgecolor=theme["ink"], alpha=0.85)
         ax.set_xlabel("log10(Max |ΔP_lab| [GeV]) per (channel, generator) pair")
         ax.set_ylabel("Number of pairs")
         ax.set_title(f"4-Momentum Lab Closure across All {len(rows)} Pairs\n(Worst = {max_lab_all:.2e} GeV)", fontweight="bold")
@@ -2203,8 +2286,8 @@ def run_summarize(args: argparse.Namespace) -> None:
                 others = [r["cc_truth"] for r in rows if r["channel"] == ch and r["generator"] != "GiBUU/default" and math.isfinite(r["cc_truth"])]
                 ref_pcc.append(float(np.mean(others)) if others else float("nan"))
             yy = np.arange(len(g_chs))
-            ax2.barh(yy - 0.18, g_pcc, height=0.35, label="GiBUU M2 inclusive P(CC)", color="#d9534f")
-            ax2.barh(yy + 0.18, ref_pcc, height=0.35, label="Other generators mean truth P(CC)", color="#5bc0de")
+            ax2.barh(yy - 0.18, g_pcc, height=0.35, label="GiBUU M2 inclusive P(CC)", color=PALETTE[1])
+            ax2.barh(yy + 0.18, ref_pcc, height=0.35, label="Other generators mean truth P(CC)", color=PALETTE[0])
             ax2.set_yticks(yy)
             ax2.set_yticklabels(g_chs, fontsize=9)
             ax2.invert_yaxis()
@@ -2240,27 +2323,47 @@ def run_summarize(args: argparse.Namespace) -> None:
         )
 
 
-def main(argv: list[str] | None = None) -> None:
-    ap = argparse.ArgumentParser(description="131k-per-(channel, generator) full-matrix physics validation for M2")
-    ap.add_argument("--stage", choices=["generate", "report", "summarize"], required=True)
-    ap.add_argument("--checkpoint", type=Path, required=True)
-    ap.add_argument("--data-dir", type=Path, required=True)
-    ap.add_argument("--out-dir", type=Path, required=True)
-    ap.add_argument("--n-events", type=int, default=131072, help="Target events per (channel, generator) pair")
-    ap.add_argument("--chunk", type=int, default=16384, help="GPU sampling chunk size")
-    ap.add_argument("--k-max-slots", type=int, default=450000, help="Adaptive multiplicity bucket ceiling B*M (0 disables)")
-    ap.add_argument("--channels", type=str, default="", help="Optional comma-separated channel filter")
-    ap.add_argument("--generators", type=str, default="", help="Optional comma-separated generator filter")
-    ap.add_argument("--world-tags", type=str, default="", help="Optional comma-separated world tag filter (e.g. energy-slice isolation)")
-    ap.add_argument("--e-min", type=float, default=None, help="Optional lower neutrino energy window [GeV]")
-    ap.add_argument("--e-max", type=float, default=None, help="Optional upper neutrino energy window [GeV]")
+def main(argv: list[str] | None = None, *, prog: str | None = None) -> None:
+    resolved_prog = prog or (Path(sys.argv[0]).name if sys.argv and sys.argv[0] else "nutmeg validate-matrix")
+    ap = argparse.ArgumentParser(
+        prog=resolved_prog,
+        description=(
+            "131k-per-(channel, generator) full-matrix physics validation for NUTMEG M2.\n"
+            "Runs split GPU event generation (--stage generate), parallel CPU reporting (--stage report),\n"
+            "and cross-matrix aggregation (--stage summarize)."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Workflow example:\n"
+            f"  {resolved_prog} --stage generate --checkpoint runs/m2/checkpoint.pt --data-dir data/m2 --out-dir runs/m2/matrix\n"
+            f"  {resolved_prog} --stage report --checkpoint runs/m2/checkpoint.pt --data-dir data/m2 --out-dir runs/m2/matrix --workers 32\n"
+            f"  {resolved_prog} --stage summarize --checkpoint runs/m2/checkpoint.pt --data-dir data/m2 --out-dir runs/m2/matrix"
+        ),
+    )
+    ap.add_argument(
+        "--stage",
+        choices=["generate", "report", "summarize"],
+        required=True,
+        help="Pipeline stage to execute (generate, report, or summarize).",
+    )
+    ap.add_argument("--checkpoint", type=Path, required=True, help="Path to M2 checkpoint (.pt).")
+    ap.add_argument("--data-dir", type=Path, required=True, help="Dataset directory containing worlds.json and parse/.")
+    ap.add_argument("--out-dir", type=Path, required=True, help="Output directory for pair artifacts and summary matrix.")
+    ap.add_argument("--n-events", type=int, default=131072, help="Target events per (channel, generator) pair (default: %(default)s).")
+    ap.add_argument("--chunk", type=int, default=16384, help="GPU sampling chunk size (default: %(default)s).")
+    ap.add_argument("--k-max-slots", type=int, default=450000, help="Adaptive multiplicity bucket ceiling B*M; 0 disables (default: %(default)s).")
+    ap.add_argument("--channels", type=str, default="", help="Optional comma-separated channel filter (default: all active).")
+    ap.add_argument("--generators", type=str, default="", help="Optional comma-separated generator filter (default: all active).")
+    ap.add_argument("--world-tags", type=str, default="", help="Optional comma-separated world tag filter (e.g. energy-slice isolation).")
+    ap.add_argument("--e-min", type=float, default=None, help="Optional lower neutrino energy window in GeV (default: None).")
+    ap.add_argument("--e-max", type=float, default=None, help="Optional upper neutrino energy window in GeV (default: None).")
     ap.add_argument(
         "--flux-mode",
         type=str,
         default="auto",
         choices=["auto", "flat", "inv_e", "world_native"],
         help=(
-            "Target physical flux shape reflected consistently in both truth and model samples. "
+            "Target physical flux shape reflected consistently in both truth and model samples (default: %(default)s). "
             "'auto' is required for mixed/energy-sliced sweeps (uses inv_e/flat on reweightable worlds and "
             "world_native on flux_tilt worlds); 'flat'/'inv_e' fail fast on flux_tilt worlds."
         ),
@@ -2270,21 +2373,27 @@ def main(argv: list[str] | None = None) -> None:
         type=str,
         default="rate_head",
         choices=["rate_head", "forced_truth"],
-        help="Sample incoming E_beam from flux*RateHeadM2 (rate_head) or copy truth E_beam 1:1 (forced_truth)",
+        help="Sample incoming E_beam from flux*RateHeadM2 ('rate_head') or copy truth E_beam 1:1 ('forced_truth') (default: %(default)s).",
     )
-    ap.add_argument("--gpu-index", type=int, default=0)
-    ap.add_argument("--worker-id", type=int, default=0)
-    ap.add_argument("--workers", type=int, default=32, help="Parallel CPU workers for --stage report")
-    ap.add_argument("--bins", type=int, default=50)
-    ap.add_argument("--plot-detail", type=str, default="full", choices=["full", "summary", "auto"])
-    ap.add_argument("--max-cc-tries", type=int, default=20)
-    ap.add_argument("--seed", type=int, default=20261130)
-    ap.add_argument("--use-raw", action="store_true")
-    ap.add_argument("--overwrite", action="store_true")
+    ap.add_argument("--gpu-index", type=int, default=0, help="CUDA device index for --stage generate (default: %(default)s).")
+    ap.add_argument("--worker-id", type=int, default=0, help="Worker ID for multi-GPU claim queues (default: %(default)s).")
+    ap.add_argument("--workers", type=int, default=32, help="Parallel CPU workers for --stage report (default: %(default)s).")
+    ap.add_argument("--bins", type=int, default=50, help="Histogram bin count for report metrics and plots (default: %(default)s).")
+    ap.add_argument(
+        "--plot-detail",
+        type=str,
+        default="full",
+        choices=["full", "summary", "auto"],
+        help="Plot detail level per pair in --stage report (default: %(default)s).",
+    )
+    ap.add_argument("--max-cc-tries", type=int, default=20, help="Max CC rejection-resampling attempts for CC-only worlds (default: %(default)s).")
+    ap.add_argument("--seed", type=int, default=20261130, help="PRNG seed for generation and reporting (default: %(default)s).")
+    ap.add_argument("--use-raw", action="store_true", help="Use raw weights instead of promoted EMA weights (default: False).")
+    ap.add_argument("--overwrite", action="store_true", help="Overwrite existing pair outputs instead of resuming (default: False).")
     ap.add_argument(
         "--keep-pngs",
         action="store_true",
-        help="Retain standalone per-page plots/**/*.png files in addition to vector master_plots.pdf.",
+        help="Retain standalone per-page plots/**/*.png files in addition to vector master_plots.pdf (default: False).",
     )
     args = ap.parse_args(argv)
 

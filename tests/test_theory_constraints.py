@@ -28,15 +28,12 @@ from nutmeg.theory import (
     M_E_GEV,
     M_MU_GEV,
     BornFreeMultiChannel,
-    TheoryPenaltyConfig,
     azimuthal_harmonic_penalty,
+    build_t1_rate_grid,
     build_twin_stencil,
     charge_symmetry_cba_penalty,
     charge_symmetry_rate_penalty,
     compose_born_weights,
-    compute_born_event_weights,
-    compute_born_gn_terms,
-    compute_training_theory_losses,
     cone_violation_zscores,
     energy_floor,
     exact_cone_envelope,
@@ -49,6 +46,9 @@ from nutmeg.theory import (
     match_born_cells,
     positivity_cone_penalty,
     q_frame_azimuth,
+    t1_curvature_prior_loss,
+    t1_lfu_rate_prior_loss,
+    t1_nubar_rate_prior_loss,
     twin_stencil_penalty,
 )
 
@@ -555,186 +555,82 @@ def test_azimuthal_n3_harmonic_penalty():
 # ---------------------------------------------------------------------------
 # 6. Exact finite-difference gradient checks for all differentiable penalties
 # ---------------------------------------------------------------------------
-def test_finite_difference_gradients_gn_and_event_weights():
-    data = _sample_exact_born_events(12_000, flux="flat", m_l=M_MU_GEV, e_min=0.2, e_max=8.0, seed=404)
-    op = BornFreeMultiChannel(
-        data["E"],
-        data["q_mag"],
-        data["omega"],
-        proj_pdg=14,
-        flux="flat",
-        k_max=5,
-        dq_fine=0.4,
-        dw_fine=0.25,
-        e_min=0.2,
-        e_max=8.0,
-        n_min=300.0,
-        tau_slack=0.0,
+def test_vectorized_t1_rate_priors_and_lazy_package_import():
+    import subprocess
+    import sys
+
+    # Verify PEP 562 lazy import: importing nutmeg.theory must not eagerly load torch
+    code = "import sys, nutmeg.theory; assert 'torch' not in sys.modules"
+    subprocess.run([sys.executable, "-c", code], check=True)
+
+    spec = build_t1_rate_grid(e_lo=0.11, e_hi=50.0, n_e_grid=24, allow_high_e_beyond_9_gev=True)
+    st = spec.to_device_dict(torch.device("cpu"))
+    n_e = int(spec.e_grid.numel())
+    assert n_e > 24 and spec.n_dis >= 2
+
+    # Smooth linear-in-E cross section sigma(E) = E -> log_sig = log(E) incurs zero DIS slope / curvature violation!
+    log_e = spec.log_e_grid.clone()
+    smooth_curves = torch.stack([log_e, log_e, log_e - math.log(2.0)], dim=0).unsqueeze(1)  # [3, 1, N_E]
+    loss_c0, neg_s0, _ = t1_curvature_prior_loss(
+        smooth_curves, st, du=spec.du, has_d3=spec.has_d3, huber_delta=1.0, want_stats=True
     )
-    assert op.n_cells >= 2
-    N = op.n_total_events
-    D = 5
-    rng = np.random.default_rng(405)
-    # Linear log-weight feature map phi [N, D]
-    phi = torch.tensor(rng.normal(0.0, 0.2, size=(N, D)), dtype=torch.float64)
-    theta0 = torch.tensor([0.1, -0.08, 0.05, 0.12, -0.06], dtype=torch.float64)
+    assert float(loss_c0.item()) == pytest.approx(0.0, abs=1e-12)
+    assert neg_s0 is not None and float(neg_s0.item()) == pytest.approx(0.0, abs=1e-12)
 
-    # Inject a strong energy distortion into w so BOTH Born AND Positivity Cone are active
-    E_t = torch.tensor(data["E"], dtype=torch.float64)
-    bias_logw = -0.6 * torch.sin(2.5 * torch.log(E_t))
+    # Oscillatory + LFU-violating + nubar-violating curves produce smooth C^1 gradients verified by gradcheck
+    bad = smooth_curves.clone()
+    bad[0, 0] = log_e + 0.35 * torch.sin(3.0 * log_e)
+    bad[1, 0] = log_e + 0.45
+    bad[2, 0] = log_e - 2.2
+    bad.requires_grad_(True)
 
-    # A. Exact Jacobian check for compute_born_gn_terms (Born + active cone):
-    # (1) Default anti-gaming detached sig_env -> exact fixed-anchor FD match!
-    w0 = torch.exp(bias_logw + phi @ theta0)
-    cba0_norm, _ = op.extract_cba(w0, normalize_cell_mass=True)
-    sig_env_0 = cone_violation_zscores(
-        cba0_norm, op.cov_cba, op.cell_q, op.cell_w, m_l=op.cell_m_l, eta=op.cell_eta
-    )["sig_env"]
-
-    def eval_res_anc(th):
-        w = torch.exp(bias_logw + phi @ th)
-        return compute_born_gn_terms(
-            op,
-            w,
-            phi,
-            residual_mode="unpaired",
-            normalize_cell_mass=True,
-            include_cone=True,
-            cone_weight=2.0,
-            cone_margin=-10.0,
-            cone_anchor_sig_env=sig_env_0,
-            huber_delta=0.0,
-        )
-
-    r0, J0, _, _ = compute_born_gn_terms(
-        op,
-        w0,
-        phi,
-        residual_mode="unpaired",
-        normalize_cell_mass=True,
-        include_cone=True,
-        cone_weight=2.0,
-        cone_margin=-10.0,
-        huber_delta=0.0,
+    plan = {
+        "n_lfu_total": 1,
+        "lfu_abs_mu": torch.tensor([0], dtype=torch.long),
+        "lfu_abs_e": torch.tensor([1], dtype=torch.long),
+        "lfu_norm_mu": None,
+        "lfu_norm_e": None,
+        "nb_nu": torch.tensor([0], dtype=torch.long),
+        "nb_nb": torch.tensor([2], dtype=torch.long),
+        "nb_any_abs": True,
+        "nb_abs_mask": torch.tensor([True], dtype=torch.bool),
+        "nb_iso_t": torch.tensor([0.0], dtype=torch.float64),
+    }
+    lc, _, _ = t1_curvature_prior_loss(bad, st, du=spec.du, has_d3=spec.has_d3, want_stats=True)
+    ll, _ = t1_lfu_rate_prior_loss(
+        bad,
+        plan,
+        st,
+        has_lfu_thr=spec.has_lfu_thr,
+        has_lfu_align=spec.has_lfu_align,
+        n_lfu_e=spec.n_lfu_e,
+        want_stats=True,
     )
-    eps = 1e-6
-    J_fd = torch.zeros_like(J0)
-    for d in range(D):
-        tp = theta0.clone()
-        tp[d] += eps
-        tm = theta0.clone()
-        tm[d] -= eps
-        rp, _, _, _ = eval_res_anc(tp)
-        rm, _, _, _ = eval_res_anc(tm)
-        J_fd[:, d] = (rp - rm) / (2.0 * eps)
-    assert torch.allclose(J0, J_fd, rtol=1e-5, atol=1e-6), f"Max GN J err (detached): {(J0 - J_fd).abs().max()}"
-
-    # (2) Exact differentiable cone sig_g (`cone_detach_sig=False`) -> exact naive FD match!
-    def eval_res_diff(th):
-        w = torch.exp(bias_logw + phi @ th)
-        return compute_born_gn_terms(
-            op,
-            w,
-            phi,
-            residual_mode="unpaired",
-            normalize_cell_mass=True,
-            include_cone=True,
-            cone_weight=2.0,
-            cone_margin=-10.0,
-            cone_detach_sig=False,
-            huber_delta=0.0,
-        )
-
-    _, J0_d, _, _ = eval_res_diff(theta0)
-    J_fd_d = torch.zeros_like(J0_d)
-    for d in range(D):
-        tp = theta0.clone()
-        tp[d] += eps
-        tm = theta0.clone()
-        tm[d] -= eps
-        rp, _, _, _ = eval_res_diff(tp)
-        rm, _, _, _ = eval_res_diff(tm)
-        J_fd_d[:, d] = (rp - rm) / (2.0 * eps)
-    assert torch.allclose(J0_d, J_fd_d, rtol=1e-5, atol=1e-6), f"Max GN J err (diff): {(J0_d - J_fd_d).abs().max()}"
-
-    # B. Exact gradient check for compute_born_event_weights (all 3 routing modes!)
-    lr0 = torch.tensor(rng.normal(0.0, 0.3, size=N), dtype=torch.float64)
-    ls0 = bias_logw.clone()
-
-    ev_naive, g_ls_naive, pen0, _ = compute_born_event_weights(
-        op,
-        lr0,
-        ls0,
-        mode="rate_coupled",
-        gradient_mode="naive",
-        lam_born=1.0,
-        lam_cone=0.5,
-        cone_margin=-5.0,
-        cone_detach_sig=False,
-        huber_delta=3.0,
+    ln, _ = t1_nubar_rate_prior_loss(
+        bad, plan, st, du=spec.du, n_high_e=spec.n_high_e, n_dis=spec.n_dis, want_stats=True
     )
-    assert abs(float(ev_naive.sum().item())) < 1e-11
-
-    # Check directional derivative along random zero-sum vector u_lr and arbitrary u_ls!
-    u_lr = torch.tensor(rng.normal(size=N), dtype=torch.float64)
-    u_lr = u_lr - u_lr.mean()
-    u_ls = torch.tensor(rng.normal(size=N), dtype=torch.float64)
-
-    def pen_fn(lr_in, ls_in):
-        _, _, pv, _ = compute_born_event_weights(
-            op,
-            lr_in,
-            ls_in,
-            mode="rate_coupled",
-            gradient_mode="naive",
-            lam_born=1.0,
-            lam_cone=0.5,
-            cone_margin=-5.0,
-            cone_detach_sig=False,
-            huber_delta=3.0,
-        )
-        return float(pv.item())
-
-    fd_lr = (pen_fn(lr0 + eps * u_lr, ls0) - pen_fn(lr0 - eps * u_lr, ls0)) / (2.0 * eps)
-    ana_lr = float((ev_naive @ u_lr).item())
-    assert abs(ana_lr - fd_lr) <= 1e-5 * max(1.0, abs(fd_lr))
-
-    fd_ls = (pen_fn(lr0, ls0 + eps * u_ls) - pen_fn(lr0, ls0 - eps * u_ls)) / (2.0 * eps)
-    ana_ls = float((g_ls_naive @ u_ls).item())
-    assert abs(ana_ls - fd_ls) <= 1e-5 * max(1.0, abs(fd_ls))
-
-    # C. "decoupled_rate_lepton": zero event grad, exact log_sigma grad
-    ev_dec, g_ls_dec, _, _ = compute_born_event_weights(
-        op,
-        lr0,
-        ls0,
-        mode="rate_coupled",
-        gradient_mode="decoupled_rate_lepton",
-        lam_born=1.0,
-        lam_cone=0.5,
-        cone_margin=-5.0,
-        cone_detach_sig=False,
+    assert float(lc.item()) > 0.0 and float(ll.item()) > 0.0 and float(ln.item()) > 0.0
+    assert torch.autograd.gradcheck(
+        lambda x: (
+            t1_curvature_prior_loss(x, st, du=spec.du, has_d3=spec.has_d3, want_stats=False)[0]
+            + t1_lfu_rate_prior_loss(
+                x,
+                plan,
+                st,
+                has_lfu_thr=spec.has_lfu_thr,
+                has_lfu_align=spec.has_lfu_align,
+                n_lfu_e=spec.n_lfu_e,
+                want_stats=False,
+            )[0]
+            + t1_nubar_rate_prior_loss(
+                x, plan, st, du=spec.du, n_high_e=spec.n_high_e, n_dis=spec.n_dis, want_stats=False
+            )[0]
+        ),
+        (bad,),
+        eps=1e-6,
+        atol=1e-5,
+        rtol=1e-5,
     )
-    assert float(ev_dec.abs().max().item()) == 0.0
-    assert torch.allclose(g_ls_dec, g_ls_naive, rtol=1e-12, atol=1e-12)
-
-    # D. "within_cell_centered": drives within-bin gradient variance to ~0 while keeping zero-sum & exact log_sigma grad!
-    ev_wcc, g_ls_wcc, _, diag_wcc = compute_born_event_weights(
-        op,
-        lr0,
-        ls0,
-        mode="rate_coupled",
-        gradient_mode="within_cell_centered",
-        lam_born=1.0,
-        lam_cone=0.5,
-        cone_margin=-5.0,
-        cone_detach_sig=False,
-        leverage_clip=0.0,
-    )
-    assert abs(float(ev_wcc.sum().item())) < 1e-11
-    assert diag_wcc["within_bin_sd_before"] > 1e-8
-    assert diag_wcc["within_bin_sd_after"] < 1e-14  # literally zero within-bin gradient spread!
-    assert torch.allclose(g_ls_wcc, g_ls_naive, rtol=1e-12, atol=1e-12)
 
 
 def test_finite_difference_gradients_cone_lfu_csym_training():
@@ -798,19 +694,14 @@ def test_finite_difference_gradients_cone_lfu_csym_training():
     )
     assert torch.allclose(g_ana_ar, g_fd_ar, rtol=1e-5, atol=1e-6)
 
-    # Training combiner (IP-4) end-to-end autograd check
+    # Direct rate-prior LFU and Charge-Symmetry autograd check
     eg = torch.linspace(0.2, 8.0, 20, dtype=torch.float64)
     ls_mu = (torch.log(eg) + 0.05 * torch.sin(3.0 * eg)).clone().requires_grad_(True)
     ls_e = (torch.log(eg) + 0.25).clone().requires_grad_(True)
     ls_nb = (torch.log(eg) - 1.5).clone().requires_grad_(True)
-    cfg = TheoryPenaltyConfig(lam_born=0.0, lam_cone=0.0, lam_lfu=1.0, lam_csym=1.0, lam_rate_smooth=1.0)
-    tot, ldict = compute_training_theory_losses(
-        rate_curves={"nu14_C12": ls_mu, "nu12_C12": ls_e, "nu-14_C12": ls_nb},
-        e_grid=eg,
-        config=cfg,
-    )
-    assert all(k in ldict for k in ("rate_smooth", "lfu_rate", "csym_rate", "total"))
-    g_mu = torch.autograd.grad(tot, ls_mu)[0]
+    l_lfu_r, _ = lfu_rate_penalty(ls_mu, ls_e, eg)
+    l_cs_r, _ = charge_symmetry_rate_penalty(ls_mu, ls_nb, eg, isospin_asym=0.0)
+    g_mu = torch.autograd.grad(l_lfu_r + l_cs_r, ls_mu)[0]
     assert torch.isfinite(g_mu).all() and float(g_mu.abs().max().item()) > 0.0
 
 
@@ -1011,38 +902,6 @@ def test_torch_gradcheck_and_full_training_combiner():
     )
     assert torch.allclose(w_cond, w_joint, rtol=1e-12, atol=1e-12)
 
-    ev_w, g_ls, pen_val, _ = compute_born_event_weights(
-        op_mu, lr_cond, ls_tot, base_measure_weight=1.0, mode="rate_coupled", gradient_mode="within_cell_centered"
-    )
-    assert ev_w.shape == (N1,) and g_ls.shape == (N1,) and torch.isfinite(pen_val)
-
-    # Full IP-4 compute_training_theory_losses with born_op + paired LFU + rate_curves: exact FD check!
-    rng = np.random.default_rng(1003)
-    w1_base = torch.tensor(rng.uniform(0.6, 1.5, N1), dtype=torch.float64)
-    w2_base = torch.tensor(rng.uniform(0.6, 1.5, op_e.n_total_events), dtype=torch.float64)
-    alpha = torch.tensor(0.25, dtype=torch.float64, requires_grad=True)
-    dir1 = torch.tensor(rng.normal(0.0, 0.1, N1), dtype=torch.float64)
-    cfg = TheoryPenaltyConfig(
-        lam_born=1.0, lam_cone=0.5, cone_margin=-5.0, cone_detach_sig=False, lam_lfu=1.0, lam_csym=0.0, lam_rate_smooth=0.0
-    )
-
-    def comb_fn(a):
-        w1 = w1_base * torch.exp(a * dir1)
-        tot, ldict = compute_training_theory_losses(
-            born_op=op_mu,
-            event_weights=w1,
-            paired_channel_ops={"lfu": (op_mu, w1, op_e, w2_base)},
-            config=cfg,
-        )
-        return tot, ldict
-
-    tot0, ldict0 = comb_fn(alpha)
-    assert "born" in ldict0 and "cone" in ldict0 and "lfu_cba" in ldict0
-    g_a = torch.autograd.grad(tot0, alpha)[0]
-    eps = 1e-6
-    g_fd = (comb_fn(alpha.detach() + eps)[0] - comb_fn(alpha.detach() - eps)[0]) / (2.0 * eps)
-    assert torch.allclose(g_a, g_fd, rtol=1e-5, atol=1e-6)
-
 
 # ---------------------------------------------------------------------------
 # 9. Audit regressions: exact Bessel cov, detached cone sig, massless upper face,
@@ -1165,7 +1024,7 @@ def test_cell_mass_normalization_and_zero_excluded_leakage():
     g_ana = op.event_jacobian_weights(gz, w_var.detach(), normalize_cell_mass=True)
     assert torch.allclose(g_auto, g_ana, rtol=1e-11, atol=1e-12)
 
-    # 3. Excluded events (incl. E=9.5 GeV tail!) get LITERALLY 0.0 weight in ALL modes + per-cell zero-sum!
+    # 3. Excluded events (incl. E=9.5 GeV tail!) get LITERALLY 0.0 Jacobian weight + per-cell zero-sum under normalize_cell_mass=True!
     incl_mask = torch.zeros(N, dtype=torch.bool)
     incl_mask[op.idx] = True
     excl_mask = ~incl_mask
@@ -1173,16 +1032,13 @@ def test_cell_mass_normalization_and_zero_excluded_leakage():
 
     lr = torch.tensor(rng.normal(0.0, 0.3, N), dtype=torch.float64)
     ls = -0.4 * torch.sin(2.5 * torch.log(torch.tensor(E_aug, dtype=torch.float64)))
+    w_ev = compose_born_weights(log_r_cond=lr, log_sigma_tot=ls)
     for ncm in (True, False):
-        for gmode in ("naive", "within_cell_centered"):
-            ev_w, _, _, _ = compute_born_event_weights(
-                op, lr, ls, gradient_mode=gmode, normalize_cell_mass=ncm, lam_born=1.0, lam_cone=0.5, cone_margin=-5.0
-            )
-            assert float(ev_w[excl_mask].abs().max().item()) == 0.0, f"Leakage onto excluded events ({gmode}, ncm={ncm})!"
-            assert abs(float(ev_w.sum().item())) < 1e-12
-            if ncm or gmode == "within_cell_centered":
-                c_sums = torch.zeros(op.n_cells, dtype=torch.float64).index_add_(0, op.cell_of_idx, ev_w[op.idx])
-                assert float(c_sums.abs().max().item()) < 1e-12
+        jac_w = op.event_jacobian_weights(gz, w_ev, normalize_cell_mass=ncm) * w_ev
+        assert float(jac_w[excl_mask].abs().max().item()) == 0.0, f"Leakage onto excluded events (ncm={ncm})!"
+        if ncm:
+            c_sums = torch.zeros(op.n_cells, dtype=torch.float64).index_add_(0, op.cell_of_idx, jac_w[op.idx])
+            assert float(c_sums.abs().max().item()) < 1e-12
 
     # 4. Mixed-m_l unstratified cell floor uses max(raw_elo): zero included events below cell_e_lo!
     d_e = _sample_exact_born_events(6_000, flux="flat", m_l=M_E_GEV, e_min=0.2, e_max=8.0, seed=1305)

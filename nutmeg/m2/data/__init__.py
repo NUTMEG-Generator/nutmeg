@@ -1,0 +1,67 @@
+"""Ragged shard streaming, world s-marginal registries, H5 v2 BRC packing, and sidecar kernels."""
+from __future__ import annotations
+
+from .packing import (
+    FatalPackingError,
+    H5V2EventBank,
+    ModelView,
+    build_stock_identity_catalog,
+    build_stock_packing_env,
+    convert_rows_pack,
+    extend_identity_catalog,
+    make_rows_pack,
+    open_env_multichan,
+    subset_rows,
+)
+from .ragged_stream import (
+    SLOT_KEYS,
+    GradSync,
+    Prefetch,
+    RaggedTable,
+    ShardStream,
+    aux_arg,
+    count_cap_out_of_scope,
+    noise_scale,
+    pad_event_slots_to_cap,
+    to_ragged,
+)
+from .world_registry import (
+    CAP,
+    SEL,
+    STERM_MODES,
+    STERM_VERSION,
+    STerms,
+    World,
+    capped_weights,
+    cell_of,
+    combine_losses,
+    flux_block,
+    flux_sha,
+    gl_nodes,
+    grid_block,
+    grid_cells,
+    harmonise,
+    hashed_normals,
+    load_g4_masses,
+    panel_breaks,
+    row_columns,
+    s_of_E,
+    salt_of,
+    set_counts,
+    smear_lab,
+    splitmix64_np,
+    to_proxy_remnants,
+    vocab_from_worlds,
+)
+
+__all__ = [
+    "FatalPackingError", "H5V2EventBank", "ModelView", "build_stock_identity_catalog",
+    "build_stock_packing_env", "convert_rows_pack", "extend_identity_catalog", "make_rows_pack",
+    "open_env_multichan", "subset_rows", "SLOT_KEYS", "GradSync", "Prefetch", "RaggedTable",
+    "ShardStream", "aux_arg", "count_cap_out_of_scope", "noise_scale", "pad_event_slots_to_cap",
+    "to_ragged", "CAP", "SEL", "STERM_MODES", "STERM_VERSION", "STerms", "World",
+    "capped_weights", "cell_of", "combine_losses", "flux_block", "flux_sha", "gl_nodes",
+    "grid_block", "grid_cells", "harmonise", "hashed_normals", "load_g4_masses", "panel_breaks",
+    "row_columns", "s_of_E", "salt_of", "set_counts", "smear_lab", "splitmix64_np",
+    "to_proxy_remnants", "vocab_from_worlds",
+]

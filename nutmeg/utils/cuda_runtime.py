@@ -71,7 +71,7 @@ class CudaRuntimeReport:
 
 def _representative_kernel(torch_module: Any, precision: str) -> float:
     torch = torch_module
-    if precision not in {"fp32", "fp16"}:
+    if precision not in {"fp32", "fp16", "bf16"}:
         raise ValueError(f"unsupported representative precision: {precision}")
     device = torch.device("cuda")
     torch.manual_seed(170394)
@@ -80,10 +80,11 @@ def _representative_kernel(torch_module: Any, precision: str) -> float:
     attention = torch.nn.MultiheadAttention(32, 4, batch_first=True, device=device)
     head = torch.nn.Linear(32, 8, device=device)
     tokens = torch.randint(0, 64, (4, 12), device=device)
-    autocast_enabled = precision == "fp16"
+    autocast_enabled = precision in {"fp16", "bf16"}
+    autocast_dtype = torch.bfloat16 if precision == "bf16" else torch.float16
     with torch.autocast(
         device_type="cuda",
-        dtype=torch.float16,
+        dtype=autocast_dtype,
         enabled=autocast_enabled,
     ):
         hidden = norm(embedding(tokens))

@@ -10,14 +10,13 @@ import numpy as np
 import pytest
 
 from nutmeg.data.gst import (
+    V2DynamicSignatures,
     _convert_arrays,
     _ordered_executor_map,
     _SplitWriter,
     normalize_h5_compression,
 )
-from nutmeg.data.remnant import ground_state_nuclear_mass
-from nutmeg.data.vocab import OTHER_SPECIES, PDG_BY_NAME
-from scripts.preprocess_gst_shards import (
+from nutmeg.data.gst_shards import (
     ShardPlan,
     _completed_h5,
     _concatenate_converted_chunks,
@@ -28,6 +27,9 @@ from scripts.preprocess_gst_shards import (
     _write_shard,
     build_shard_plan,
 )
+from nutmeg.data.h5_contract import validate_h5_contract
+from nutmeg.data.remnant import ground_state_nuclear_mass
+from nutmeg.data.vocab import OTHER_SPECIES, PDG_BY_NAME
 
 
 def tiny_gst_arrays():
@@ -451,39 +453,35 @@ def test_ordered_executor_map_keeps_output_order_while_tasks_finish_out_of_order
     assert values == [0, 1, 2, 3]
 
 
-def _fake_lxplus_preprocess_repo(tmp_path: Path) -> tuple[Path, Path]:
-    repo = tmp_path / "fake_repo"
-    venv = repo / "venv"
-    (repo / "scripts").mkdir(parents=True)
-    (venv / "bin").mkdir(parents=True)
-    (venv / "bin" / "activate").write_text("# fake activate\n", encoding="utf-8")
-    fake_python = venv / "bin" / "python"
-    fake_python.write_text(
-        """#!/usr/bin/env bash
-set -euo pipefail
-printf '%s\n' "$@" > "${NUTMEG_FAKE_PYTHON_ARGS}"
-while [[ "$#" -gt 0 ]]; do
-  if [[ "$1" == "--source-file-list" ]]; then
-    cp "$2" "${NUTMEG_CAPTURE_SOURCE_LIST}"
-    exit 0
-  fi
-  shift
-done
-echo "missing --source-file-list" >&2
-exit 3
-""",
-        encoding="utf-8",
-    )
-    fake_python.chmod(0o755)
-    return repo, venv
+def test_single_pass_v2_dynamic_signatures_writes_stamped_v2_shard(tmp_path: Path):
+    dyn = V2DynamicSignatures()
+    first = _convert_arrays(tiny_gst_arrays(), "first.gst.root", set(), max_final=5, particle_signatures=dyn)
+    second = _convert_arrays(below_ground_gst_arrays(), "second.gst.root", set(), max_final=5, particle_signatures=dyn)
+
+    out_h5 = tmp_path / "train" / "single_pass_v2.h5"
+    out_h5.parent.mkdir(parents=True, exist_ok=True)
+    writer = _SplitWriter(out_h5, "train", 3, 5, "lzf", particle_signatures=dyn)
+    writer.write(first, np.ones(2, dtype=np.bool_))
+    writer.write(second, np.ones(1, dtype=np.bool_))
+    writer.close()
+
+    info = validate_h5_contract(out_h5, expected_version="2.0.0", require_known=True)
+    assert info.version == "2.0.0"
+    with h5py.File(out_h5, "r") as handle:
+        sigs = handle["particle_signatures"]
+        pdg_table = sigs["raw_pdg"][:]
+        # Dynamic signatures collected 11, 22, 211, 2112, 2212, 3122, and 1000180400 in one pass!
+        assert {11, 22, 211, 2112, 2212, 3122, 1000180400}.issubset(set(pdg_table.tolist()))
+        grp = handle["train"]
+        fin_pdg = grp["final_pdg"][:]
+        fin_sig = grp["final_property_signature_id"][:]
+        fin_mask = grp["final_mask"][:]
+        np.testing.assert_array_equal(pdg_table[fin_sig[fin_mask] - 1], fin_pdg[fin_mask])
 
 
-
-
-
-
+@pytest.mark.slow
 def test_shard_write_retries_writer_constructor_file_not_found(tmp_path, monkeypatch):
-    import scripts.preprocess_gst_shards as preprocess
+    import nutmeg.data.gst_shards as preprocess
 
     calls = {"writer": 0}
 
@@ -531,7 +529,7 @@ def test_shard_write_retries_writer_constructor_file_not_found(tmp_path, monkeyp
 
 
 def test_shard_write_source_validation_modes(tmp_path, monkeypatch):
-    import scripts.preprocess_gst_shards as preprocess
+    import nutmeg.data.gst_shards as preprocess
 
     calls = {"validate": 0}
 
@@ -599,7 +597,7 @@ def test_shard_write_source_validation_modes(tmp_path, monkeypatch):
 
 
 def test_shard_write_respects_batch_byte_budget(tmp_path, monkeypatch):
-    import scripts.preprocess_gst_shards as preprocess
+    import nutmeg.data.gst_shards as preprocess
 
     keep = {11, 22, 211, 2112, 2212}
     chunks = [

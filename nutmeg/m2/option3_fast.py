@@ -78,10 +78,8 @@ def _p_cc_kv_impl(
     keep_grad: bool = True,
 ) -> dict[str, Any]:
     """KV-cached exact prefix enumeration for log P(cc_tok in list | channel, s, z')."""
-    import lb67
-    import topo76
-    from night_draws.exact_topology import _eager_mass_prefix, _strict_prefix
-    from zp import install as ZI
+    from .models.composition_c76 import U_EPS
+    from .models.zmap import pack_z_payload, z_of_payload
 
     LB = c.tables()
     dev = LB.dev
@@ -99,17 +97,15 @@ def _p_cc_kv_impl(
     B = int(cls_i.shape[0])
     s_ = init_dev["s"].double()
     with torch.no_grad():
-        empty = torch.full((B, lb67.S_MAX), -1, dtype=torch.long, device=dev)
-        _, _, _, _, _, W, E = _strict_prefix(
-            c, empty, torch.zeros(B, dtype=torch.long, device=dev), init_dev, mass_prefix=_eager_mass_prefix
-        )
+        empty = torch.full((B, int(getattr(LB, "slots", getattr(c, "s_max", 32)))), -1, dtype=torch.long, device=dev)
+        _, _, _, _, _, W, E = c._prefix_states(empty, torch.zeros(B, dtype=torch.long, device=dev), init_dev)
 
     # Prefix embeddings (positions 0, 1, 2) + prefix-only z' injection (exact M2 contract).
     e_init = c.cls(cls_i) + c.role.weight[0]
     W_s = s_.clamp_min(0).sqrt()
     tcm = (W_s - m[:, 0] - m[:, 1]).clamp_min(1e-4)
     lt = torch.log(tcm).float()
-    u = ((s_ - s_lo_val) / (s_hi_val - s_lo_val)).clamp(topo76.U_EPS, 1.0 - topo76.U_EPS)
+    u = ((s_ - s_lo_val) / (s_hi_val - s_lo_val)).clamp(U_EPS, 1.0 - U_EPS)
     y_u = torch.log(u) - torch.log1p(-u)
     freq_k = torch.arange(1, c.nfreq + 1, device=dev, dtype=torch.float32) * (math.pi / 2.5)
     ang = lt[:, None] * freq_k[None]
@@ -125,8 +121,8 @@ def _p_cc_kv_impl(
     )
     zm = c.__dict__.get("_zp_map")
     if zm is not None and "zp_world" in init_dev:
-        p_z = ZI.pack(init_dev, zm).to(dev)
-        zc_v = c.zp_inj(ZI.z_of_payload(zm, p_z).to(e_init.dtype))
+        p_z = pack_z_payload(init_dev, zm).to(dev)
+        zc_v = c.zp_inj(z_of_payload(zm, p_z).to(e_init.dtype))
     else:
         zc_v = torch.zeros(B, e_init.shape[-1], dtype=e_init.dtype, device=dev)
     prefix = torch.cat((e_init, c.s_in(cf)[:, None]), dim=1) + zc_v[:, None]  # [B, 3, d]
@@ -140,7 +136,7 @@ def _p_cc_kv_impl(
     X = X0.clone()
     M = torch.zeros(B, dtype=torch.float64, device=dev)
     jl = torch.zeros(B, dtype=torch.long, device=dev)
-    sl = torch.full((B,), lb67.S_MAX, dtype=torch.long, device=dev)
+    sl = torch.full((B,), int(getattr(LB, 'slots', getattr(c, 's_max', 32))), dtype=torch.long, device=dev)
     lp = torch.zeros(B, dtype=torch.float64, device=dev)
     bound = torch.zeros(B, dtype=torch.float64, device=dev)
 
@@ -152,7 +148,7 @@ def _p_cc_kv_impl(
     prev_tk: torch.Tensor | None = None
     log_prune = math.log(float(prune))
 
-    for t in range(lb67.S_MAX):
+    for t in range(int(getattr(LB, 'slots', getattr(c, 's_max', 32)))):
         n_live = int(rid.shape[0])
         if n_live == 0:
             break

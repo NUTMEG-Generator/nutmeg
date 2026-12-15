@@ -12,32 +12,35 @@ Perlmutter provides optimized PyTorch modules (`module load pytorch`), or you ca
 
 ```bash
 export NUTMEG_REPO="$SCRATCH/nutmeg"
+export NUTMEG_VENV="$SCRATCH/nutmeg-venv"
 git clone https://github.com/NUTMEG-Generator/nutmeg.git "$NUTMEG_REPO"
 cd "$NUTMEG_REPO"
 
 module load pytorch
-python -m venv --system-site-packages "$SCRATCH/nutmeg-venv"
-source "$SCRATCH/nutmeg-venv/bin/activate"
+python -m venv --system-site-packages "$NUTMEG_VENV"
+source "$NUTMEG_VENV/bin/activate"
 pip install --no-build-isolation --no-deps -e .
-pip install h5py uproot awkward huggingface-hub pyyaml scikit-learn tensorboard
+pip install h5py uproot awkward huggingface-hub pyyaml matplotlib tensorboard
 ```
 
 Verify installation on a GPU node (never run GPU workloads on login nodes):
 
 ```bash
 salloc --nodes=1 --qos=interactive --time=00:30:00 --constraint=gpu --gpus=4 --account="$SLURM_ACCOUNT"
-nutmeg info
+nutmeg info --check-cuda
 ```
 
 ---
 
 ## 2. Building Multi-Channel M2 Shards
 
-Edit or export your account/paths and submit `clusters/nersc/build_m2_shards.slurm` on a CPU node:
+Generate a shard-build plan JSON, then submit `clusters/nersc/build_m2_shards.slurm` on a CPU node (which executes `nutmeg build-shards build` followed by `nutmeg build-shards finalize`):
 
 ```bash
+nutmeg build-shards plan --out "$SCRATCH/nutmeg_data/plan.json"
+
 sbatch --account="$SLURM_ACCOUNT" \
-  --export=ALL,NUTMEG_REPO="$SCRATCH/nutmeg",NUTMEG_DATA_DIR="$SCRATCH/nutmeg_data/m2_shards" \
+  --export=ALL,NUTMEG_VENV="$SCRATCH/nutmeg-venv",NUTMEG_PLAN="$SCRATCH/nutmeg_data/plan.json",NUTMEG_DATA_DIR="$SCRATCH/nutmeg_data/m2_shards" \
   clusters/nersc/build_m2_shards.slurm
 ```
 
@@ -45,11 +48,11 @@ sbatch --account="$SLURM_ACCOUNT" \
 
 ## 3. Multi-Node 8×A100 DDP Training
 
-`clusters/nersc/train_m2_multinode.slurm` launches 2-node (8×A100-80GB) DDP training with NUTMEG's promoted `M2_FAST_TIER=exact` speed optimizations, persistent node-local TorchInductor cache, native `RateHeadM2`, and default Born `T1` theory regularization:
+`clusters/nersc/train_m2_multinode.slurm` launches 2-node (8×A100-80GB) DDP training with NUTMEG's promoted `M2_FAST_TIER=exact` speed optimizations (or `M2_FAST_TIER=bf16` for selective Tensor-Core BF16 on high-energy 50 GeV runs), persistent node-local TorchInductor cache, native `RateHeadM2`, and default Born `T1` theory regularization:
 
 ```bash
 sbatch --account="$SLURM_ACCOUNT" \
-  --export=ALL,NUTMEG_REPO="$SCRATCH/nutmeg",NUTMEG_DATA_DIR="$SCRATCH/nutmeg_data/m2_shards",NUTMEG_RUN_DIR="$SCRATCH/nutmeg_runs/m2_8gpu" \
+  --export=ALL,NUTMEG_VENV="$SCRATCH/nutmeg-venv",NUTMEG_DATA_DIR="$SCRATCH/nutmeg_data/m2_shards",NUTMEG_RUN_DIR="$SCRATCH/nutmeg_runs/m2_8gpu" \
   clusters/nersc/train_m2_multinode.slurm
 ```
 
@@ -65,7 +68,7 @@ Key runtime tips on Perlmutter:
 ```bash
 # Run multi-channel physics validation on a GPU node
 sbatch --account="$SLURM_ACCOUNT" \
-  --export=ALL,NUTMEG_CKPT="$SCRATCH/nutmeg_runs/m2_8gpu/checkpoints/step_0100000.pt",NUTMEG_DATA_DIR="$SCRATCH/nutmeg_data/m2_shards",NUTMEG_OUT_DIR="$SCRATCH/nutmeg_val/step100k" \
+  --export=ALL,NUTMEG_VENV="$SCRATCH/nutmeg-venv",NUTMEG_CKPT="$SCRATCH/nutmeg_runs/m2_8gpu/checkpoints/step_0080000.pt",NUTMEG_DATA_DIR="$SCRATCH/nutmeg_data/m2_shards",NUTMEG_OUT_DIR="$SCRATCH/nutmeg_val/step80k" \
   clusters/nersc/validate_m2.slurm
 
 # Watch training progress from a login node

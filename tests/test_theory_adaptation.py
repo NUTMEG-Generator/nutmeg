@@ -1,4 +1,4 @@
-"""Unit tests for ``nutmeg.uq.theory_adaptation``."""
+"""Unit tests for ``nutmeg.adapt.theory``."""
 from __future__ import annotations
 
 import math
@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from nutmeg.uq.theory_adaptation import (
+from nutmeg.adapt.theory import (
     M_ELECTRON_GEV,
     M_MUON_GEV,
     FluxSpec,
@@ -16,7 +16,9 @@ from nutmeg.uq.theory_adaptation import (
     Stage23TheoryAdapter,
     TangentChannelBank,
     TheoryConstrained112DSolver,
+    _build_cone_supporting_facets,
     _exact_finite_ml_cone_margins_and_grads,
+    build_3block_orthogonal_whitener,
     build_born_cell_geometry,
     build_ce_cell_ids,
     build_default_log_e_rate_basis,
@@ -24,6 +26,7 @@ from nutmeg.uq.theory_adaptation import (
     enforce_energy_support,
     evaluate_born_and_cone_on_weights,
     evaluate_hadron_preservation_scorecard,
+    evaluate_multichan_pair_priors,
     get_channel_physics_spec,
     get_recipe,
     list_recipes,
@@ -457,6 +460,7 @@ def test_finite_difference_gradients_all_penalties_and_stage23_gn() -> None:
     assert rel_xi < 1e-5, f"Stage23 GN gradient mismatch: rel_err={rel_xi:.3e}"
 
 
+@pytest.mark.slow
 def test_all_nine_recipes_solve_cleanly_with_hadron_scorecard() -> None:
     """Smoke-test all 13 canonical recipes (R0..R10 + R9_full/R10_full) end-to-end and verify hadron scorecard metrics."""
     assert len(list_recipes()) == 13
@@ -541,6 +545,8 @@ def test_flux_spec_real_experimental_files() -> None:
     exp_dir = repo_root / "data" / "experimental"
 
     bnb_txt = exp_dir / "microboone_2609_40237" / "bnb_numu_flux_2402_19216.txt"
+    if not bnb_txt.is_file():
+        pytest.skip("raw data/experimental files absent in wheel-only environment")
     min_dir = exp_dir / "minerva_le_cc0pi_ch"
     min_txt = min_dir / "numuFHC_PRD94_092005.txt"
     t2k_dir = exp_dir / "t2k_nd280_cc0pi_stv_2018"
@@ -572,7 +578,6 @@ def test_flux_spec_real_experimental_files() -> None:
 def test_build_3block_orthogonal_whitener_exact_isolation() -> None:
     """3-block [z' | C_perp_z | K_perp_zC] whitener must be orthonormal, upper-triangular, and apply_whitener-compatible."""
     from nutmeg.uq.jvp_release import apply_whitener
-    from nutmeg.uq.theory_adaptation import build_3block_orthogonal_whitener
 
     rng = np.random.default_rng(20261206)
     N, n_z, n_c, n_k = 1500, 4, 6, 8
@@ -660,10 +665,9 @@ def test_flux_ratio_rate_scaling_and_2609_target_scatter(tmp_path: Path) -> None
     assert np.allclose(z_obj["c_tot_rs"], c_tot_rs)
 
 
+@pytest.mark.slow
 def test_supporting_cone_facets_unfreeze_nu12_and_zero_false_positives() -> None:
     """Regression guard (#64/#65): unit-norm supporting half-spaces eliminate the 1e6 nu12 cliff and unfreeze R3..R8."""
-    from nutmeg.uq.theory_adaptation import _build_cone_supporting_facets
-
     # 1. Zero false positives across 600 random PSD W^{mu nu} at m_l = 0, m_e, m_mu
     rng = np.random.default_rng(20261206)
     for ml in (0.0, M_ELECTRON_GEV, M_MUON_GEV):
@@ -765,6 +769,7 @@ def test_supporting_cone_facets_unfreeze_nu12_and_zero_false_positives() -> None
         assert fit_c2 < 0.5 * chi2_init, f"{rname} failed to reduce fit chi2: init={chi2_init:.1f}, final={fit_c2:.1f}"
 
 
+@pytest.mark.slow
 def test_wave2_r9_r10_zero_anchor_bias_deadzone_and_fd_gradients() -> None:
     """Verify R9_anchored_multichan & R10_deadzone_anchored_theory (#70):
     1. Exact zero penalty & gradient at theta=theta_0 for anchor-paired LFU/CSym even with large Ar40 nu/nubar asymmetry.
@@ -772,11 +777,6 @@ def test_wave2_r9_r10_zero_anchor_bias_deadzone_and_fd_gradients() -> None:
     3. Exact central-difference finite-difference gradient match (<1e-6) for both anchor-paired CSym and deadzone_huber Born.
     4. R9 & R10 registered, solve cleanly, and beat unpaired R8 on ESS/KL when base has large nu/nubar asymmetry.
     """
-    from nutmeg.uq.theory_adaptation import (
-        evaluate_born_and_cone_on_weights,
-        evaluate_multichan_pair_priors,
-    )
-
     flux = FluxSpec.flat(0.20, 6.0, name="flat")
     # Deliberately create large physical Ar40 nu vs nubar asymmetry (2.0 vs 0.85 + shifted CBA!)
     kin_nu = _sample_synthetic_born_events(6000, channel="nu14_Ar40", flux=flux, seed=701, non_born_amp=0.35)
@@ -984,10 +984,9 @@ def test_wave3_stage23_per_channel_dof_cap_and_gn_parity() -> None:
 
 
 
+@pytest.mark.slow
 def test_wave4_2block_lbfgs_projected_solver_and_r9_r10_full() -> None:
     """Verify #135/#137 exact 2-block alternating L-BFGS-B projected solver & conservative R9_full/R10_full."""
-    from nutmeg.uq.theory_adaptation import HadronOrthogonalizer
-
     assert get_recipe("R9_full").gradient_routing == "full"
     assert get_recipe("R9_full").pair_anchor_diff is True
     assert get_recipe("R10_full").gradient_routing == "full"

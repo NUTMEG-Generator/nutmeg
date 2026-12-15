@@ -14,6 +14,7 @@ from nutmeg.data.h5_contract import (
     STATUS_LEGACY_UNSTAMPED,
     STATUS_STAMPED,
     H5ContractError,
+    audit_h5_tree,
     contract_hash,
     known_contract_hash,
     load_contract_spec,
@@ -23,6 +24,7 @@ from nutmeg.data.h5_contract import (
 from nutmeg.data.h5_contract import (
     main as h5_contract_main,
 )
+from nutmeg.data.h5_writer import write_generated_h5_shard
 
 
 def _write_minimal_rate_file(path):
@@ -124,3 +126,39 @@ def test_inspector_cli_json_reports_legacy_status(tmp_path, capsys):
     assert rc == 0
     assert out["status"] == STATUS_LEGACY_UNSTAMPED
     assert out["rate_contract"]["root_attrs"]["contract_version"] == "event_intensity_v1"
+
+
+def test_wheel_safe_importlib_resources_and_audit_h5_tree(tmp_path):
+    spec_v1 = load_contract_spec("gst_event_shard", "1.0.0")
+    spec_v2 = load_contract_spec("gst_event_shard", "2.0.0")
+    assert spec_v1["version"] == "1.0.0"
+    assert spec_v2["version"] == "2.0.0"
+    assert known_contract_hash("gst_event_shard", "2.0.0") == contract_hash(spec_v2)
+
+    shard = tmp_path / "generated" / "sample_0000.h5"
+    initial_pdg = np.asarray([[14, 1000180400], [14, 1000180400]], dtype=np.int64)
+    initial_p4 = np.asarray(
+        [[[2.0, 0.0, 0.0, 2.0], [37.2155, 0.0, 0.0, 0.0]], [[3.0, 0.0, 0.0, 3.0], [37.2155, 0.0, 0.0, 0.0]]],
+        dtype=np.float32,
+    )
+    final_pdg = np.asarray([[13, 2212, 0], [13, 3122, 211]], dtype=np.int64)
+    final_p3 = np.asarray(
+        [[[0.1, 0.0, 1.2], [-0.1, 0.0, 0.8], [0.0, 0.0, 0.0]], [[0.2, 0.0, 1.8], [-0.1, 0.1, 0.7], [-0.1, -0.1, 0.5]]],
+        dtype=np.float32,
+    )
+    final_mask = final_pdg != 0
+    write_generated_h5_shard(
+        shard,
+        {
+            "initial_pdg": initial_pdg,
+            "initial_p4": initial_p4,
+            "initial_mask": np.ones((2, 2), dtype=np.bool_),
+            "final_pdg": final_pdg,
+            "final_p3": final_p3,
+            "final_mask": final_mask,
+        },
+        split="generated",
+    )
+    report = audit_h5_tree(tmp_path, expected_version="2.0.0", require_known=True)
+    assert report["summary"]["status_counts"] == {"ok": 1}
+    assert report["files"][0]["contract"]["version"] == "2.0.0"

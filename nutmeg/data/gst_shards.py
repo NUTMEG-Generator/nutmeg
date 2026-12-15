@@ -5,6 +5,7 @@ import argparse
 import json
 import os
 import re
+import sys
 import time
 from collections import Counter
 from dataclasses import dataclass
@@ -18,6 +19,7 @@ from nutmeg.data.gst import (
     DEFAULT_CONVERSION_OPTIONS,
     TARGET_RECOIL_POLICY,
     ConversionOptions,
+    V2DynamicSignatures,
     _count_rows_for_file,
     _ensure_directory,
     _entry_counts,
@@ -25,9 +27,7 @@ from nutmeg.data.gst import (
     _SplitWriter,
     _tree,
     allowed_model_pdgs,
-    build_v2_particle_signatures,
     count_final_pdgs,
-    count_particle_and_final_pdgs,
     gst_files,
     normalize_h5_compression,
     update_contract_extensions,
@@ -158,6 +158,47 @@ def _make_shards(
             )
         )
     return plans
+
+
+def _read_observed_final_pdgs_from_shard(path: Path, split: str) -> list[int]:
+    if not path.exists():
+        return []
+    try:
+        with h5py.File(path, "r") as handle:
+            if split in handle:
+                raw_json = handle[split].attrs.get("observed_final_pdgs_json")
+                if raw_json:
+                    if isinstance(raw_json, bytes):
+                        raw_json = raw_json.decode("utf-8")
+                    return [int(x) for x in json.loads(str(raw_json))]
+            if "particle_signatures" in handle and "raw_pdg" in handle["particle_signatures"]:
+                return [int(x) for x in handle["particle_signatures"]["raw_pdg"][:] if int(x) != 0]
+    except Exception:
+        return []
+    return []
+
+
+def write_conversion_artifacts(
+    artifact_dir: Path,
+    species_table: Any,
+    allowed_final: Any,
+) -> dict[str, str]:
+    """Write species_table.json and allowed_final_species.json conversion artifacts."""
+    _ensure_directory(artifact_dir)
+    species_path = artifact_dir / "species_table.json"
+    allowed_path = artifact_dir / "allowed_final_species.json"
+    write_json(
+        species_path,
+        {
+            **species_table.contract_dict(),
+            "records": species_table.to_records(),
+        },
+    )
+    write_json(allowed_path, allowed_final.to_dict())
+    return {
+        "species_table": str(species_path),
+        "allowed_final_species": str(allowed_path),
+    }
 
 
 def _completed_h5(
@@ -547,6 +588,7 @@ def _write_shard_once(
         "rate_contract_hash": rate_spec.hash if rate_spec is not None else None,
         "selection_conditions_json": selection_conditions_json,
         "input_format": opts.input_format,
+        "observed_final_pdgs": sorted(getattr(writer, "observed_final_pdgs", ())),
     }
 
 
@@ -591,6 +633,7 @@ def _write_shard(
             "skipped": True,
             "rate_contract_hash": rate_spec.hash if rate_spec is not None else None,
             "selection_conditions_json": selection_conditions_json,
+            "observed_final_pdgs": _read_observed_final_pdgs_from_shard(plan.output, plan.split),
         }
 
     attempts = max(int(transient_retries), 0) + 1
@@ -813,6 +856,7 @@ def _write_event_task_once(
                     "skipped": False,
                     "rate_contract_hash": rate_spec.hash if rate_spec is not None else None,
                     "input_format": opts.input_format,
+                    "observed_final_pdgs": sorted(getattr(writers[split], "observed_final_pdgs", ())),
                 }
             )
         elapsed = time.monotonic() - start
@@ -868,6 +912,7 @@ def _write_event_task(
                 "n_events": int(task.split_events[split]),
                 "skipped": True,
                 "rate_contract_hash": rate_spec.hash if rate_spec is not None else None,
+                "observed_final_pdgs": _read_observed_final_pdgs_from_shard(task.outputs[split], split),
             }
             for split in splits
         ]
@@ -1089,24 +1134,174 @@ def _load_selection_conditions_json(value: str | None) -> str | None:
     return canonical_selection_json(payload)
 
 
-def main() -> None:
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    prog: str | None = None,
+    flavor: str | None = None,
+) -> None:
+    resolved_prog = prog or (Path(sys.argv[0]).name if sys.argv and sys.argv[0] else "nutmeg convert-gst")
+    resolved_flavor = (flavor or os.environ.get("NUTMEG_CONVERT_FLAVOR", "")).strip().lower() or None
+    if resolved_flavor is None:
+        lower_prog = resolved_prog.lower()
+        if "nuisflat" in lower_prog:
+            resolved_flavor = "nuisflat"
+        elif "convert-gst" in lower_prog:
+            resolved_flavor = "gst"
+
+    if resolved_flavor == "gst":
+        description = "Convert GENIE GST ROOT files (*.gst.root) into schema-compatible NUTMEG v2 HDF5 shards."
+        epilog = (
+            "Examples:\n"
+            f"  {resolved_prog} --input-dir /path/to/gst_root --output-dir /path/to/h5_shards --prefix numu_ar40\n"
+            f"  {resolved_prog} --input-dir /path/to/gst_root --output-dir /path/to/h5_shards --workers 8 --dry-run"
+        )
+    elif resolved_flavor == "nuisflat":
+        description = (
+            "Convert NUISANCE flat ROOT trees (*_NUISFLAT.root; NuWro, NEUT, GiBUU, GENIE) "
+            "into schema-compatible NUTMEG v2 HDF5 shards."
+        )
+        epilog = (
+            "Examples:\n"
+            f"  {resolved_prog} --input-dir /path/to/nuisflat_root --output-dir /path/to/h5_shards --prefix nuwro_ar40\n"
+            f"  {resolved_prog} --input-dir /path/to/nuisflat_root --output-dir /path/to/h5_shards "
+            "--nuisflat-rate on --workers 8"
+        )
+    else:
+        description = "Preprocess GENIE GST or NUISANCE NUISFLAT ROOT files into schema-compatible HDF5 shards."
+        epilog = (
+            "Examples:\n"
+            f"  {resolved_prog} --input-format gst --input-dir /path/to/gst_root --output-dir /path/to/h5_shards\n"
+            f"  {resolved_prog} --input-format nuisflat --input-dir /path/to/nuisflat_root --output-dir /path/to/h5_shards"
+        )
+
     parser = argparse.ArgumentParser(
-        description="Preprocess GENIE GST or NUISANCE NUISFLAT ROOT files into schema-compatible HDF5 shards."
+        prog=resolved_prog,
+        description=description,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=epilog,
     )
-    parser.add_argument("--input-dir", required=True, help="Directory containing *.gst.root or *_NUISFLAT.root files.")
-    parser.add_argument(
+
+    g_input = parser.add_argument_group("Input & Format")
+    g_input.add_argument("--input-dir", required=True, help="Directory containing *.gst.root or *_NUISFLAT.root files.")
+    g_input.add_argument(
         "--input-format",
         choices=("gst", "nuisflat"),
         default="gst",
         help="gst: GENIE gntpc gst trees (default); nuisflat: NUISANCE FlatTree_VARS (any generator).",
     )
-    parser.add_argument(
+    g_input.add_argument(
         "--input-recursive",
         action=argparse.BooleanOptionalAction,
         default=None,
         help="Search --input-dir recursively (default: on for nuisflat, off for gst).",
     )
-    parser.add_argument(
+    g_input.add_argument("--nuisflat-config", help="Override the NUISANCE configuration name inferred from paths.")
+    g_input.add_argument(
+        "--nuisflat-piece-entries",
+        type=int,
+        default=250_000,
+        help="Translate NUISFLAT files in entry ranges of this size to bound worker memory (~10 kB/entry); 0 = whole files.",
+    )
+    g_input.add_argument(
+        "--nuisflat-rate",
+        choices=("auto", "on", "off"),
+        default="auto",
+        help=(
+            "Build the event-intensity /rate contract (absolute normalization from NUISANCE fScaleFactor) in the "
+            "conversion pass. auto = on for nuisflat unless --rate-campaign-spec is given."
+        ),
+    )
+    g_input.add_argument(
+        "--nuisflat-allow-target-mismatch",
+        action="store_true",
+        help="Do not fail when per-event (A, Z) disagrees with the file-name target token.",
+    )
+    g_input.add_argument(
+        "--exclude-projectile-energy-ranges-GeV",
+        default="auto",
+        help=(
+            "nuisflat only: drop rows whose true neutrino energy lies in these closed ranges, e.g. '9:10'. "
+            "Default (auto/none): keep full energy ranges; drop a region only once it is proven pathological."
+        ),
+    )
+    g_input.add_argument(
+        "--projectile-energy-ranges-GeV",
+        help="nuisflat only: keep only rows inside these closed ranges, e.g. '0:9'.",
+    )
+    g_input.add_argument(
+        "--assume-events-per-file",
+        type=int,
+        help="Assume every selected GST file has this many events instead of opening every ROOT file to count entries.",
+    )
+    g_input.add_argument("--max-files", type=int, help="Only use the first N naturally sorted GST files; intended for smoke tests.")
+
+    g_output = parser.add_argument_group("Output & Sharding")
+    g_output.add_argument("--output-dir", required=True, help="Directory where split shard folders and manifest are written.")
+    g_output.add_argument("--artifact-dir", help="Optional artifact directory for species/vocabulary JSON files.")
+    g_output.add_argument(
+        "--prefix",
+        default="ar40_uniformE_1to7GeV_q2_0_25",
+        help="Filename prefix for written HDF5 shards (default: %(default)s).",
+    )
+    g_output.add_argument(
+        "--target-events-per-shard",
+        type=int,
+        default=1_000_000,
+        help="Target event count per output HDF5 shard (default: %(default)s).",
+    )
+    g_output.add_argument(
+        "--split-mode",
+        choices=("auto", "event", "file"),
+        default="auto",
+        help=(
+            "auto = event for nuisflat, file for gst. event: every source file is split train/val/test by "
+            "event (gst _split_labels with a per-file seed), so every file and grid energy reaches every split; "
+            "one task reads a file group once and writes its train/val/test/audit shards. file: whole-file splits."
+        ),
+    )
+    g_output.add_argument("--seed", type=int, default=12345, help="Deterministic PRNG seed for file/event splitting (default: %(default)s).")
+    g_output.add_argument("--train-fraction", type=float, default=0.90, help="Fraction of events/files assigned to train split (default: %(default)s).")
+    g_output.add_argument("--val-fraction", type=float, default=0.05, help="Fraction of events/files assigned to val split (default: %(default)s).")
+    g_output.add_argument("--compression", default="lzf", help="HDF5 compression filter name or 'none' (default: %(default)s).")
+    g_output.add_argument(
+        "--h5-shuffle",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Enable the HDF5 shuffle filter for compressed numeric datasets; --no-h5-shuffle keeps compression but skips shuffle.",
+    )
+    g_output.add_argument("--only-shard", help="Only write one planned shard, e.g. train:4 or val:0.")
+    g_output.add_argument("--source-file-list", help="Text file containing the exact GST files for this shard, one path per line.")
+    g_output.add_argument("--source-split", choices=("train", "val", "test", "audit"), help="Split name for --source-file-list mode.")
+    g_output.add_argument("--source-index", type=int, help="Shard index for --source-file-list mode.")
+    g_output.add_argument("--skip-artifacts", action="store_true", help="Do not write shared preprocessing artifact JSON files.")
+
+    g_physics = parser.add_argument_group("Physics & Particle Contract")
+    g_physics.add_argument(
+        "--max-final-particles",
+        type=int,
+        default=32,
+        help="Maximum final-state particle slot capacity per event (default: %(default)s).",
+    )
+    g_physics.add_argument(
+        "--rare-particle-min-count",
+        type=int,
+        default=1000,
+        help="Minimum corpus occurrence threshold before mapping rare PDGs to OTHER (default: %(default)s).",
+    )
+    g_physics.add_argument(
+        "--map-rare-particles-to-other",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Map rare final-state species below threshold into OTHER (default: %(default)s).",
+    )
+    g_physics.add_argument(
+        "--particle-contract-version",
+        choices=("1.0.0", "2.0.0"),
+        default="2.0.0",
+        help="Particle/H5 schema. New conversions default to stamped, lossless v2.",
+    )
+    g_physics.add_argument(
         "--target-recoil-policy",
         choices=("auto", "none", TARGET_RECOIL_POLICY),
         default="auto",
@@ -1115,7 +1310,7 @@ def main() -> None:
             "--particle-contract-version 2.0.0, off for legacy 1.0.0 reproduction; none = off."
         ),
     )
-    parser.add_argument(
+    g_physics.add_argument(
         "--include-truth-only",
         "--include-pre-fsi",
         dest="include_pre_fsi",
@@ -1126,109 +1321,29 @@ def main() -> None:
             "<split>/truth_only_not_for_training/ (training_use=forbidden). Default: on for nuisflat, off for gst."
         ),
     )
-    parser.add_argument(
-        "--exclude-projectile-energy-ranges-GeV",
-        default="auto",
-        help=(
-            "nuisflat only: drop rows whose true neutrino energy lies in these closed ranges, e.g. '9:10'. "
-            "Default (auto/none): keep full energy ranges; drop a region only once it is proven pathological."
-        ),
-    )
-    parser.add_argument(
-        "--projectile-energy-ranges-GeV",
-        help="nuisflat only: keep only rows inside these closed ranges, e.g. '0:9'.",
-    )
-    parser.add_argument("--nuisflat-config", help="Override the NUISANCE configuration name inferred from paths.")
-    parser.add_argument(
-        "--nuisflat-piece-entries",
-        type=int,
-        default=250_000,
-        help="Translate NUISFLAT files in entry ranges of this size to bound worker memory (~10 kB/entry); 0 = whole files.",
-    )
-    parser.add_argument(
-        "--split-mode",
-        choices=("auto", "event", "file"),
-        default="auto",
-        help=(
-            "auto = event for nuisflat, file for gst. event: every source file is split train/val/test by "
-            "event (gst _split_labels with a per-file seed), so every file and grid energy reaches every split; "
-            "one task reads a file group once and writes its train/val/test/audit shards. file: whole-file splits."
-        ),
-    )
-    parser.add_argument(
-        "--nuisflat-rate",
-        choices=("auto", "on", "off"),
-        default="auto",
-        help=(
-            "Build the event-intensity /rate contract (absolute normalization from NUISANCE fScaleFactor) in the "
-            "conversion pass. auto = on for nuisflat unless --rate-campaign-spec is given."
-        ),
-    )
-    parser.add_argument(
-        "--nuisflat-allow-target-mismatch",
-        action="store_true",
-        help="Do not fail when per-event (A, Z) disagrees with the file-name target token.",
-    )
-    parser.add_argument("--output-dir", required=True, help="Directory where split shard folders and manifest are written.")
-    parser.add_argument("--artifact-dir", help="Optional artifact directory for species/vocabulary JSON files.")
-    parser.add_argument("--prefix", default="ar40_uniformE_1to7GeV_q2_0_25")
-    parser.add_argument("--target-events-per-shard", type=int, default=1_000_000)
-    parser.add_argument("--max-final-particles", type=int, default=32)
-    parser.add_argument("--seed", type=int, default=12345)
-    parser.add_argument("--train-fraction", type=float, default=0.90)
-    parser.add_argument("--val-fraction", type=float, default=0.05)
-    parser.add_argument("--rare-particle-min-count", type=int, default=1000)
-    parser.add_argument("--map-rare-particles-to-other", action=argparse.BooleanOptionalAction, default=True)
-    parser.add_argument(
-        "--particle-contract-version",
-        choices=("1.0.0", "2.0.0"),
-        default="2.0.0",
-        help="Particle/H5 schema. New conversions default to stamped, lossless v2.",
-    )
-    parser.add_argument(
+    g_physics.add_argument(
         "--particle-property-overrides",
         help=(
             "JSON mapping from otherwise unresolved signed PDGs to complete OTHER properties, "
             "or overrides for named runtime-mass particles."
         ),
     )
-    parser.add_argument("--compression", default="lzf")
-    parser.add_argument("--workers", type=int, default=4, help="Parallel workers for ROOT reads/conversion; HDF5 writes remain serialized.")
-    parser.add_argument(
-        "--assume-events-per-file",
-        type=int,
-        help="Assume every selected GST file has this many events instead of opening every ROOT file to count entries.",
-    )
-    parser.add_argument(
+    g_physics.add_argument(
         "--allowed-final-species-path",
         help="Use an existing allowed_final_species.json to choose kept PDGs instead of recounting final-state PDGs.",
     )
-    parser.add_argument("--only-shard", help="Only write one planned shard, e.g. train:4 or val:0.")
-    parser.add_argument("--source-file-list", help="Text file containing the exact GST files for this shard, one path per line.")
-    parser.add_argument("--source-split", choices=("train", "val", "test", "audit"), help="Split name for --source-file-list mode.")
-    parser.add_argument("--source-index", type=int, help="Shard index for --source-file-list mode.")
-    parser.add_argument(
+    g_physics.add_argument(
         "--rate-campaign-spec",
         help="Explicit JSON/YAML event-intensity rate campaign spec to materialize into each HDF5 shard.",
     )
-    parser.add_argument(
+    g_physics.add_argument(
         "--selection-conditions-json",
         help=(
             "JSON file or inline JSON describing the event selection/support for this bank. "
             "The canonical payload is stamped on both the HDF5 root and split group."
         ),
     )
-    parser.add_argument("--skip-artifacts", action="store_true", help="Do not write shared preprocessing artifact JSON files.")
-    parser.add_argument("--max-files", type=int, help="Only use the first N naturally sorted GST files; intended for smoke tests.")
-    parser.add_argument("--dry-run", action="store_true", help="Plan shards and write no HDF5 data.")
-    parser.add_argument("--resume", action=argparse.BooleanOptionalAction, default=True)
-    parser.add_argument(
-        "--retry-transient-errors",
-        type=int,
-        default=0,
-        help="Retry a shard after transient EOS/HDF5 write/read or directory-race failures.",
-    )
-    parser.add_argument(
+    g_physics.add_argument(
         "--allow-missing-generator-weight",
         action="store_true",
         help=(
@@ -1236,7 +1351,10 @@ def main() -> None:
             "Production GENIE conversions should leave this unset."
         ),
     )
-    parser.add_argument(
+
+    g_exec = parser.add_argument_group("Parallelism & Execution")
+    g_exec.add_argument("--workers", type=int, default=4, help="Parallel workers for ROOT reads/conversion; HDF5 writes remain serialized.")
+    g_exec.add_argument(
         "--source-validation",
         choices=("convert", "metadata"),
         default="convert",
@@ -1245,7 +1363,7 @@ def main() -> None:
             "preflight pass that opens every GST once before writing the partial HDF5 shard."
         ),
     )
-    parser.add_argument(
+    g_exec.add_argument(
         "--rate-validation",
         choices=("structural", "full"),
         default="structural",
@@ -1254,13 +1372,13 @@ def main() -> None:
             "rescanning every event row; full recomputes row-level diagnostics immediately."
         ),
     )
-    parser.add_argument(
+    g_exec.add_argument(
         "--write-batch-files",
         type=int,
         default=1,
         help="Concatenate this many converted GST files before each HDF5 dataset write; default preserves one-file-at-a-time writes.",
     )
-    parser.add_argument(
+    g_exec.add_argument(
         "--write-batch-bytes",
         type=_parse_byte_size,
         default=0,
@@ -1269,14 +1387,16 @@ def main() -> None:
             "Accepts suffixes like 256M; 0 disables the byte cap."
         ),
     )
-    parser.add_argument(
-        "--h5-shuffle",
-        action=argparse.BooleanOptionalAction,
-        default=True,
-        help="Enable the HDF5 shuffle filter for compressed numeric datasets; --no-h5-shuffle keeps compression but skips shuffle.",
+    g_exec.add_argument("--dry-run", action="store_true", help="Plan shards and write no HDF5 data.")
+    g_exec.add_argument("--resume", action=argparse.BooleanOptionalAction, default=True, help="Skip already-completed shards (default: %(default)s).")
+    g_exec.add_argument(
+        "--retry-transient-errors",
+        type=int,
+        default=0,
+        help="Retry a shard after transient EOS/HDF5 write/read or directory-race failures.",
     )
-    parser.add_argument("--quiet", action="store_true")
-    args = parser.parse_args()
+    g_exec.add_argument("--quiet", action="store_true", help="Suppress progress log lines.")
+    args = parser.parse_args(argv)
 
     start = time.monotonic()
     input_dir = Path(args.input_dir)
@@ -1423,12 +1543,8 @@ def main() -> None:
         + f" across {len(plans)} shard files"
     )
     use_v2 = str(args.particle_contract_version).startswith("2")
-    particle_signatures = None
+    particle_signatures: Any = None
     if use_v2:
-        log("counting all initial/final PDGs in one parallel pass for the v2 property ledger")
-        all_pdg_counts, pdg_counts = count_particle_and_final_pdgs(
-            files, num_workers=max(int(args.workers), 1), options=conversion_options
-        )
         overrides = None
         if args.particle_property_overrides:
             override_payload = read_json(args.particle_property_overrides)
@@ -1438,12 +1554,12 @@ def main() -> None:
             if not isinstance(raw_overrides, dict):
                 raise ValueError("particle property overrides must be a signed-PDG mapping")
             overrides = {int(pdg): dict(value) for pdg, value in raw_overrides.items()}
-        particle_signatures = build_v2_particle_signatures(all_pdg_counts, overrides=overrides)
-        keep_pdgs = {int(pdg) for pdg in pdg_counts}
-        mapped_to_other = {}
+        particle_signatures = V2DynamicSignatures(overrides=overrides)
+        keep_pdgs: set[int] = set()
+        mapped_to_other: dict[int, int] = {}
         log(
-            f"resolved {len(particle_signatures.signatures)} signed PDGs; "
-            "no raw identities will be mapped or discarded"
+            "single-pass v2 conversion enabled; building per-shard /particle_signatures "
+            "without two-pass ROOT PDG pre-scan"
         )
         if args.allowed_final_species_path:
             log(
@@ -1468,11 +1584,6 @@ def main() -> None:
 
     artifact_dir = Path(args.artifact_dir) if args.artifact_dir else output_dir / "artifacts"
     species_table = particle_registry_v2_species_table() if use_v2 else default_species_table()
-    allowed_final = allowed_final_species_from_pdgs(keep_pdgs, species_table)
-    if not args.skip_artifacts:
-        from nutmeg.data.preprocess import write_default_artifacts
-
-        write_default_artifacts(artifact_dir, {}, species_table, allowed_final)
     if rate_spec is not None:
         log(f"loaded event-intensity rate campaign spec hash={rate_spec.hash} path={args.rate_campaign_spec}")
     rate_validation = str(args.rate_validation)
@@ -1566,6 +1677,16 @@ def main() -> None:
                     group_attrs,
                 )
             )
+
+    if use_v2 and shard_results:
+        keep_pdgs = {
+            int(pdg)
+            for item in shard_results
+            for pdg in item.get("observed_final_pdgs", ())
+        }
+    allowed_final = allowed_final_species_from_pdgs(keep_pdgs, species_table)
+    if not args.skip_artifacts:
+        write_conversion_artifacts(artifact_dir, species_table, allowed_final)
 
     manifest = {
         "schema": (

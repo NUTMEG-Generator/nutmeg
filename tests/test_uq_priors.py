@@ -324,15 +324,15 @@ def test_bma_and_wphys_veto_three_simultaneous_terrible_outliers():
 
     loc_clean = priors.compute_local_data_weighted_t1_cov(
         A_good, pr_clean, K_200, J, delta_f_obs=df_obs, m_wood=M_wood,
-        mode="bma_mog_k200", min_ess=3.5,
+        mode="bma_mog_k200", min_ess=3.5, veto_delta_q=2.5,
     )
     loc_bma = priors.compute_local_data_weighted_t1_cov(
         A_bad, pr_bad, K_200, J, delta_f_obs=df_obs, m_wood=M_wood,
-        mode="bma_mog_k200", min_ess=3.5,
+        mode="bma_mog_k200", min_ess=3.5, veto_delta_q=2.5,
     )
     loc_wphys = priors.compute_local_data_weighted_t1_cov(
         A_bad, pr_bad, K_200, J, delta_f_obs=df_obs, w_phys=W_phys,
-        mode="wphys_local_k200", min_ess=3.5,
+        mode="wphys_local_k200", min_ess=3.5, veto_delta_q=2.5,
     )
 
     # All 3 terrible outliers must be vetoed to exact 0.0!
@@ -452,9 +452,9 @@ def test_multi_experiment_local_t1_matches_block_diag_and_attributes_veto():
     np.testing.assert_allclose(multi_wp.posterior.sigma_alpha_t1, ref_wp.sigma_alpha_t1, rtol=1e-11, atol=1e-12)
 
     # 3) Cross-experiment disqualification: numu_Ar is blind to dim 0; eA_hA sees bad generator!
-    # Put bad generator identical to truth A[0] on neutrino-visible dims 1..K-1, and catastrophic (+6.0) on dim 0.
+    # Put bad generator identical to truth A[0] on neutrino-visible dims 1..K-1, and catastrophic (+12.0) on dim 0.
     bad_vec = A[0].copy()
-    bad_vec[0] += 6.0
+    bad_vec[0] += 12.0
     A_cross = np.vstack([A, bad_vec[None, :]])
     pr_cross = priors.build_structured_prior_cov(A_cross, n_z=4, dial_to_alpha_z=None)
     J_nu = rng.normal(0.0, 0.30, size=(16, k_dim))
@@ -763,6 +763,72 @@ def test_exact_chi2_k200_is_j_invariant_and_immune_to_posterior_inversion():
         atol=1e-12,
     )
     np.testing.assert_allclose(multi.posterior.posterior_weights, res1.posterior_weights, rtol=1e-11, atol=1e-12)
+
+
+def test_veto_denominator_ndof238_k112_no_artificial_tightening():
+    """With ndof=238 > K=112 and Q_min > ndof, delta_q = (Q_i - Q_min)/Q_min with zero ndof/K tightening."""
+    rng = np.random.default_rng(20261211)
+    ndof, k_dim, n_models = 238, 112, 6
+    alpha_worlds = rng.normal(0.0, 1.5, size=(n_models, k_dim))
+    prior = priors.build_structured_prior_cov(alpha_worlds, n_z=16, dial_to_alpha_z=None)
+
+    j_vis = np.zeros((ndof, k_dim), dtype=np.float64)
+    j_vis[:k_dim, :] = np.eye(k_dim, dtype=np.float64) * 1e-4
+    k_est = np.zeros((k_dim, ndof), dtype=np.float64)
+    m_wood = np.eye(ndof, dtype=np.float64)
+    df_obs = np.zeros(ndof, dtype=np.float64)
+
+    # Set Q_min = 2.0 * ndof = 476.0 (so q_min = 2.0 > 1.0).
+    # Model 3 has (Q_3 - Q_min) / Q_min = 4.0 < veto_delta_q = 6.0 -> MUST survive!
+    # (Under the old ndof/K = 238/112 = 2.125 mismatch bug, delta_q was 8.5 > 6.0 -> falsely vetoed!)
+    # Model 5 has (Q_5 - Q_min) / Q_min = 7.0 > veto_delta_q = 6.0 -> MUST be vetoed!
+    q_targets = np.array([476.0, 520.0, 600.0, 5.0 * 476.0, 900.0, 8.0 * 476.0], dtype=np.float64)
+    f_delta = np.zeros((n_models, ndof), dtype=np.float64)
+    for i, q_t in enumerate(q_targets):
+        f_delta[i] = np.sqrt(q_t / float(ndof)) * np.ones(ndof, dtype=np.float64)
+
+    for md in ("exact_chi2_k200", "wphys_local_k200", "bma_mog_k200"):
+        kwargs = dict(
+            delta_f_obs=df_obs,
+            f_heldin_delta=f_delta,
+            mode=md,
+            min_ess=2.5,
+            veto_delta_q=6.0,
+            use_kernel_ess=True,
+        )
+        if md == "wphys_local_k200":
+            kwargs["w_phys"] = m_wood
+        else:
+            kwargs["m_wood"] = m_wood
+        res = priors.compute_local_data_weighted_t1_cov(alpha_worlds, prior, k_est, j_vis, **kwargs)
+        assert res.vetoed_mask is not None
+        assert not bool(res.vetoed_mask[3]), f"{md} falsely vetoed (Q_3-Q_min)/Q_min=4.0 model at ndof=238,K=112"
+        assert float(res.posterior_weights[3]) > 0.0
+        assert bool(res.vetoed_mask[5]), f"{md} failed to veto (Q_5-Q_min)/Q_min=7.0 gross outlier"
+        assert float(res.posterior_weights[5]) == 0.0
+
+    # Multi-experiment variant with total_dof = 238 = 190 + 48, K = 112
+    spec1 = priors.ExperimentTerm1Spec(
+        name="mb_2609",
+        j_vis=j_vis[:190],
+        delta_f_obs=df_obs[:190],
+        m_wood=np.eye(190),
+        f_heldin_delta=f_delta[:, :190],
+    )
+    spec2 = priors.ExperimentTerm1Spec(
+        name="mb_2402",
+        j_vis=j_vis[190:],
+        delta_f_obs=df_obs[190:],
+        m_wood=np.eye(48),
+        f_heldin_delta=f_delta[:, 190:],
+    )
+    multi = priors.compute_multi_experiment_local_t1_cov(
+        alpha_worlds, prior, [spec1, spec2], mode="exact_chi2_k200", kl_lambda=200.0, min_ess=2.5, veto_delta_q=6.0
+    )
+    assert multi.total_dof == 238.0
+    assert multi.posterior.vetoed_mask is not None
+    assert not bool(multi.posterior.vetoed_mask[3])
+    assert bool(multi.posterior.vetoed_mask[5]) and float(multi.posterior.posterior_weights[5]) == 0.0
 
 
 

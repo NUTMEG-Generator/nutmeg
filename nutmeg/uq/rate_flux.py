@@ -1,43 +1,36 @@
-"""Rate + shape cross-section spline model, shared BNB flux basis, and same-beamline UQ transfer.
+"""Experiment-agnostic log-E spline rate models, binned flux spectra, and same-beamline UQ transfer.
 
-Implements the Track-1 mathematical primitives coupling ``m2_multichan`` event-shape generation
-to physical absolute cross sections (``10^{-38} cm^2 / Ar``), explicit flux nuisance profiling,
-and shared-beamline cross-covariance propagation (e.g. MicroBooNE ``2609.40237 -> 2402.19216``):
-
-  1. ``BLogSplineRateModel``:
-     Models total inclusive cross section on an incoming energy grid ``E_b in [0.2, 9.0) GeV``:
-       log sigma_tot(E_b; z', theta_C, theta_rate)
-         = log(2 M_T p_C(s(E_b) | z', theta_C)) + ell_{sigma,0}(E_b; z'_white) + delta_rate(E_b; theta_rate)
-     with smooth C^infty RKHS kernel interpolation across base-world residual curves in
-     Fisher-whitened ``z'`` space, smooth sub-0.2 GeV BNB tail fraction interpolation, and
-     Unified Option-2 orthogonal log-E cubic B-spline modes (generalizing Option 1 ``K=1`` and
-     strict ``z'``-manifold ``K=0``).
-
-  2. ``BNBSharedFluxBasis``:
-     Low-rank fractional BNB energy-flux basis ``Psi_BNB(E_b)`` (constant + shifted Legendre
-     polynomials in ``log E_b``) calibrated from ``2609.40237`` ``Cov_Flux + Cov_POT`` so any
-     same-beamline target experiment with bin-by-energy density ``H_target`` (or 1-mode scale
-     fallback ``sigma_rel_flux * y_target``) inherits aligned ``J_flux_target`` columns.
-
-  3. ``compute_same_beamline_transfer_cov``:
-     Manifestly positive-definite 4-term cross-covariance propagation for both Mode A
-     (standalone generator ``nu_flux = 0``) and Mode B (beamline-calibrated shift
-     ``+rho_beam * J_{f,tgt} * nu_hat_{flux,tr}``), plus ``rho_beam = 0`` naive ablation,
-     scored via equilibrated Cholesky ``C_exp^{-1/2}`` whitening for exact ``GL(d)`` invariance
-     even at ``kappa(C_exp) ~ 10^{14}``.
+Unifies:
+  * ``LogSplineRateModel`` (backward-compatible alias ``BLogSplineRateModel``) with per-device
+    cached PyTorch tensors in ``eval_offset_torch`` and Cholesky-only prior covariance.
+  * ``LogSplineRateShift`` (backward-compatible alias ``C12LogSplineRateShift``) for additive
+    orthogonal log-E clamped cubic B-spline cross-section shifts on any channel/nucleus.
+  * ``BinnedFluxSpectrum`` / ``BNBFluxSpectrum`` / ``ExternalFluxSpectrum`` and ``clip_flux_support``
+    (alias ``clip_bnb_flux_support``).
+  * ``SharedBeamlineFluxBasis`` (alias ``BNBSharedFluxBasis``) and
+    ``compute_same_beamline_transfer_cov``.
 """
 from __future__ import annotations
 
 import math
+import re
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Dict, Mapping, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 import numpy as np
+import scipy.linalg as sla
 
-from nutmeg.uq.woodbury import _extract_partition_eigenfactors
+from nutmeg.uq.linalg import (
+    _build_equilibrated_whitener,
+    _cap_flux_jacobian_in_whitened_space,
+    _extract_partition_eigenfactors,
+    spd_inverse,
+)
 
 AR40_MASS_GEV_DEFAULT: float = 37.21552658081055
-
+MODEL_E_MIN_GEV: float = 0.2
+MODEL_E_MAX_GEV: float = 9.0
 
 def _eval_clamped_bspline_basis(u: np.ndarray, n_basis: int, degree: int) -> np.ndarray:
     """Evaluate ``n_basis`` clamped B-spline basis functions of ``degree`` on ``u in [0, 1]``.
@@ -302,7 +295,7 @@ class BLogSplineRateModel:
             p_rate = np.zeros((k_knots, k_knots), dtype=np.float64)
             p_rate[0, 0] = 1.0 / (sig_norm * sig_norm)
             p_rate[1:, 1:] = p_shape
-            c_rate = np.linalg.inv(p_rate)
+            c_rate = spd_inverse(p_rate)
             c_rate = 0.5 * (c_rate + c_rate.T)
 
             self.shape_basis = b_perp
@@ -515,6 +508,43 @@ class BLogSplineRateModel:
         penalty = 0.5 * float(th @ grad)
         return penalty, grad, self.prior_precision.copy()
 
+    def _get_torch_buffers(self, dev: "Any") -> Dict[str, "Any"]:
+        """Return device-cached float64 Torch tensors for zero-upload inner-loop evaluation."""
+        import torch
+
+        cache = getattr(self, "_torch_device_cache", None)
+        if cache is None:
+            cache = {}
+            self._torch_device_cache = cache
+        key = str(dev)
+        buf = cache.get(key)
+        if buf is not None:
+            return buf
+        mask_t = None
+        if self.lock_norm_offset and self.n_knots >= 1:
+            mask_t = torch.ones(self.n_knots, dtype=torch.float64, device=dev)
+            mask_t[0] = 0.0
+        buf = {
+            "z_worlds_t": torch.as_tensor(self.z_worlds_white, dtype=torch.float64, device=dev),
+            "delta_mean_t": torch.as_tensor(self._delta_mean, dtype=torch.float64, device=dev),
+            "c_coef_t": torch.as_tensor(self._c_coef, dtype=torch.float64, device=dev),
+            "b_mat_t": (
+                torch.as_tensor(self.basis_matrix, dtype=torch.float64, device=dev)
+                if self.n_knots > 0
+                else None
+            ),
+            "lock_mask_t": mask_t,
+            "tail_coef_t": (
+                torch.as_tensor(self._tail_coef, dtype=torch.float64, device=dev)
+                if (self.include_sub02_tail and self._tail_coef is not None)
+                else None
+            ),
+            "zero_bins_t": torch.zeros(self.n_bins, dtype=torch.float64, device=dev),
+            "zero_scalar_t": torch.zeros((), dtype=torch.float64, device=dev),
+        }
+        cache[key] = buf
+        return buf
+
     def eval_offset_torch(
         self,
         z_white: "Any",
@@ -523,26 +553,25 @@ class BLogSplineRateModel:
         """Differentiable PyTorch evaluation of ``delta_log_sigma_b`` and ``sub02_tail_frac`` in float64."""
         import torch
 
-        zw_t = z_white.double().reshape(self.z_dim) if torch.is_tensor(z_white) else torch.as_tensor(
-            z_white, dtype=torch.float64
-        ).reshape(self.z_dim)
+        zw_t = (
+            z_white.double().reshape(self.z_dim)
+            if torch.is_tensor(z_white)
+            else torch.as_tensor(z_white, dtype=torch.float64).reshape(self.z_dim)
+        )
         dev = zw_t.device
-        z_worlds_t = torch.as_tensor(self.z_worlds_white, dtype=torch.float64, device=dev)
-        delta_mean_t = torch.as_tensor(self._delta_mean, dtype=torch.float64, device=dev)
-        c_coef_t = torch.as_tensor(self._c_coef, dtype=torch.float64, device=dev)
+        buf = self._get_torch_buffers(dev)
 
-        diff = z_worlds_t - zw_t.unsqueeze(0)  # (W, D_z)
+        diff = buf["z_worlds_t"] - zw_t.unsqueeze(0)  # (W, D_z)
         inv_ell2 = 1.0 / (self.kernel_ell * self.kernel_ell)
         sq = torch.sum(diff * diff, dim=-1)
         if self.kernel_kind == "matern32":
-            # Double-where idiom: NaN-free 1st AND 2nd derivatives (create_graph=True) even at z == z_w (sq == 0)!
             sq_pos = sq > 1e-24
             d_safe = torch.sqrt(torch.where(sq_pos, sq, torch.ones_like(sq)))
             s_safe = math.sqrt(3.0) * d_safe / self.kernel_ell
             k_vec = torch.where(sq_pos, (1.0 + s_safe) * torch.exp(-s_safe), 1.0 - 1.5 * inv_ell2 * sq)
         else:
             k_vec = torch.exp(-0.5 * sq * inv_ell2)  # (W,)
-        ell0_b = delta_mean_t + k_vec @ c_coef_t  # (B,)
+        ell0_b = buf["delta_mean_t"] + k_vec @ buf["c_coef_t"]  # (B,)
 
         if self.n_knots > 0 and theta_rate is not None:
             th_t = (
@@ -550,21 +579,17 @@ class BLogSplineRateModel:
                 if torch.is_tensor(theta_rate)
                 else torch.as_tensor(theta_rate, dtype=torch.float64, device=dev).reshape(self.n_knots)
             )
-            if self.lock_norm_offset and self.n_knots >= 1:
-                mask_t = torch.ones(self.n_knots, dtype=torch.float64, device=dev)
-                mask_t[0] = 0.0
-                th_t = th_t * mask_t
-            b_mat_t = torch.as_tensor(self.basis_matrix, dtype=torch.float64, device=dev)
-            delta_rate_b = b_mat_t @ th_t
+            if buf["lock_mask_t"] is not None:
+                th_t = th_t * buf["lock_mask_t"]
+            delta_rate_b = buf["b_mat_t"] @ th_t
         else:
-            delta_rate_b = torch.zeros(self.n_bins, dtype=torch.float64, device=dev)
+            delta_rate_b = buf["zero_bins_t"]
 
-        if self.include_sub02_tail and self._tail_coef is not None:
-            tail_coef_t = torch.as_tensor(self._tail_coef, dtype=torch.float64, device=dev)
-            raw_tail = float(self._tail_mean) + torch.sum(k_vec * tail_coef_t)
+        if buf["tail_coef_t"] is not None:
+            raw_tail = float(self._tail_mean) + torch.sum(k_vec * buf["tail_coef_t"])
             tail_f = torch.clamp(raw_tail, min=0.0)
         else:
-            tail_f = torch.zeros((), dtype=torch.float64, device=dev)
+            tail_f = buf["zero_scalar_t"]
 
         return {
             "delta_log_sigma_b": ell0_b + delta_rate_b,
@@ -867,100 +892,6 @@ class BNBSharedFluxBasis:
     __call__ = build_target_flux_jacobian
 
 
-def _build_equilibrated_whitener(
-    c_exp: np.ndarray,
-) -> Tuple[Callable[[np.ndarray], np.ndarray], Callable[[np.ndarray], np.ndarray], Callable[[np.ndarray], np.ndarray], float]:
-    """Build equilibrated Cholesky whitener ``W`` satisfying ``W C_exp W^T = I`` and ``W^{-1} = L_C``.
-
-    Pre-scales by ``D = diag(sqrt(diag(C_exp)))`` before Cholesky factorization of the unit-diagonal
-    correlation matrix ``R_C = D^{-1} C_exp D^{-1}``, preserving ``GL(d)`` and ``O(d)`` invariance
-    to ``~1e-4`` even at ``kappa(C_exp) ~ 10^{12} - 10^{14}`` (where un-equilibrated ``eigh`` loses
-    all precision on small eigenvalues).
-    """
-    ce = 0.5 * (np.asarray(c_exp, dtype=np.float64) + np.asarray(c_exp, dtype=np.float64).T)
-    if ce.ndim != 2 or ce.shape[0] != ce.shape[1]:
-        raise ValueError(f"c_exp must be square 2-D, got shape {ce.shape}")
-    sd = np.sqrt(np.maximum(np.diag(ce), 1e-300))
-    rc = ce / np.outer(sd, sd)
-    rc = 0.5 * (rc + rc.T)
-    np.fill_diagonal(rc, 1.0)
-
-    try:
-        lr = np.linalg.cholesky(rc)
-        logdet_e = 2.0 * float(np.sum(np.log(sd)) + np.sum(np.log(np.diag(lr))))
-
-        def whiten_vec(v: np.ndarray) -> np.ndarray:
-            arr = np.asarray(v, dtype=np.float64)
-            if arr.ndim == 1:
-                return np.linalg.solve(lr, arr / sd)
-            return np.linalg.solve(lr, arr / sd[:, None])
-
-        def unwhiten_vec(vw: np.ndarray) -> np.ndarray:
-            arr = np.asarray(vw, dtype=np.float64)
-            if arr.ndim == 1:
-                return sd * (lr @ arr)
-            return sd[:, None] * (lr @ arr)
-
-        def whiten_mat(m: np.ndarray) -> np.ndarray:
-            ms = 0.5 * (np.asarray(m, dtype=np.float64) + np.asarray(m, dtype=np.float64).T)
-            tmp = np.linalg.solve(lr, ms / sd[:, None])
-            out = np.linalg.solve(lr, (tmp / sd[None, :]).T).T
-            return 0.5 * (out + out.T)
-
-        return whiten_vec, unwhiten_vec, whiten_mat, logdet_e
-    except np.linalg.LinAlgError:
-        ev, vec = np.linalg.eigh(rc)
-        ev = np.maximum(ev, 1e-15 * max(float(ev[-1]), 1e-300))
-        isq = 1.0 / np.sqrt(ev)
-        sq = np.sqrt(ev)
-        logdet_e = 2.0 * float(np.sum(np.log(sd))) + float(np.sum(np.log(ev)))
-
-        def whiten_vec(v: np.ndarray) -> np.ndarray:
-            arr = np.asarray(v, dtype=np.float64)
-            if arr.ndim == 1:
-                return (vec.T @ (arr / sd)) * isq
-            return (vec.T @ (arr / sd[:, None])) * isq[:, None]
-
-        def unwhiten_vec(vw: np.ndarray) -> np.ndarray:
-            arr = np.asarray(vw, dtype=np.float64)
-            if arr.ndim == 1:
-                return sd * (vec @ (sq * arr))
-            return sd[:, None] * (vec @ (sq[:, None] * arr))
-
-        def whiten_mat(m: np.ndarray) -> np.ndarray:
-            ms = 0.5 * (np.asarray(m, dtype=np.float64) + np.asarray(m, dtype=np.float64).T)
-            scaled = ms / np.outer(sd, sd)
-            out = (vec.T @ scaled @ vec) * np.outer(isq, isq)
-            return 0.5 * (out + out.T)
-
-        return whiten_vec, unwhiten_vec, whiten_mat, logdet_e
-
-
-def _cap_flux_jacobian_in_whitened_space(
-    j_flux: np.ndarray,
-    whiten_vec: Callable[[np.ndarray], np.ndarray],
-    max_flux_eig_frac: float,
-) -> Tuple[np.ndarray, np.ndarray, float, float]:
-    """Cap ``J_flux`` on the right so ``lambda_max(W J_f J_f^T W^T) <= max_flux_eig_frac < 1``."""
-    jf = np.asarray(j_flux, dtype=np.float64)
-    if jf.ndim == 1:
-        jf = jf[:, None]
-    if jf.shape[1] == 0:
-        return jf.copy(), np.zeros((jf.shape[0], 0), dtype=np.float64), 0.0, 0.0
-    jfw = whiten_vec(jf)  # (M, r_f)
-    gf = 0.5 * ((jfw.T @ jfw) + (jfw.T @ jfw).T)  # exact GL(d)-invariant Gram J_f^T C_exp^{-1} J_f
-    ev_g, vec_g = np.linalg.eigh(gf)
-    ev_g = np.maximum(ev_g, 0.0)
-    raw_max = float(ev_g[-1]) if ev_g.size > 0 else 0.0
-    scales = np.where(ev_g > max_flux_eig_frac, np.sqrt(max_flux_eig_frac / np.maximum(ev_g, 1e-30)), 1.0)
-    s_right = vec_g @ np.diag(scales) @ vec_g.T
-    s_right = 0.5 * (s_right + s_right.T)
-    jf_cap = jf @ s_right
-    jfw_cap = jfw @ s_right
-    cap_max = min(raw_max, float(max_flux_eig_frac))
-    return jf_cap, jfw_cap, raw_max, cap_max
-
-
 def compute_same_beamline_transfer_cov(
     r_target_standalone: np.ndarray,
     c_exp_target: np.ndarray,
@@ -1157,3 +1088,663 @@ def compute_same_beamline_transfer_cov(
         "mode_a_standalone": mode_a_res,
         "mode_b_beamline_calibrated": mode_b_res,
     }
+
+
+
+class LogSplineRateShift:
+    """Orthogonal log-E clamped cubic B-spline rate shift for ``nu14_C12`` on ``[e_lo, e_hi)``.
+
+    Models an additive log cross-section correction on top of ``RateHeadM2``:
+        log sigma_tot^{C12}(E; z', theta_C, theta_rate_c12)
+            = log sigma_tot,native^{C12}(E; z', theta_C) + B_{C12}(E) @ theta_rate_c12
+    where column 0 is constant overall normalization (``1``) and columns ``1..K-1`` are zero-mean
+    orthonormal smooth log-E B-spline shape modes ordered from smoothest to wiggliest with discrete
+    second-difference roughness prior matching ``BLogSplineRateModel``.
+    """
+
+    def __init__(
+        self,
+        *,
+        e_lo_gev: float = MODEL_E_MIN_GEV,
+        e_hi_gev: float = MODEL_E_MAX_GEV,
+        n_knots: int = 5,
+        n_ref_grid: int = 128,
+        norm_prior_sd: float = 0.25,
+        shape_prior_sd: float = 0.08,
+        shape_smooth_weight: float = 4.0,
+        lock_norm_offset: bool = False,
+        allow_high_e_beyond_9_gev: bool = False,
+    ) -> None:
+        e_lo = float(e_lo_gev)
+        e_hi = float(e_hi_gev)
+        if not (math.isfinite(e_lo) and math.isfinite(e_hi)) or e_lo <= 0.0 or e_lo >= e_hi:
+            raise ValueError(f"Invalid C12 energy support [{e_lo}, {e_hi})")
+        if not allow_high_e_beyond_9_gev and e_hi > MODEL_E_MAX_GEV + 1e-12:
+            raise ValueError(
+                f"C12 upper energy bound e_hi={e_hi} GeV violates strict 9-10 GeV exclusion (max {MODEL_E_MAX_GEV})"
+            )
+        k_knots = int(n_knots)
+        if k_knots < 0:
+            raise ValueError(f"n_knots must be >= 0, got {n_knots!r}")
+        if float(norm_prior_sd) <= 0.0 or float(shape_prior_sd) <= 0.0 or float(shape_smooth_weight) < 0.0:
+            raise ValueError("Prior standard deviations must be positive and smooth_weight non-negative")
+
+        self.e_lo_gev = e_lo
+        self.e_hi_gev = e_hi
+        self.log_e_lo = math.log(e_lo)
+        self.log_e_hi = math.log(e_hi)
+        self.log_e_span = max(self.log_e_hi - self.log_e_lo, 1e-12)
+        self.n_knots = k_knots
+        self.norm_prior_sd = float(norm_prior_sd)
+        self.shape_prior_sd = float(shape_prior_sd)
+        self.shape_smooth_weight = float(shape_smooth_weight)
+        self.lock_norm_offset = bool(lock_norm_offset)
+
+        n_ref = max(int(n_ref_grid), max(k_knots * 4, 32))
+        self.u_ref = np.linspace(0.0, 1.0, n_ref, dtype=np.float64)
+        self.e_ref_gev = np.exp(self.log_e_lo + self.u_ref * self.log_e_span)
+
+        if k_knots == 0:
+            self._degree = 0
+            self._m_perp = np.zeros((0, 0), dtype=np.float64)
+            self.roughness_matrix = np.zeros((0, 0), dtype=np.float64)
+            self.prior_precision = np.zeros((0, 0), dtype=np.float64)
+            self.prior_cov = np.zeros((0, 0), dtype=np.float64)
+        elif k_knots == 1:
+            self._degree = 0
+            self._m_perp = np.zeros((1, 0), dtype=np.float64)
+            self.roughness_matrix = np.zeros((0, 0), dtype=np.float64)
+            self.prior_precision = np.array([[1.0 / (self.norm_prior_sd ** 2)]], dtype=np.float64)
+            self.prior_cov = np.array([[self.norm_prior_sd ** 2]], dtype=np.float64)
+        else:
+            deg = min(3, k_knots - 1)
+            self._degree = int(deg)
+            s_raw = _eval_clamped_bspline_basis(self.u_ref, n_basis=k_knots, degree=deg)  # (N_ref, K)
+            # Linear transform M_perp mapping raw B-spline evaluations S(u) -> orthonormal zero-mean shape modes!
+            s_cent = s_raw - np.mean(s_raw, axis=0, keepdims=True)
+            # SVD on s_cent / sqrt(N_ref) -> U @ diag(sv) @ Vt; shape modes = S @ V[:, :K-1] / sv[:K-1]
+            _, sv, vt = np.linalg.svd(s_cent / math.sqrt(float(n_ref)), full_matrices=False)
+            n_sh = k_knots - 1
+            if sv.size < n_sh or sv[n_sh - 1] <= 1e-12 * max(float(sv[0]), 1e-30):
+                raise ValueError(f"Degenerate C12 B-spline basis for n_knots={k_knots}")
+            # Project each column of Vt[:n_sh]^T so S_raw @ m0 has exact zero mean and unit RMS on u_ref
+            m0 = vt[:n_sh, :].T / sv[:n_sh][None, :]
+            # Subtract constant component from m0 using partition-of-unity (S_raw @ 1_K == 1_{N_ref}!)
+            col_means = np.mean(s_raw @ m0, axis=0)
+            m0 = m0 - col_means[None, :]
+            b0 = s_raw @ m0
+            # Re-orthonormalize via QR on b0 / sqrt(N_ref) to machine precision
+            q_orth, r_tri = np.linalg.qr(b0 / math.sqrt(float(n_ref)))
+            m_orth = sla.solve_triangular(r_tri, m0.T, lower=False).T
+            # Order modes from smoothest to wiggliest via discrete second-difference roughness
+            d2 = _second_diff_matrix(n_ref)
+            b_orth = s_raw @ m_orth
+            r0 = (d2 @ b_orth).T @ (d2 @ b_orth)
+            r0 = 0.5 * (r0 + r0.T)
+            _, vec_r = np.linalg.eigh(r0)
+            m_perp = m_orth @ vec_r
+            b_perp = s_raw @ m_perp
+            for j in range(n_sh):
+                col = b_perp[:, j]
+                slope = float(col[-1] - col[0])
+                if abs(slope) > 1e-12:
+                    if slope < 0.0:
+                        m_perp[:, j] = -m_perp[:, j]
+                        b_perp[:, j] = -col
+                else:
+                    idx_m = int(np.argmax(np.abs(col)))
+                    if col[idx_m] < 0.0:
+                        m_perp[:, j] = -m_perp[:, j]
+                        b_perp[:, j] = -col
+
+            r_mat = (d2 @ b_perp).T @ (d2 @ b_perp)
+            r_mat = 0.5 * (r_mat + r_mat.T)
+            mean_rough = max(float(np.trace(r_mat)) / float(n_sh), 1e-12)
+            p_shape = (1.0 / (self.shape_prior_sd ** 2)) * (
+                np.eye(n_sh, dtype=np.float64) + self.shape_smooth_weight * (r_mat / mean_rough)
+            )
+            p_shape = 0.5 * (p_shape + p_shape.T)
+
+            p_rate = np.zeros((k_knots, k_knots), dtype=np.float64)
+            p_rate[0, 0] = 1.0 / (self.norm_prior_sd ** 2)
+            p_rate[1:, 1:] = p_shape
+            c_rate = spd_inverse(p_rate)
+            c_rate = 0.5 * (c_rate + c_rate.T)
+
+            self._m_perp = m_perp
+            self.roughness_matrix = r_mat
+            self.prior_precision = p_rate
+            self.prior_cov = c_rate
+
+    def coerce_theta(self, theta: Optional[np.ndarray]) -> np.ndarray:
+        if theta is None:
+            return np.zeros(self.n_knots, dtype=np.float64)
+        th = np.asarray(theta, dtype=np.float64).reshape(-1).copy()
+        if th.shape != (self.n_knots,):
+            raise ValueError(f"theta_rate_c12 must have shape ({self.n_knots},), got {th.shape}")
+        if self.lock_norm_offset and self.n_knots >= 1:
+            th[0] = 0.0
+        return th
+
+    def eval_basis(self, e_gev: np.ndarray) -> np.ndarray:
+        """Evaluate ``B_{C12}(E)`` of shape ``(B, K_c12)`` on any positive energy grid."""
+        e = np.asarray(e_gev, dtype=np.float64).reshape(-1)
+        if e.size == 0 or np.any(e <= 0.0):
+            raise ValueError("e_gev must be a non-empty array of positive energies")
+        if self.n_knots == 0:
+            return np.zeros((e.size, 0), dtype=np.float64)
+        if self.n_knots == 1:
+            b = np.ones((e.size, 1), dtype=np.float64)
+            if self.lock_norm_offset:
+                b[:, 0] = 0.0
+            return b
+        u = np.clip((np.log(e) - self.log_e_lo) / self.log_e_span, 0.0, 1.0)
+        s_u = _eval_clamped_bspline_basis(u, n_basis=self.n_knots, degree=self._degree)
+        b_perp = s_u @ self._m_perp
+        b_full = np.column_stack([np.ones(e.size, dtype=np.float64), b_perp])
+        if self.lock_norm_offset:
+            b_full[:, 0] = 0.0
+        return b_full
+
+    def eval_delta_and_basis(
+        self, e_gev: np.ndarray, theta: Optional[np.ndarray] = None
+    ) -> Tuple[np.ndarray, np.ndarray]:
+        """Return ``(delta_c12 [B], basis_c12 [B, K_c12])`` satisfying ``delta == basis @ theta``."""
+        th = self.coerce_theta(theta)
+        b_mat = self.eval_basis(e_gev)
+        if self.n_knots == 0:
+            return np.zeros(b_mat.shape[0], dtype=np.float64), b_mat
+        return b_mat @ th, b_mat
+
+    def prior_penalty_and_grad(
+        self, theta: Optional[np.ndarray] = None
+    ) -> Tuple[float, np.ndarray, np.ndarray]:
+        """Return ``(0.5 * th^T P th, P @ th, P)`` for Gaussian prior regularization."""
+        th = self.coerce_theta(theta)
+        if self.n_knots == 0:
+            return 0.0, np.zeros(0, dtype=np.float64), np.zeros((0, 0), dtype=np.float64)
+        grad = self.prior_precision @ th
+        if self.lock_norm_offset and self.n_knots >= 1:
+            grad[0] = 0.0
+        return 0.5 * float(th @ grad), grad, self.prior_precision.copy()
+    def eval_basis_torch(self, e_gev: np.ndarray, device: "Any") -> "Any":
+        """Return device-cached float64 basis tensor ``(B, K)`` for a fixed energy grid ``e_gev``."""
+        import torch
+
+        cache = getattr(self, "_torch_basis_cache", None)
+        if cache is None:
+            cache = {}
+            self._torch_basis_cache = cache
+        e_arr = np.asarray(e_gev, dtype=np.float64).reshape(-1)
+        key = (str(device), e_arr.shape[0], float(e_arr[0]) if e_arr.size else 0.0, float(e_arr[-1]) if e_arr.size else 0.0)
+        cached = cache.get(key)
+        if cached is not None and np.array_equal(cached[0], e_arr):
+            return cached[1]
+        b_np = self.eval_basis(e_arr)
+        b_t = torch.as_tensor(b_np, dtype=torch.float64, device=device)
+        cache[key] = (e_arr.copy(), b_t)
+        return b_t
+
+
+
+@dataclass(frozen=True)
+class BNBFluxSpectrum:
+    """Binned MicroBooNE BNB nu_mu flux spectrum (from arXiv:2402.19216 numu_flux.txt)."""
+
+    e_lo: np.ndarray       # (B,) GeV
+    e_hi: np.ndarray       # (B,) GeV
+    flux_bin: np.ndarray   # (B,) integrated flux per bin (nu / cm^2 / ref POT)
+    flux_density: np.ndarray  # (B,) flux_bin / (e_hi - e_lo), normalized so integral dE = 1
+
+    @classmethod
+    def from_txt(cls, path: str | Path) -> "BNBFluxSpectrum":
+        e_lo_list: List[float] = []
+        e_hi_list: List[float] = []
+        flux_list: List[float] = []
+        with open(path, "r", encoding="utf-8") as fp:
+            for line in fp:
+                s = line.strip()
+                if not s or s.startswith("E_lo") or s.lower() == "end":
+                    continue
+                parts = s.split()
+                if len(parts) < 3:
+                    continue
+                e_lo_list.append(float(parts[0]))
+                e_hi_list.append(float(parts[1]))
+                flux_list.append(float(parts[2]))
+        e_lo = np.asarray(e_lo_list, dtype=np.float64)
+        e_hi = np.asarray(e_hi_list, dtype=np.float64)
+        flux_bin = np.asarray(flux_list, dtype=np.float64)
+        widths = e_hi - e_lo
+        if np.any(widths <= 0.0):
+            raise ValueError("Flux bin widths must be strictly positive")
+        total = float(np.sum(flux_bin))
+        if total <= 0.0:
+            raise ValueError("Flux integral must be positive")
+        density = (flux_bin / widths) / total
+        return cls(e_lo=e_lo, e_hi=e_hi, flux_bin=flux_bin, flux_density=density)
+
+    def density_at(self, e_nu_gev: np.ndarray) -> np.ndarray:
+        """Evaluate normalized BNB flux density dPhi/dE at incoming neutrino energies (GeV)."""
+        e = np.asarray(e_nu_gev, dtype=np.float64)
+        idx = np.searchsorted(self.e_hi, e, side="right")
+        valid = (idx < self.e_lo.size) & (e >= self.e_lo[0]) & (e < self.e_hi[-1])
+        out = np.zeros_like(e, dtype=np.float64)
+        if np.any(valid):
+            v_idx = idx[valid]
+            # Guard exact left-edge alignment for non-contiguous bins
+            in_bin = (e[valid] >= self.e_lo[v_idx]) & (e[valid] < self.e_hi[v_idx])
+            vals = np.where(in_bin, self.flux_density[v_idx], 0.0)
+            out[valid] = vals
+        return out
+
+    def event_weights(
+        self,
+        e_nu_gev: np.ndarray,
+        *,
+        source_mode: str = "flat_sigma_weighted",
+        base_weights: Optional[np.ndarray] = None,
+        e_lo_cut: float = 0.2,
+        e_hi_cut: float = 9.0,
+    ) -> np.ndarray:
+        """Compute BNB flux-folding event weights for a sample of neutrino energies.
+
+        Parameters
+        ----------
+        source_mode :
+            - ``'flat_sigma_weighted'`` (default, e.g. G4 / ``m2_multichan`` free-s
+              events whose energy marginal is proportional to ``sigma_tot(E)`` under a
+              flat flux on ``[e_lo_cut, e_hi_cut)``): multiplies by ``flux_density(E)``.
+            - ``'flat_uniform'`` (events uniform in E carrying cross-section weights
+              ``base_weights``): multiplies ``base_weights * flux_density(E)``.
+            - ``'bnb_native'`` (events already generated under the BNB flux): returns
+              ``base_weights`` (or ones).
+        """
+        e = np.asarray(e_nu_gev, dtype=np.float64)
+        w0 = np.ones_like(e, dtype=np.float64) if base_weights is None else np.asarray(base_weights, dtype=np.float64)
+        mode = source_mode.strip().lower()
+        in_support = (e >= float(e_lo_cut)) & (e < float(e_hi_cut))
+        if mode == "bnb_native":
+            return np.where(in_support, w0, 0.0)
+        if mode in ("flat_sigma_weighted", "flat_uniform"):
+            phi = self.density_at(e)
+            return np.where(in_support, w0 * phi, 0.0)
+        raise ValueError(f"Unknown source_mode={source_mode!r}")
+
+
+
+@dataclass(frozen=True)
+class ExternalFluxSpectrum:
+    """Binned neutrino flux restricted to ``[e_min_support, e_max_support)`` with full-flux audit."""
+
+    name: str
+    beamline: str
+    e_lo_full: np.ndarray
+    e_hi_full: np.ndarray
+    phi_bin_full: np.ndarray
+    phi_total_full: float
+    e_min_support: float
+    e_max_support: float
+    e_lo: np.ndarray
+    e_hi: np.ndarray
+    e_mid: np.ndarray
+    de: np.ndarray
+    phi_bin: np.ndarray
+    phi_over_phi_tot: np.ndarray
+    phi_over_phi_support: np.ndarray
+    phi_frac_lt_support: float
+    phi_frac_in_support: float
+    phi_frac_ge_support: float
+    phi_frac_90_100: float
+    mean_e_full_gev: float
+    mean_e_support_gev: float
+    source_file: str
+
+    @classmethod
+    def from_binned_flux(
+        cls,
+        *,
+        name: str,
+        beamline: str,
+        e_lo_full: np.ndarray,
+        e_hi_full: np.ndarray,
+        phi_bin_full: np.ndarray,
+        e_min_support: float = MODEL_E_MIN_GEV,
+        e_max_support: float = MODEL_E_MAX_GEV,
+        subdivide_gev: Optional[float] = None,
+        source_file: str = "",
+    ) -> "ExternalFluxSpectrum":
+        lo_f = np.asarray(e_lo_full, dtype=np.float64).reshape(-1)
+        hi_f = np.asarray(e_hi_full, dtype=np.float64).reshape(-1)
+        phi_f = np.asarray(phi_bin_full, dtype=np.float64).reshape(-1)
+        if not (lo_f.size == hi_f.size == phi_f.size and lo_f.size > 0):
+            raise ValueError("Flux arrays must be non-empty and equal length")
+        w_f = hi_f - lo_f
+        if np.any(w_f <= 0.0):
+            raise ValueError("Flux bin widths must be strictly positive")
+        if np.any(phi_f < 0.0):
+            raise ValueError("Flux bin contents must be non-negative")
+        phi_tot = float(np.sum(phi_f))
+        if phi_tot <= 0.0:
+            raise ValueError("Total integrated flux must be strictly positive")
+
+        emin = float(e_min_support)
+        emax = float(e_max_support)
+        if not (0.0 <= emin < emax):
+            raise ValueError(f"Invalid support [{emin}, {emax})")
+
+        # Exact piecewise-constant overlap fractions for truncation audit
+        ov_lt = np.maximum(0.0, np.minimum(hi_f, emin) - np.maximum(lo_f, 0.0)) / w_f
+        ov_in = np.maximum(0.0, np.minimum(hi_f, emax) - np.maximum(lo_f, emin)) / w_f
+        ov_ge = np.maximum(0.0, hi_f - np.maximum(lo_f, emax)) / w_f
+        ov_90_100 = np.maximum(0.0, np.minimum(hi_f, 10.0) - np.maximum(lo_f, 9.0)) / w_f
+
+        frac_lt = float(np.sum(phi_f * ov_lt) / phi_tot)
+        frac_in = float(np.sum(phi_f * ov_in) / phi_tot)
+        frac_ge = float(np.sum(phi_f * ov_ge) / phi_tot)
+        frac_90_100 = float(np.sum(phi_f * ov_90_100) / phi_tot)
+
+        mid_f = 0.5 * (lo_f + hi_f)
+        mean_e_full = float(np.sum(phi_f * mid_f) / phi_tot)
+
+        # Build exact clipped bins strictly inside [emin, emax) with optional smooth sub-binning
+        lo_s_list: List[float] = []
+        hi_s_list: List[float] = []
+        phi_s_list: List[float] = []
+        for a, b, val in zip(lo_f, hi_f, phi_f):
+            ca = max(float(a), emin)
+            cb = min(float(b), emax)
+            if cb <= ca + 1e-12 or val <= 0.0:
+                continue
+            density = float(val) / float(b - a)
+            if subdivide_gev is not None and subdivide_gev > 0.0 and (cb - ca) > float(subdivide_gev) * 1.05:
+                n_sub = max(int(round((cb - ca) / float(subdivide_gev))), 1)
+                sub_edges = np.linspace(ca, cb, n_sub + 1, dtype=np.float64)
+                for sa, sb in zip(sub_edges[:-1], sub_edges[1:]):
+                    lo_s_list.append(float(sa))
+                    hi_s_list.append(float(sb))
+                    phi_s_list.append(density * float(sb - sa))
+            else:
+                lo_s_list.append(ca)
+                hi_s_list.append(cb)
+                phi_s_list.append(density * (cb - ca))
+
+        lo_s = np.asarray(lo_s_list, dtype=np.float64)
+        hi_s = np.asarray(hi_s_list, dtype=np.float64)
+        phi_s = np.asarray(phi_s_list, dtype=np.float64)
+        if lo_s.size == 0 or float(np.sum(phi_s)) <= 0.0:
+            raise ValueError(f"Zero flux inside support [{emin}, {emax}) GeV for {name!r}")
+        mid_s = 0.5 * (lo_s + hi_s)
+        de_s = hi_s - lo_s
+        phi_sup_sum = float(np.sum(phi_s))
+        mean_e_sup = float(np.sum(phi_s * mid_s) / phi_sup_sum)
+
+        return cls(
+            name=name,
+            beamline=beamline,
+            e_lo_full=lo_f,
+            e_hi_full=hi_f,
+            phi_bin_full=phi_f,
+            phi_total_full=phi_tot,
+            e_min_support=emin,
+            e_max_support=emax,
+            e_lo=lo_s,
+            e_hi=hi_s,
+            e_mid=mid_s,
+            de=de_s,
+            phi_bin=phi_s,
+            phi_over_phi_tot=phi_s / phi_tot,
+            phi_over_phi_support=phi_s / phi_sup_sum,
+            phi_frac_lt_support=frac_lt,
+            phi_frac_in_support=frac_in,
+            phi_frac_ge_support=frac_ge,
+            phi_frac_90_100=frac_90_100,
+            mean_e_full_gev=mean_e_full,
+            mean_e_support_gev=mean_e_sup,
+            source_file=str(source_file),
+        )
+
+    @classmethod
+    def load_t2k_2016(
+        cls,
+        data_dir: str | Path,
+        *,
+        e_min_support: float = MODEL_E_MIN_GEV,
+        e_max_support: float = MODEL_E_MAX_GEV,
+    ) -> "ExternalFluxSpectrum":
+        """Load official T2K 2016 ND280 +250kA FHC numu flux (``enu_nd280_numu``).
+
+        Raw TH1D stores flux density per 50 MeV (``/cm^2/1e21POT/50MeV``), so each bin's
+        integrated flux is ``val * (dE_GeV / 0.05)`` (identical to ``val`` on 0..10 GeV where
+        ``dE = 0.05`` GeV, and ``20 * val`` on 10..30 GeV where ``dE = 1.0`` GeV).
+        """
+        root_path = Path(data_dir) / "t2kflux_2016_plus250kA.root"
+        txt_path = Path(data_dir) / "t2kflux_2016_nd280_plus250kA.txt"
+        vals_per_50mev = None
+        edges = None
+        src_used = str(root_path)
+        if root_path.exists():
+            try:
+                import uproot  # optional [root] extra
+
+                with uproot.open(root_path) as f:
+                    h = f["enu_nd280_numu"]
+                    vals_per_50mev = np.asarray(h.values(flow=False), dtype=np.float64)
+                    edges = np.asarray(h.axis().edges(flow=False), dtype=np.float64)
+            except ImportError:
+                if not txt_path.exists():
+                    raise
+        if vals_per_50mev is None:
+            if not txt_path.exists():
+                raise FileNotFoundError(f"T2K 2016 flux file not found: {root_path} (nor {txt_path})")
+            src_used = str(txt_path)
+            lo_l, hi_l, v_l = [], [], []
+            for line in txt_path.read_text(encoding="utf-8").splitlines():
+                m = re.match(r"^\s*\d+\s+([0-9.]+)-\s*([0-9.]+)\s+([0-9.eE+-]+)", line)
+                if m:
+                    lo_l.append(float(m.group(1)))
+                    hi_l.append(float(m.group(2)))
+                    v_l.append(float(m.group(3)))
+            if not lo_l:
+                raise ValueError(f"Failed to parse T2K flux table: {txt_path}")
+            edges = np.array(lo_l + [hi_l[-1]], dtype=np.float64)
+            vals_per_50mev = np.asarray(v_l, dtype=np.float64)
+        e_lo_f = edges[:-1]
+        e_hi_f = edges[1:]
+        phi_bin_f = vals_per_50mev * ((e_hi_f - e_lo_f) / 0.05)
+        return cls.from_binned_flux(
+            name="t2k_nd280_2016_fhc_numu",
+            beamline="t2k_nd280_fhc",
+            e_lo_full=e_lo_f,
+            e_hi_full=e_hi_f,
+            phi_bin_full=phi_bin_f,
+            e_min_support=e_min_support,
+            e_max_support=e_max_support,
+            subdivide_gev=None,
+            source_file=src_used,
+        )
+
+    @classmethod
+    def load_minerva_le_2016(
+        cls,
+        data_dir: str | Path,
+        *,
+        e_min_support: float = MODEL_E_MIN_GEV,
+        e_max_support: float = MODEL_E_MAX_GEV,
+        subdivide_gev: Optional[float] = 0.1,
+    ) -> "ExternalFluxSpectrum":
+        """Load official MINERvA LE FHC NuMI numu flux (PRD 94, 092005, ``numuFHC_PRD94_092005.txt``).
+
+        First row stores flux in ``nu_mu / m^2 / POT`` across 200 uniform 0.5-GeV bins on
+        ``[0, 100] GeV``; converts to ``/cm^2/POT`` via ``1e-4`` and subdivides inside
+        ``[0.2, 9.0) GeV`` (default ``0.1 GeV``) preserving exact bin integrals.
+        """
+        txt_path = Path(data_dir) / "numuFHC_PRD94_092005.txt"
+        if not txt_path.exists():
+            raise FileNotFoundError(f"MINERvA LE flux file not found: {txt_path}")
+        first_line = ""
+        with txt_path.open("r", encoding="utf-8") as fp:
+            for line in fp:
+                if line.strip():
+                    first_line = line
+                    break
+        phi_m2 = np.fromstring(first_line, sep=" ", dtype=np.float64)
+        if phi_m2.size != 200:
+            raise ValueError(f"Expected 200 0.5-GeV bins in {txt_path}, got {phi_m2.size}")
+        edges = np.linspace(0.0, 100.0, phi_m2.size + 1, dtype=np.float64)
+        phi_cm2 = phi_m2 * 1.0e-4
+        return cls.from_binned_flux(
+            name="minerva_le_2016_fhc_numu",
+            beamline="numi_le_fhc",
+            e_lo_full=edges[:-1],
+            e_hi_full=edges[1:],
+            phi_bin_full=phi_cm2,
+            e_min_support=e_min_support,
+            e_max_support=e_max_support,
+            subdivide_gev=subdivide_gev,
+            source_file=str(txt_path),
+        )
+
+    def to_truncation_dict(self) -> Dict[str, Any]:
+        return {
+            "name": self.name,
+            "beamline": self.beamline,
+            "e_min_support_GeV": float(self.e_min_support),
+            "e_max_support_GeV": float(self.e_max_support),
+            "n_bins_full": int(self.phi_bin_full.size),
+            "n_bins_support": int(self.phi_bin.size),
+            "phi_total_full": float(self.phi_total_full),
+            "phi_frac_lt_support": float(self.phi_frac_lt_support),
+            "phi_frac_in_support": float(self.phi_frac_in_support),
+            "phi_frac_ge_support": float(self.phi_frac_ge_support),
+            "phi_frac_90_100": float(self.phi_frac_90_100),
+            "mean_e_full_GeV": float(self.mean_e_full_gev),
+            "mean_e_support_GeV": float(self.mean_e_support_gev),
+            "source_file": self.source_file,
+        }
+
+
+def clip_bnb_flux_support(
+    flux_bnb: Any,
+    *,
+    e_lo: float = MODEL_E_MIN_GEV,
+    e_hi: float = MODEL_E_MAX_GEV,
+    allow_high_e_beyond_9_gev: bool = False,
+) -> Dict[str, np.ndarray]:
+    """Slice a ``BNBFluxSpectrum`` onto ``[e_lo, e_hi)`` matching ``extract_m2_world_rates.load_bnb_flux_grids``.
+
+    - For legacy ``(0.20, 9.0)``: yields exact ``176`` total bins (``138`` positive-flux bins),
+      bit-for-bit identical to ``(e_lo >= 0.2 - 1e-12) & (e_hi <= 9.0 + 1e-12)``.
+    - For Stream A ``(0.11, 9.0)``: yields exact ``178`` total bins (``140`` positive-flux bins),
+      clipping the ``[0.10, 0.15)`` left edge to ``0.11`` GeV and scaling the bin integral by
+      exact piecewise-constant overlap ``de_clipped * flux_density``.
+    - Strict ``e_hi <= 9.0`` GeV exclusion is enforced unless ``allow_high_e_beyond_9_gev=True`` is explicitly set.
+    """
+    emin = float(e_lo)
+    emax = float(e_hi)
+    if not (math.isfinite(emin) and math.isfinite(emax)) or emin <= 0.0 or emin >= emax:
+        raise ValueError(f"Invalid BNB energy support: ({e_lo}, {e_hi})")
+    if not allow_high_e_beyond_9_gev and emax > MODEL_E_MAX_GEV + 1e-12:
+        raise ValueError(
+            f"BNB upper energy bound e_hi={emax} GeV violates strict 9-10 GeV exclusion (max {MODEL_E_MAX_GEV} GeV)"
+        )
+    lo_raw = np.asarray(flux_bnb.e_lo, dtype=np.float64)
+    hi_raw = np.asarray(flux_bnb.e_hi, dtype=np.float64)
+    fbin_raw = np.asarray(flux_bnb.flux_bin, dtype=np.float64)
+    fdens_raw = np.asarray(flux_bnb.flux_density, dtype=np.float64)
+
+    m_sup = (hi_raw > emin + 1e-12) & (lo_raw < emax - 1e-12)
+    e_lo_all = np.maximum(lo_raw[m_sup], emin)
+    e_hi_all = np.minimum(hi_raw[m_sup], emax)
+    de_all = e_hi_all - e_lo_all
+    e_mid_all = 0.5 * (e_lo_all + e_hi_all)
+    pos_mask_all = fbin_raw[m_sup] > 0.0
+    phi_de_all = fdens_raw[m_sup] * de_all
+
+    return {
+        "e_lo_all": e_lo_all,
+        "e_hi_all": e_hi_all,
+        "e_mid_all": e_mid_all,
+        "de_all": de_all,
+        "pos_mask_all": pos_mask_all,
+        "e_lo_pos": e_lo_all[pos_mask_all],
+        "e_hi_pos": e_hi_all[pos_mask_all],
+        "e_mid_pos": e_mid_all[pos_mask_all],
+        "de_pos": de_all[pos_mask_all],
+        "phi_de_pos": phi_de_all[pos_mask_all],
+        "log_phi_de_pos": np.log(np.maximum(phi_de_all[pos_mask_all], 1e-300)),
+    }
+
+
+def interpolate_ar40_spline_delta_to_grid(
+    rate_model: BLogSplineRateModel,
+    theta_rate: np.ndarray,
+    target_e_gev: np.ndarray,
+) -> Tuple[np.ndarray, np.ndarray]:
+    """Evaluate MicroBooNE's ``BLogSplineRateModel`` shift ``delta_rate_Ar40(E; theta_rate)`` on any energy grid.
+
+    Interpolates each orthogonal log-E basis column linearly in ``log(E)`` over ``rate_model.e_grid_gev``
+    and clamps smoothly at the BNB boundary endpoints so high-E MINERvA bins suffer zero polynomial blowup.
+
+    Returns ``(delta_rate_target [B_tgt], basis_target [B_tgt, K])`` satisfying
+    ``delta_rate_target == basis_target @ theta_rate`` identically.
+    """
+    e_tgt = np.asarray(target_e_gev, dtype=np.float64).reshape(-1)
+    if e_tgt.size == 0 or np.any(e_tgt <= 0.0):
+        raise ValueError("target_e_gev must be a non-empty array of positive energies")
+    th = rate_model.project_theta_rate(theta_rate)
+    k = int(rate_model.n_knots)
+    if k == 0:
+        return np.zeros(e_tgt.size, dtype=np.float64), np.zeros((e_tgt.size, 0), dtype=np.float64)
+
+    log_e_src = np.log(np.asarray(rate_model.e_grid_gev, dtype=np.float64))
+    log_e_tgt = np.log(e_tgt)
+    order = np.argsort(log_e_src)
+    x_src = log_e_src[order]
+    b_src = np.asarray(rate_model.basis_matrix, dtype=np.float64)[order, :]
+
+    b_tgt = np.empty((e_tgt.size, k), dtype=np.float64)
+    for j in range(k):
+        b_tgt[:, j] = np.interp(log_e_tgt, x_src, b_src[:, j])
+    if rate_model.lock_norm_offset and k >= 1:
+        b_tgt[:, 0] = 0.0
+    delta_tgt = b_tgt @ th
+    return delta_tgt, b_tgt
+
+
+
+# Experiment-agnostic v0.1 canonical aliases (preserving backward-compatible names)
+LogSplineRateModel = BLogSplineRateModel
+C12LogSplineRateShift = LogSplineRateShift
+BinnedFluxSpectrum = ExternalFluxSpectrum
+SharedBeamlineFluxBasis = BNBSharedFluxBasis
+clip_flux_support = clip_bnb_flux_support
+interpolate_spline_delta_to_grid = interpolate_ar40_spline_delta_to_grid
+eval_rate_and_probs_torch = eval_bnb_rate_and_probs_torch
+
+__all__ = [
+    "AR40_MASS_GEV_DEFAULT",
+    "MODEL_E_MAX_GEV",
+    "MODEL_E_MIN_GEV",
+    "BLogSplineRateModel",
+    "BNBFluxSpectrum",
+    "BNBSharedFluxBasis",
+    "BinnedFluxSpectrum",
+    "C12LogSplineRateShift",
+    "ExternalFluxSpectrum",
+    "LogSplineRateModel",
+    "LogSplineRateShift",
+    "SharedBeamlineFluxBasis",
+    "_build_equilibrated_whitener",
+    "_cap_flux_jacobian_in_whitened_space",
+    "_eval_clamped_bspline_basis",
+    "_second_diff_matrix",
+    "_shifted_legendre_log_energy_basis",
+    "clip_bnb_flux_support",
+    "clip_flux_support",
+    "compute_same_beamline_transfer_cov",
+    "eval_bnb_rate_and_probs_torch",
+    "eval_rate_and_probs_torch",
+    "interpolate_ar40_spline_delta_to_grid",
+    "interpolate_spline_delta_to_grid",
+]

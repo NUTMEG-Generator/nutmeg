@@ -177,6 +177,7 @@ class InputSampleSpec:
     target_label: str | None = None
     allow_legacy_h5: bool = True
     event_weight_dataset: str | None = None
+    verify_hash: bool = False
 
 
 @dataclass(frozen=True)

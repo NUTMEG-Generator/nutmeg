@@ -10,12 +10,12 @@ Given an incoming channel $(p_{\mathrm{proj}}, A, Z)$, incoming invariant mass-s
 
 1. **Composition & Rate Model $C$ (`nutmeg.m2.composition`):**
    - Models the incoming-energy distribution $p(s \mid \text{channel}, z')$ with exact closed-form interval truncation (`s_log_interval_mass`) for per-world energy floors.
-   - Predicts the **absolute total cross section** $\log \sigma_{\mathrm{tot}}(E_\nu \mid \text{channel}, z')$ via the native log-spline **`RateHeadM2`** (with strict `has_abs_rate` masking so normalized/flux-weighted banks contribute zero rate gradient while training composition and kinematics normally).
-   - Samples the discrete final-state particle multiset and nuclear remnant $(A', Z')$ autoregressively while enforcing **exact electric charge ($Q$), baryon number ($B$), electron/muon lepton numbers ($L_e, L_\mu$), and kinematic mass-threshold feasibility** at every step via dynamic-programming completion masks (`open_remnant91` + GPU Triton fused reduction with portable CPU fallback).
+   - Predicts the **absolute total cross section** $\log \sigma_{\mathrm{tot}}(E_\nu \mid \text{channel}, z')$ via the native log-spline **`RateHeadM2`** (16 knots with `direct_log_sigma_over_e` on `[0.11, 50.0] GeV` in `NUTMEG-Generator/nutmeg-m2-50gev`, with strict `has_abs_rate` masking so normalized/flux-weighted banks contribute zero rate gradient while training composition and kinematics normally).
+   - Samples the discrete final-state particle multiset and nuclear remnant $(A', Z')$ autoregressively while enforcing **exact electric charge ($Q$), baryon number ($B$), electron/muon lepton numbers ($L_e, L_\mu$), and kinematic mass-threshold feasibility** at every step via dynamic-programming completion masks (GPU Triton fused reduction with portable CPU fallback).
    - Supports **unrestricted nuclear remnants** (any physically reachable $(A', Z')$ nucleus with AME2020 ground-state masses, as well as complete nuclear breakup and free-nucleon targets $p, n$). `build_unified_open_catalog` preserves the stock $E_\nu = 9.0\text{ GeV}$ $^{40}\mathrm{Ar}$ continuum lower bound on $A' \in [33, 40]$ stock nuclear residuals (`nutmeg_unified_open_catalog_v2`), maintaining exact train–inference remnant-floor parity across $[0.11, 50.0)\text{ GeV}$.
 
 2. **Exact-Closure Kinematics Model $K$ (`nutmeg.m2.kinematics`):**
-   - Takes the sampled particle multiset, channel context (`MultiKinematicsContext`), and $z'$ embedding, and generates exact four-momenta in the center-of-mass frame using a **recursive binary-recoil cascade (BRC) chart** (`K91 V2`) backed by a causal transformer (`k_backbone="base"`, ~21.5M parameters).
+   - Takes the sampled particle multiset, channel context (`MultiKinematicsContext`), and $z'$ embedding, and generates exact four-momenta in the center-of-mass frame using a **recursive binary-recoil cascade (BRC) chart** backed by a causal transformer (`k_backbone="base"`, ~21.5M parameters, `qmax=60.0 GeV/c`).
    - Canonical closure-slot placement assigns the nuclear remnant (or highest-mass dependent slot) to close total four-momentum analytically, guaranteeing:
      - exact on-shell particle masses,
      - exact lab-frame four-momentum conservation ($\max|\Delta P_{\mathrm{lab}}| \sim 10^{-14}\text{ GeV}$),
@@ -47,14 +47,14 @@ To keep high-energy and out-of-hull extrapolations physically well-behaved, NUTM
 
 ## 4. Training Speed Optimizations (`nutmeg.m2.fast`)
 
-The promoted `M2_FAST_TIER=exact` runtime suite (`configs/m2_train_fast_defaults.json`) provides ~2× lossless training speedup and ~27% peak VRAM reduction on NVIDIA A100/H100 GPUs via:
-- GPU-resident particle grid caches and fused completion support,
-- compiled causal SDPA $C$ and $K$ blocks with zero-sync batch preparation,
-- contiguous flat-gradient buffers (`FastFlatGrad`) overlapping NCCL all-reduce on $K$ with $C$ backward passes in multi-GPU DDP,
-- optional selective BF16 (`M2_FAST_TIER=bf16`) on the causal trunk while keeping all geometry, charts, losses, and EMA updates strictly in FP32/FP64.
+The packaged [`nutmeg/configs/m2_train_fast_defaults.json`](../nutmeg/configs/m2_train_fast_defaults.json) profile defines three runtime tiers:
+- **`M2_FAST_TIER=exact` (default):** ~2× lossless training speedup and ~27% peak VRAM reduction on NVIDIA A100/H100 GPUs via GPU-resident particle grid caches, compiled causal SDPA $C$ and $K$ blocks, and contiguous flat-gradient buffers overlapping NCCL all-reduce on $K$ with $C$ backward passes in multi-GPU DDP.
+- **`M2_FAST_TIER=bf16` (high-energy Leg-2 option):** Selective Tensor-Core BF16 on the $K$ causal transformer trunk (~2.09× speedup and ~36% peak VRAM reduction) while keeping all BRC geometry, charts, small density heads, losses, and EMA updates strictly in FP32/FP64.
+- **`M2_FAST_TIER=off`:** Uncompiled FP32/FP64 eager reference execution.
 
 Verify the active training optimization profile at any time with:
 
 ```bash
 nutmeg check-defaults m2-train --tier exact
+nutmeg check-defaults m2-train --tier bf16 --print-env
 ```

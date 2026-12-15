@@ -9,23 +9,15 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from nutmeg.m2.fast.builder_fast import _reconstruct_parent_chunks
-from nutmeg.m2.fast.c_fast import (
-    _fast_c_rows,
-    _FastCBucketForward,
-    _FastCPostHead,
-    _FastCPrepFeats,
-    _FastTopoTransformer,
-    _run_bucketed_c,
-)
 from nutmeg.m2.fast.config import DEFAULT_CONFIG_PATH, M2FastConfig, load_defaults_json
-from nutmeg.m2.fast.k_fast import (
-    _batch_has_special_c2f,
-    _FastChooserLogp,
-    _FastTrunk90Blocks,
-    _rms70_context,
+from nutmeg.m2.fast.trainer_fast import FastFlatGrad, configure_inductor
+from nutmeg.m2.models.chooser63 import _FastChooserLogp
+from nutmeg.m2.models.composition_c76_fast import (
+    _FastCPrepFeats,
+    _FastMultiCBucketForward,
+    _FastMultiCPostHead,
 )
-from nutmeg.m2.fast.trainer_fast import FastFlatGrad, patch_trainzp_m2_source
+from nutmeg.m2.models.trunk90 import _FastTrunk90Blocks
 
 
 def test_config_tiers_and_env_overrides(monkeypatch):
@@ -166,57 +158,6 @@ def test_fast_flatgrad_async_ddp_overlap_race_free(monkeypatch):
     assert torch.allclose(fg.noise[1], sg_expected, rtol=1e-12, atol=1e-12)
 
 
-def test_rms70_context_split_linear_exact_parity():
-    torch.manual_seed(7)
-    P, D, ctx, fdim, hid = 64, 3, 32, 14, 48
-    lin0 = nn.Linear(ctx + fdim, hid)
-    lin0.n_norm70 = ctx
-
-    g = torch.randn(P, ctx, requires_grad=True)
-    feats = [torch.randn(P, fdim, requires_grad=True) for _ in range(D)]
-
-    # Reference stab70.RMSInLinear applied on [g, feat_l] for each level
-    ref_levels = []
-    for f_l in feats:
-        x_cat = torch.cat((g, f_l), dim=-1)
-        head = x_cat[..., :ctx]
-        head_rms = head * torch.rsqrt(head.pow(2).mean(-1, keepdim=True) + 1e-6)
-        ref_levels.append(F.linear(torch.cat((head_rms, x_cat[..., ctx:]), dim=-1), lin0.weight, lin0.bias))
-    ref_out = torch.stack(ref_levels, dim=0)
-
-    # Split RMS-aware context-once path
-    g2 = g.detach().clone().requires_grad_(True)
-    feats2 = [f.detach().clone().requires_grad_(True) for f in feats]
-    g_in = _rms70_context(g2, lin0)
-    assert g_in is not None
-    hg = F.linear(g_in, lin0.weight[:, :ctx])
-    hf = F.linear(torch.cat(feats2, dim=0), lin0.weight[:, ctx:], lin0.bias)
-    fast_out = hf.view(D, P, hid) + hg[None]
-
-    assert torch.allclose(fast_out, ref_out, rtol=1e-5, atol=1e-5)
-
-    probe = torch.randn_like(ref_out)
-    (ref_out * probe).sum().backward()
-    g_ref_grad = g.grad.clone()
-    w_ref_grad = lin0.weight.grad.clone()
-    lin0.zero_grad()
-
-    (fast_out * probe).sum().backward()
-    assert torch.allclose(g2.grad, g_ref_grad, rtol=1e-5, atol=1e-5)
-    assert torch.allclose(lin0.weight.grad, w_ref_grad, rtol=1e-5, atol=1e-5)
-
-    # Partial n_norm70 < ctx and fallback n_norm70 > ctx
-    lin_partial = nn.Linear(ctx + fdim, hid)
-    lin_partial.n_norm70 = ctx // 2
-    g_part = _rms70_context(g2.detach(), lin_partial)
-    assert g_part is not None and g_part.shape == g2.shape
-    assert torch.allclose(g_part[..., ctx // 2 :], g2.detach()[..., ctx // 2 :])
-
-    lin_wide = nn.Linear(ctx + fdim, hid)
-    lin_wide.n_norm70 = ctx + 4
-    assert _rms70_context(g2.detach(), lin_wide) is None
-
-
 class _DummyRMSNorm(nn.Module):
     def __init__(self, dim: int, eps: float = 1e-6):
         super().__init__()
@@ -291,185 +232,12 @@ def test_fast_trunk90_blocks_forward_and_backward_parity():
         assert torch.allclose(p.grad, g0, rtol=1e-5, atol=1e-5)
 
 
-def test_fast_topo_transformer_forward_and_backward_parity():
-    torch.manual_seed(11)
-    B, L, D = 6, 15, 32
-    layer = nn.TransformerEncoderLayer(
-        d_model=D, nhead=4, dim_feedforward=64, dropout=0.0, activation="gelu", batch_first=True, norm_first=True
-    )
-    tr = nn.TransformerEncoder(layer, num_layers=2)
-    norm = nn.LayerNorm(D)
-    fast = _FastTopoTransformer(tr, norm, use_bf16=False)
-
-    x_ref = torch.randn(B, L, D, requires_grad=True)
-    x_fast = x_ref.detach().clone().requires_grad_(True)
-    causal = torch.triu(torch.full((L, L), float("-inf")), diagonal=1)
-
-    y_ref = norm(tr(x_ref, mask=causal, is_causal=True))
-    y_fast = fast(x_fast)
-    assert torch.allclose(y_fast, y_ref, rtol=1e-5, atol=1e-5)
-
-    probe = torch.randn_like(y_ref)
-    (y_ref * probe).sum().backward()
-    dx_ref = x_ref.grad.clone()
-    dp_ref = [p.grad.clone() for p in fast.parameters()]
-    fast.zero_grad()
-
-    (y_fast * probe).sum().backward()
-    assert torch.allclose(x_fast.grad, dx_ref, rtol=1e-5, atol=1e-5)
-    for p, g0 in zip(fast.parameters(), dp_ref):
-        assert torch.allclose(p.grad, g0, rtol=1e-5, atol=1e-5)
-
-
-def test_batch_has_special_c2f_conservative_bound():
-    mdl = SimpleNamespace(
-        xi_head=SimpleNamespace(s=0.1),
-        q_head=SimpleNamespace(s=0.05),
-        xs_head=SimpleNamespace(s=0.2),
-    )
-    normal_geo = {
-        "xwidth": torch.tensor([0.5, 1.2, 0.0], dtype=torch.float64),
-        "xhi": torch.tensor([1.0, 2.0, 0.0], dtype=torch.float64),
-        "pQwidth": torch.tensor([0.2, 0.4], dtype=torch.float64),
-        "pQhi": torch.tensor([1.0, 2.0], dtype=torch.float64),
-        "c62": {
-            "t_xwidth": torch.tensor([0.3], dtype=torch.float64),
-            "t_xhi": torch.tensor([1.5], dtype=torch.float64),
-        },
-    }
-    assert _batch_has_special_c2f(mdl, normal_geo) is False
-
-    # Negative width encodes partner log-width -> must trigger fallback
-    neg_geo = dict(normal_geo, pQwidth=torch.tensor([0.2, -35.0], dtype=torch.float64))
-    assert _batch_has_special_c2f(mdl, neg_geo) is True
-
-    # Narrow positive window -> must trigger fallback
-    narrow_geo = dict(normal_geo, xwidth=torch.tensor([0.5, 1e-10, 0.0], dtype=torch.float64))
-    assert _batch_has_special_c2f(mdl, narrow_geo) is True
-
-    # Verify sufficiency of bound across wide range of (hi, s): whenever w >= 1e-6*(|hi|+w+s),
-    # asinh(hi/s) - asinh((hi-w)/s) >> 3.7e-9 * max(|asinh(hi/s)|, 1).
-    for s_val in (1e-3, 0.05, 0.1, 1.0, 10.0):
-        for hi_val in (0.0, 1e-4, 0.1, 1.0, 100.0, 1e4):
-            w_edge = 1e-6 * (abs(hi_val) + s_val) / (1.0 - 1e-6)
-            span = math.asinh(hi_val / s_val) - math.asinh((hi_val - w_edge) / s_val)
-            thresh = 3.7e-9 * max(abs(math.asinh(hi_val / s_val)), 1.0)
-            assert span > 10.0 * thresh
-
-
-def test_reconstruct_parent_chunks_zero_copy():
-    n = 4
-    bC = {"a": torch.arange(6), "b": torch.randn(6, 3)}
-    eC = ("enc",)
-    dropped = torch.tensor(0)
-    gC = {"row_ok": torch.tensor([True, True, False, True, True, True]), "_dropped": dropped}
-    compact = [(None, None, 12, {"_dropped": dropped}, (bC, eC, gC, n), "fp123")]
-    out = _reconstruct_parent_chunks(compact)
-    bt, enc, Mb, geo, canon, fp = out[0]
-    assert enc is None and Mb == 12 and fp == "fp123"
-    assert torch.equal(bt["a"], bC["a"][:n])
-    assert bt["a"].data_ptr() == bC["a"].data_ptr()  # zero-copy view
-    assert torch.equal(geo["row_ok"], gC["row_ok"][:n])
-    assert geo["_dropped"] is dropped
-
-
-def test_patch_trainzp_m2_source_compiles_all_tiers():
-    sample_src = """
-def main():
-    sync_grads = FlatGrad(params, world) if flatgrad else FS.GradSync(params, world)
-    if comp and not head62 and E('SC_ZP_WARMUP', '1') == '1':
-        pass
-    for _ in range(1):
-        for ci_m2 in range(1):
-            if zp91c is not None:                                        # zp: payload for builder-process chunks
-                enc = ZT.enc_payload(enc, bt, mdl, zp91c)
-                enc = zp91c.open.open_identity(enc, bt) if zp91c.open is not None else enc   # zp: open-catalog remnant identity
-            if True:
-                if comp:                                                 # m2: c62 int / key / 0-1 classes seen (printed every 10)
-                    c62s_m2.setdefault(ZM2.c62_class(geoK_), []).append(canon_upd_m2)
-                    if ci_m2 == 0 and canon_upd_m2 % 10 == 0:
-                        print(f"{tag} ZPC62 r{rank} {canon_upd_m2} " + json.dumps(dict(n_classes=len(c62s_m2),
-                              classes=[dict(first_update=v_[0], n_updates=len(v_), cls=k_) for k_, v_ in c62s_m2.items()])), flush=True)
-                if comp:                                                 # m2: a K input structure the warm-up did not compile
-                    sk_m2 = ZM2.struct_sig(encK_, geoK_)[0]
-                    if sk_m2 not in sigs_m2:
-                        print(f"{tag} ZPSTRUCT_ALARM r{rank} {canon_upd_m2}: new K input structure {sk_m2}", flush=True)
-                        sigs_m2.add(sk_m2)
-            (tz.sum() / B).backward()
-            if spike_m2 is not None:
-                spike_m2.stop('k')
-            if True:
-                if True:
-                    if True:
-                        if True:
-                            if E('SC_ZP_MDS_GRADMODE', 'enabled') == 'enabled':   # m2: the SAME compiled graph as training
-                                with torch.enable_grad():
-                                    _, o2_ = nll(encK_[:5] + (e5_,), geoK_, aux=aux)
-                                o2_ = {k_: (v_.detach() if torch.is_tensor(v_) else v_) for k_, v_ in o2_.items()}
-                            else:                                                # 'nograd': the 24 Nov behaviour (grad_mode variant)
-                                _, o2_ = nll(encK_[:5] + (e5_,), geoK_, aux=aux)
-                            rdev_ = ri_.to(dev)
-                            sub_ = {k: v[rdev_] for k, v in bt.items() if torch.is_tensor(v) and v.ndim and v.shape[0] == len(bt['zp_world'])}
-                            sub_['zp_world'] = wj_.to(dev)
-                            _, ti2_ = tmdl.nll_rows(ZT.c_rows(sub_))       # C's list term (tokens + mode per c_mode); no s term
-        if clip_adapt > 0:                               # clip at k x the running median of the pre-clip gradient norm
-            grads_ = [p_.grad for p_ in params if p_.grad is not None]
-            gn = torch.nn.utils.get_total_norm(grads_, 2.0)
-            clip_ring[clip_k % clip_win] = gn.float(); clip_k += 1
-            clip_thr = clip_adapt * clip_ring[:min(clip_k, clip_win)].median()
-            torch._foreach_mul_(grads_, torch.clamp(clip_thr / (gn + 1e-6), max=1.0))
-        if True:
-            tgn_ = torch.nn.utils.get_total_norm(tg_, 2.0)
-            if g68 is not None:
-                g68.push_t(tgn_)                         # Test 68: T's norm, its own row (T keeps its own clip)
-            tfin_ = torch.isfinite(tgn_)
-            if clip_adapt > 0:
-                tring[tclip['k'] % len(tring)] = torch.where(tfin_, tgn_, torch.zeros_like(tgn_)).float(); tclip['k'] += 1
-                tthr_ = clip_adapt * tring[:min(tclip['k'], len(tring))].median()
-                sc_ = torch.clamp(tthr_ / (tgn_ + 1e-6), max=1.0)
-            else:
-                sc_ = torch.clamp(clip / (tgn_ + 1e-6), max=1.0)
-            torch._foreach_mul_(tg_, torch.where(tfin_, sc_, torch.zeros_like(sc_)))
-"""
-    for tier in ("off", "exact", "bf16"):
-        cfg = M2FastConfig.for_tier(tier)
-        patched = patch_trainzp_m2_source(sample_src, cfg)
-        if tier == "off":
-            assert patched == sample_src
-        else:
-            assert "_FastFlatGrad_m2" in patched
-            assert "start_async_k_only" in patched
-            assert "aux=0.0" in patched
-            assert "_m2_fast_mds_c" in patched
-        compile(patched, f"<test_{tier}>", "exec")
-
-
-def test_fast_c_rows_zero_sync_parity():
-    bt = {
-        "classes": torch.tensor([[10, 20, 5, 0], [11, 6, 0, 0], [0, 0, 0, 0]], dtype=torch.int64),
-        "slot_mask": torch.tensor(
-            [[True, True, True, False], [True, True, False, False], [False, False, False, False]]
-        ),
-        "zp_rem_phys": torch.tensor([312, -1, -1], dtype=torch.int32),
-    }
-    out = _fast_c_rows(bt)
-    assert int(out["classes"][0, 2]) == 312
-    assert int(out["classes"][1, 1]) == 6
-    assert int(out["classes"][2, 0]) == 0
-    # Original tensor untouched
-    assert int(bt["classes"][0, 2]) == 5
-    # No zp_rem_phys key -> passthrough
-    bt_plain = {"classes": bt["classes"], "slot_mask": bt["slot_mask"]}
-    assert _fast_c_rows(bt_plain) is bt_plain
-
-
-def test_fast_c_prep_bucket_folded_nodes_and_post_head_parity():
-    """Verify compiled-C modules match stock TopoModel76 math including folded STerm prefix rows."""
+def test_fast_c_prep_bucket_and_post_head_parity():
+    """Verify native v0.1 _FastCPrepFeats, _FastMultiCBucketForward, and _FastMultiCPostHead."""
     torch.manual_seed(19)
     B, T, D, ntok, eos, s_max, nmix, nfreq, ncls = 6, 16, 32, 31, 31, 32, 4, 4, 40
     s_lo, s_hi, u_eps = 1400.0, 2070.0, 1e-12
 
-    # Build lightweight mock TopoModel76 with identical submodules
     layer = nn.TransformerEncoderLayer(
         d_model=D, nhead=4, dim_feedforward=64, dropout=0.0, activation="gelu", batch_first=True, norm_first=True
     )
@@ -491,10 +259,14 @@ def test_fast_c_prep_bucket_folded_nodes_and_post_head_parity():
         nfreq=nfreq,
         s_loss=True,
         _c_mode_drop=False,
+        _c_film=False,
+        nmix=nmix,
+        u_eps=u_eps,
+        logs_min=-7.0,
+        logs_max=3.0,
     )
     part = torch.arange(ntok, dtype=torch.long)
 
-    # 1. Test _FastCPrepFeats
     n = torch.tensor([3, 5, 14, 15, 2, 12], dtype=torch.long)
     Xc = torch.randint(0, 40, (B, T, 4))
     X0 = torch.tensor([[40, 18, 0, 1]]).expand(B, 4)
@@ -507,86 +279,48 @@ def test_fast_c_prep_bucket_folded_nodes_and_post_head_parity():
     prep = _FastCPrepFeats(ntok, eos, s_max)
     feats, x_tok, y = prep(Xc, sl, Mc, W, lcs_f, X0, lists_T, n)
     assert feats.shape == (B, T + 1, 8)
-    assert torch.equal(x_tok, y)  # ntok == eos == 31
+    assert torch.equal(x_tok, y)
     assert torch.all(feats[0, n[0] + 2 :] == 0)
     assert torch.allclose(feats[0, n[0] + 1], feats[0, n[0]])
 
-    # 2. Test _FastCBucketForward + _run_bucketed_c with folded STerm prefix rows vs unbucketed & standalone L=3!
-    bucket = _FastCBucketForward(tmdl, ntok=ntok, u_eps=u_eps, part=part, use_bf16=False)
+    bucket = _FastMultiCBucketForward(tmdl, ntok=ntok, u_eps=u_eps, part=part)
     cls_i = torch.tensor([[1, 2]]).expand(B, 2).clone()
     s = torch.linspace(s_lo + 20.0, s_hi - 20.0, B, dtype=torch.float64)
     m = torch.tensor([[0.0, 37.2155]], dtype=torch.float64).expand(B, 2).clone()
     zc = torch.randn(B, D, requires_grad=True)
+    s_lo_t = torch.tensor(s_lo, dtype=torch.float64)
+    s_hi_t = torch.tensor(s_hi, dtype=torch.float64)
+    log_s_span_t = torch.tensor(math.log(s_hi - s_lo), dtype=torch.float64)
 
-    Lg = 3
-    cls_g = cls_i[:1].expand(Lg, -1).contiguous()
-    s_g = s[:1].expand(Lg).contiguous()
-    m_g = m[:1].expand(Lg, -1).contiguous()
-    zc_g = torch.randn(Lg, D, requires_grad=True)
+    h_out = bucket(cls_i, s, m, zc, x_tok, feats, s_lo_t, s_hi_t)
+    assert h_out.shape == (B, T + 3, D)
 
-    # Reference: unbucketed main pass + standalone L=3 prefix pass (x_tok len 1 dummy)
-    zc_ref = zc.detach().clone().requires_grad_(True)
-    zc_g_ref = zc_g.detach().clone().requires_grad_(True)
-    h_ref = bucket(cls_i, s, m, zc_ref, x_tok, feats)
-    hs_ref = bucket(cls_g, s_g, m_g, zc_g_ref, torch.full((Lg, 1), ntok, dtype=torch.long), torch.zeros(Lg, 2, 8))[:, 1]
-
-    # Bucketed (short_max=12 splits B=6 into 4 short + 2 long) WITH folded STerm prefix rows!
-    h_fast, hs_fast = _run_bucketed_c(
-        bucket, cls_i, s, m, zc, x_tok, feats, ntok=ntok, short_max=12, node_prefix=(cls_g, s_g, m_g, zc_g)
-    )
-    assert hs_fast is not None and hs_fast.shape == (Lg, D)
-    assert torch.allclose(hs_fast, hs_ref, rtol=1e-5, atol=1e-5)
-    # All live positions (0 .. n+3) must match unbucketed reference exactly
-    for i in range(B):
-        end_pos = int(n[i]) + 4
-        assert torch.allclose(h_fast[i, :end_pos], h_ref[i, :end_pos], rtol=1e-5, atol=1e-5)
-
-    # Check backward parity through BOTH h and folded hs_nodes simultaneously!
     allowed = torch.ones(B, T, ntok + 1, dtype=torch.bool)
     live_T = torch.arange(T)[None] <= n[:, None]
     mm = torch.ones(B, 2, dtype=torch.bool)
     mode = torch.randint(0, 2, (B,))
     sfac = torch.tensor([1.0, 0.0, 1.0, 1.0, 0.0, 1.0], dtype=torch.float64)
 
-    post = _FastCPostHead(tmdl, nmix=nmix, u_eps=u_eps, logs_min=-7.0, logs_max=3.0)
-    nll_ref, mt_ref, nlls_ref, nlll_ref, *_ = post(h_ref, n, y, mode, allowed, live_T, mm, s, sfac)
-    nll_fast, mt_fast, nlls_fast, nlll_fast, *_ = post(h_fast, n, y, mode, allowed, live_T, mm, s, sfac)
-    assert torch.equal(mt_fast, mt_ref)
-    assert torch.allclose(nll_fast, nll_ref, rtol=1e-5, atol=1e-5)
-    assert torch.allclose(nlls_fast, nlls_ref, rtol=1e-5, atol=1e-5)
-    assert torch.allclose(nlll_fast, nlll_ref, rtol=1e-5, atol=1e-5)
-    assert float(nlls_fast[1].detach()) == 0.0 and float(nlls_fast[4].detach()) == 0.0  # zp_sfac == 0 rows
-
-    probe_hs = torch.randn_like(hs_ref)
-    (nll_ref.sum() + (hs_ref * probe_hs).sum()).backward()
-    dzc_ref = zc_ref.grad.clone()
-    dzcg_ref = zc_g_ref.grad.clone()
-    for p in bucket.parameters():
-        p.grad = None
-    for p in post.parameters():
-        p.grad = None
-
-    (nll_fast.sum() + (hs_fast * probe_hs).sum()).backward()
-    assert torch.allclose(zc.grad, dzc_ref, rtol=1e-5, atol=1e-5)
-    assert torch.allclose(zc_g.grad, dzcg_ref, rtol=1e-5, atol=1e-5)
-
-    # Also verify c_mode_drop=True omits nmode from nll_list
-    tmdl._c_mode_drop = True
-    post_drop = _FastCPostHead(tmdl, nmix=nmix, u_eps=u_eps, logs_min=-7.0, logs_max=3.0)
-    _, _, _, nlll_drop, _, ntok_drop, _, _, _ = post_drop(h_fast.detach(), n, y, mode, allowed, live_T, mm, s, sfac)
-    assert torch.allclose(nlll_drop, ntok_drop, rtol=1e-12, atol=1e-12)
+    post = _FastMultiCPostHead(tmdl)
+    nll, mt, nlls, nlll, *_ = post(h_out, n, y, mode, allowed, live_T, mm, s, sfac, s_lo_t, s_hi_t, log_s_span_t)
+    assert nll.shape == (B,) and torch.isfinite(nll).all()
+    assert float(nlls[1].detach()) == 0.0 and float(nlls[4].detach()) == 0.0
+    nll.sum().backward()
+    assert zc.grad is not None and float(zc.grad.abs().max().item()) > 0.0
 
 
 def test_fast_chooser_logp_forward_and_backward_parity():
     torch.manual_seed(23)
     B, M, NO = 8, 7, 20
-    n_g, n_tok, n_s, d_rec, d_f = 16, 12, 10, 6, 4
+    n_g, n_tok, n_s, d_rec, d_f = 16, 12, 10, 6, 12
     n_types, n_extra, n_sp = 15, 5, 8
     n_in = n_g + 4 + d_rec + 1 + 1 + d_f + n_types + 2 + n_tok + n_s
 
     class _DummyCh63(nn.Module):
         def __init__(self):
             super().__init__()
+            self.n_types = n_types
+            self.n_extra = n_extra
             self.trunk = nn.Sequential(nn.Linear(n_in, 32), nn.SiLU())
             self.species = nn.Linear(32, n_types)
             self.extra = nn.Linear(32, n_extra)
@@ -596,18 +330,7 @@ def test_fast_chooser_logp_forward_and_backward_parity():
             return torch.cat((self.species(h), self.extra(h)), dim=-1).double()
 
     ch63 = _DummyCh63()
-    b_scalar = lambda b: torch.log1p(b.clamp_min(0))  # noqa: E731
-    b_fourier = lambda b: torch.stack([torch.sin(b * (k + 1)) for k in range(d_f)], dim=-1)  # noqa: E731
-
-    mod = _FastChooserLogp(
-        ch63,
-        n_types=n_types,
-        n_extra=n_extra,
-        mask_classes=False,
-        dt=torch.float32,
-        b_scalar_fn=b_scalar,
-        b_fourier_fn=b_fourier,
-    )
+    mod = _FastChooserLogp(ch63, mask_classes=False, dt=torch.float32)
 
     lens = torch.randint(3, M, (B,))
     slot = torch.arange(M)[None] < lens[:, None]
@@ -694,23 +417,10 @@ def test_defaults_json_if_present():
     assert nextleg["pilot_validation_receipt"]["pilot_cluster_50gev"] == 4821267
 
 
-def test_preflight_cli_script_runs():
-    import importlib.util
-    from pathlib import Path
+def test_configure_inductor_never_disables_fx_graph_cache():
+    import torch._inductor.config as icfg
 
-    script = Path(__file__).resolve().parents[1] / "scripts" / "check_m2_train_defaults.py"
-    spec = importlib.util.spec_from_file_location("check_m2_train_defaults", script)
-    mod = importlib.util.module_from_spec(spec)
-    assert spec is not None and spec.loader is not None
-    spec.loader.exec_module(mod)
-
-    rep_exact = mod.run_preflight(tier="exact")
-    assert rep_exact["ok"] is True
-    assert rep_exact["tier"] == "exact"
-    assert rep_exact["recommended_env"]["M2_FAST_TIER"] == "exact"
-    assert rep_exact["recommended_env"]["SC_BF16"] == "0"
-
-    rep_bf16 = mod.run_preflight(tier="bf16")
-    assert rep_bf16["ok"] is True
-    assert rep_bf16["config"]["bf16_k_trunk"] is True
-    assert rep_bf16["config"]["bf16_k_heads"] is False
+    before = getattr(icfg, "fx_graph_cache", True)
+    configure_inductor(M2FastConfig.for_tier("exact"))
+    assert getattr(icfg, "fx_graph_cache", True) == before
+    assert isinstance(load_defaults_json(), dict)

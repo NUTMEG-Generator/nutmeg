@@ -9,7 +9,7 @@ Official public data releases and Low-Energy (LE) NuMI FHC $\nu_\mu$ flux predic
 - **Official updated release (default):** T. Cai *et al.* (MINERvA Collaboration), *"Nucleon binding energy and transverse momentum imbalance in neutrino-nucleus reactions"*, **Phys. Rev. D 101, 092001 (2020)**, [arXiv:1910.08658](https://arxiv.org/abs/1910.08658).
   - Updated ROOT release: `PRD101_092001_MINERvA_DataRelease_Updated.root` (`https://journals.aps.org/prd/supplemental/10.1103/PhysRevD.101.092001/MINERvA_DataRelease_Updated.root`), correcting the GENIE elastic FSI unfolding bug in `MnvGENIE-v1 -> MnvGENIE-v1.0.1` and adding $\delta p_{Tx}$ & $\delta p_{Ty}$ alongside updated $\delta p_T$, $\delta \alpha_T$, $\delta \phi_T$, and $p_n$.
 - **NuMI LE FHC $\nu_\mu$ flux:** L. Aliaga *et al.* (MINERvA Collaboration), *"Neutrino Flux Predictions for the NuMI Beam"*, **Phys. Rev. D 94, 092005 (2016)**, [arXiv:1607.00704](https://arxiv.org/abs/1607.00704).
-  - Ancillary files: `numuFHC_PRD94_092005.txt`, `read_flux_PRD94_092005.py`.
+  - Ancillary files: `numuFHC_PRD94_092005.txt`.
 
 ## Signal Definition & Normalization
 

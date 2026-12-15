@@ -62,7 +62,7 @@ Outputs written to `--out-dir`:
 
 ## 3. Joint Multi-Experiment & Cross-Nucleus Fits
 
-NUTMEG's statistical engine (`nutmeg.uq.joint_rate_shape` and `nutmeg.uq.cross_nucleus_joint`) handles both:
+NUTMEG's statistical engine (`nutmeg.uq` and `nutmeg.experiments`) handles both:
 
 - **Same-beamline joint fits** (e.g., MicroBooNE CC0$\pi N_p$ + MicroBooNE CC-inclusive on BNB): shares a single beamline flux nuisance parameter without double-counting flux uncertainty.
 - **Cross-beamline / cross-nucleus fits** (e.g., MicroBooNE $^{40}\mathrm{Ar}$ + T2K $\mathrm{CH}$ predicting blind MINERvA $\mathrm{CH}$): enforces zero cross-beamline flux correlation while sharing the underlying nuclear interaction model and propagating calibrated nuclear-model + experimental uncertainties.
@@ -75,11 +75,8 @@ Any experiment (SBND, ICARUS, DUNE ND, NOvA, Hyper-K, etc.) can plug in its own 
 
 ```python
 import numpy as np
-from nutmeg.adapt import (
-    AdaptationConfig,
-    CustomExperimentalRelease,
-    adapt_to_experimental_release,
-)
+import nutmeg
+from nutmeg import AdaptationConfig, CustomExperimentalRelease
 
 def my_observable_fn(events, weights=None):
     # Map sampled final-state particles (final_pdg, final_p4, final_mask)
@@ -101,7 +98,7 @@ my_release = CustomExperimentalRelease(
     units="10^-38 cm^2 / GeV / Ar40",
 )
 
-result = adapt_to_experimental_release(
+result = nutmeg.adapt(
     "NUTMEG-Generator/nutmeg-m2-50gev",
     my_release,
     config=AdaptationConfig(mode="lora", n_events=16384, steps=8),

@@ -790,6 +790,7 @@ def test_backward_compatible_ckpt_loading_and_resume_strictness(cpu_m2_env):
         c_dst.load_state_dict(bad_unexp, strict=True)
 
 
+@pytest.mark.slow
 def test_training_on_abs_rate_worlds_recovers_sigma_tot_under_2pct(cpu_m2_env):
     """Test 2: Training on has_abs_rate=True mono/grid and flat-sigma stock worlds reduces C_rate loss
     and recovers truth sigma_tot(E) to < 2% across [0.2, 9.0) GeV (plus grid_cc warmup gating)."""
@@ -883,6 +884,8 @@ def test_training_on_abs_rate_worlds_recovers_sigma_tot_under_2pct(cpu_m2_env):
     c = make_multichan_composition(
         ucat, zmap, channels=("nu14_Ar40",), device="cpu", seed=11, small=True, rate_head=True, rate_knots=5
     )
+    with torch.no_grad():
+        c.zp_inj.net[2].weight.normal_(0.0, 0.05)
     sterms = ChannelSTermsManager(registry, device="cpu")
     rate_mgr = ChannelRateManager(registry, device="cpu", huber_delta=2.0, smooth_weight=1e-4)
 
@@ -1127,6 +1130,8 @@ def test_normalized_data_produces_exact_zero_rate_head_gradients(cpu_m2_env):
     ctx = MultiKinematicsContext(ucat, width=32, heads=4, layers=1)
     k_head = nn.Linear(32, 4)  # stand-in kinematic scoring head reading MultiKinematicsContext
 
+    with torch.no_grad():
+        c.zp_inj.net[2].weight.normal_(0.0, 0.05)
     sterms = ChannelSTermsManager(registry, device="cpu")
     rate_mgr = ChannelRateManager(registry, device="cpu")
     mds = ObservableMDS(worlds, lam=0.03, rows=16, seed=5)
@@ -1268,6 +1273,7 @@ def test_mixed_batch_updates_rate_head_exclusively_from_abs_rate_world(cpu_m2_en
         ucat, zmap, channels=("nu14_Ar40",), device="cpu", seed=33, small=True, rate_head=True, rate_knots=5
     )
     with torch.no_grad():
+        c.zp_inj.net[2].weight.normal_(0.0, 0.05)
         c.rate_head.net[2].weight.normal_(0.0, 0.15)
     rate_mgr = ChannelRateManager(registry, device="cpu")
 

@@ -48,11 +48,15 @@ def test_cli_models_offline_json(capsys: pytest.CaptureFixture[str]):
     for item in CATALOG_MODELS:
         assert item["repo_id"] in repo_ids
     by_id = {entry["repo_id"]: entry for entry in payload["catalog"]}
+    base = by_id[f"{HF_ORG}/nutmeg-m2-50gev"]
+    assert base["status"] == "released"
+    assert base["default_checkpoint"] == "model.pt"
+    assert "80k" in base["description"] or "80,000" in base["description"]
     ub = by_id[f"{HF_ORG}/nutmeg-m2-microboone-tune"]
     assert ub["energy_range"] == "0.11 - 50.0 GeV"
-    assert ub["status"] == "upcoming"
-    assert "p2_bma_lora" in ub["description"]
-    assert "p2_bma_full" in ub["description"]
+    assert ub["status"] == "released"
+    assert ub["default_checkpoint"] == "model.pt"
+    assert "model_r10_bma_full.pt" in ub["description"]
     assert "112D" in ub["description"]
 
 
@@ -96,15 +100,17 @@ def test_hf_repo_id_detection(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "cmd_args",
+    ("cmd_args", "expected_substr"),
     [
-        ["check-defaults", "m2-train", "--tier", "exact"],
-        ["check-defaults", "uq", "eval", "--print-profile"],
-        ["check-defaults", "uq", "solver", "--print-profile"],
-        ["check-defaults", "uq", "--help"],
+        (["check-defaults", "--list-profiles"], "m2_train_fast_defaults.json"),
+        (["check-defaults", "m2-train", "--tier", "exact"], "m2"),
+        (["check-defaults", "m2-val", "--print-profile"], "m2-headline-validation-v1"),
+        (["check-defaults", "uq", "eval", "--print-profile"], "uq"),
+        (["check-defaults", "uq", "solver", "--print-profile"], "uq"),
+        (["check-defaults", "uq", "--help"], "usage:"),
     ],
 )
-def test_cli_check_defaults_works_outside_repo_cwd(tmp_path, cmd_args: list[str]):
+def test_cli_check_defaults_works_outside_repo_cwd(tmp_path, cmd_args: list[str], expected_substr: str):
     env = dict(os.environ)
     env.pop("PYTHONPATH", None)
     proc = subprocess.run(
@@ -115,3 +121,5 @@ def test_cli_check_defaults_works_outside_repo_cwd(tmp_path, cmd_args: list[str]
         text=True,
     )
     assert proc.returncode == 0, f"stderr:\n{proc.stderr}\nstdout:\n{proc.stdout}"
+    assert proc.stdout.strip(), f"Expected non-empty stdout for {cmd_args}"
+    assert expected_substr in proc.stdout.lower()

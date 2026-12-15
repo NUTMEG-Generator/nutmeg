@@ -1,8 +1,8 @@
 # NUTMEG v2 HDF5 Event Format (`gst_event_shard` v2.0.0)
 
-NUTMEG uses a standardized, self-describing **v2 HDF5 shard contract** (`gst_event_shard`, version `2.0.0`) for all neutrino–nucleus and electron–nucleus event datasets, regardless of whether events originated from **GENIE GST**, **NUISANCE flat trees** (NuWro, NEUT, GiBUU, GENIE), or NUTMEG's own sampler (`nutmeg sample --out events.h5`).
+NUTMEG uses a standardized, self-describing **v2 HDF5 shard contract** (`gst_event_shard`, version `2.0.0`) for all neutrino–nucleus and electron–nucleus event datasets, regardless of whether events originated from **GENIE GST**, **NUISANCE flat trees** (NuWro, NEUT, GiBUU, GENIE), or NUTMEG's own sampler (`nutmeg sample --out events.h5` / `EventBatch.to_h5()`).
 
-See [`docs/h5_contracts/README.md`](h5_contracts/README.md) and [`docs/h5_contracts/gst_event_shard/2.0.0.yaml`](h5_contracts/gst_event_shard/2.0.0.yaml) for the machine-readable schema specification.
+See [`docs/h5_contracts/README.md`](h5_contracts/README.md) and [`docs/h5_contracts/gst_event_shard/2.0.0.yaml`](h5_contracts/gst_event_shard/2.0.0.yaml) for the machine-readable schema specification (also packaged inside wheels under `nutmeg/data/reference/h5_contracts/`).
 
 ---
 
@@ -13,8 +13,8 @@ See [`docs/h5_contracts/README.md`](h5_contracts/README.md) and [`docs/h5_contra
    - Eliminates legacy miscounting of exotic strange/charm hadrons or nuclear ions.
 2. **Coherent target recoil separation:**
    - Coherent target recoils are stored in `diagnostics/target_recoil_*` rather than mixed into final-state hadron lists.
-3. **Truth-only isolation (`truth_only/`):**
-   - Non-observable generator internals (such as pre-FSI particles or struck-nucleon metadata) are isolated under `truth_only/` and excluded from training and observable evaluation by default.
+3. **Truth-only isolation (`truth_only_not_for_training/`):**
+   - Non-observable generator internals (such as pre-FSI particles or struck-nucleon metadata) are isolated under `truth_only_not_for_training/` and excluded from training and observable evaluation by default.
 4. **Cross-section rate contracts (`rate/`):**
    - Optional flux, spline, and exposure tables live under `/rate` with explicit `has_abs_rate` semantics so absolute-rate and shape-only datasets can be combined cleanly.
 5. **Cryptographic contract stamping:**
@@ -55,13 +55,13 @@ nutmeg convert-nuisflat \
 
 ```bash
 # Verify schema contract & report event counts, splits, and rate metadata
-nutmeg h5-contract /path/to/h5_v2/genie_bank/train/genie_g18_10a_train_0000.h5
+nutmeg h5-contract /path/to/h5_v2/genie_bank/train/genie_g18_10a_train_0000.h5 --strict --require-known
 
-# Audit an entire directory tree of v2 shards
-python scripts/audit_h5_tree.py /path/to/h5_v2/genie_bank --output audit.json --workers 4
+# Describe splits and event counts across a directory glob
+nutmeg h5-explorer describe --path '/path/to/h5_v2/genie_bank/train/*.h5'
 
 # Compute cached kinematic & TKI observables
-nutmeg h5-explorer --help
+nutmeg h5-explorer cache --path '/path/to/h5_v2/genie_bank/val/*.h5' --out val_obs.npz
 ```
 
 ---
@@ -71,7 +71,7 @@ nutmeg h5-explorer --help
 ### Training Shards vs. Sampled Output Files
 
 - **Converted v2 shards (`nutmeg convert-gst`, `nutmeg convert-nuisflat`):** Contract `gst_event_shard` **`2.0.0`**. Contains split groups (`/train`, `/val`, `/test`, `/audit`), `/particle_signatures` (signature table), and optional `/rate` and `diagnostics/target_recoil_*` groups.
-- **Sampler output (`nutmeg sample --out events.h5`):** Contract `gst_event_shard` **`1.0.0`**. Contains a single `/train` group holding the generated events (`nutmeg_generated_sample = True`).
+- **Sampler output (`nutmeg sample --out events.h5` / `EventBatch.to_h5()`):** Contract `gst_event_shard` **`2.0.0`**. Contains `/particle_signatures` and a `/train` group holding the generated events (`nutmeg_generated_sample = True`).
 
 ### Event Group Datasets (`/train`, `/val`, `/test`)
 

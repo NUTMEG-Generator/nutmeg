@@ -294,6 +294,9 @@ def test_uq_release_bundle_weighted_fam_rms_clone_and_veto_invariance(tmp_path):
     np.testing.assert_allclose(res_cloned.s_blend, res_clean.s_blend, rtol=1e-10, atol=1e-12)
     np.testing.assert_allclose(res_cloned.sd_ood, res_clean.sd_ood, rtol=1e-10, atol=1e-12)
     np.testing.assert_allclose(res_cloned.cov_tot, res_clean.cov_tot, rtol=1e-10, atol=1e-12)
+    assert abs(res_cloned.n_eff_k - res_clean.n_eff_k) < 1e-10
+    assert abs(res_cloned.eta1_eff - res_clean.eta1_eff) < 1e-12
+    assert abs(res_cloned.tau0_eff - res_clean.tau0_eff) < 1e-12
 
     # 3) Append a massive 10x terrible outlier with vetoed weight 0.0 -> MUST match clean identically!
     outlier_alphas = np.vstack([base_alphas, np.full((1, K), 6.0)])
@@ -472,3 +475,111 @@ def test_tangent_basis_v112_roundtrip_and_v80_compatibility(tmp_path):
     )
     res = bundle.evaluate_custom_observable(np.eye(3)[rng.integers(0, 3, size=N)], pin_energy=False)
     assert np.linalg.eigvalsh(res.cov_tot).min() > 0.0
+
+
+def test_uq_release_bundle_rank_aware_shrinkage_d1_rho99_sum_rule_and_overrides(tmp_path):
+    """Verify scale-invariant rank-aware shrinkage in UQReleaseBundle: d=1, r_eff=d, rho=0.99, sum rule, overrides."""
+    rng = np.random.default_rng(20261211)
+    N, K = 4000, 6
+    # Build orthonormal scores psi [N, K]
+    psi_raw = rng.standard_normal((N, K))
+    psi_raw -= psi_raw.mean(axis=0, keepdims=True)
+    Q, _ = np.linalg.qr(psi_raw)
+    psi = Q * np.sqrt(N)
+    w0 = np.full(N, 1.0 / N, dtype=np.float64)
+
+    Sigma_prior = np.eye(K) * 0.05
+    Sigma_t1 = np.eye(K) * 0.02
+    Sigma_bank = np.eye(K) * 0.001
+    t2_boots = rng.normal(0.0, 0.03, size=(32, K))
+    fam_alphas = rng.normal(0.0, 0.25, size=(5, K))
+
+    bundle = UQReleaseBundle(
+        psi_80=psi,
+        w0=w0,
+        t2_boot_alphas=t2_boots,
+        sigma_alpha_t1=Sigma_t1,
+        sigma_alpha_bank=Sigma_bank,
+        sigma_alpha_prior=Sigma_prior,
+        heldin_family_alphas=fam_alphas,
+        delta_eff=0.8,
+    )
+
+    # 1. d = 1 scalar observable: eta1_eff = tau0_eff = 0.0, zero spurious tau0=0.25 floor!
+    num_1d = psi[:, 0:1]
+    res_1d = bundle.evaluate_custom_observable(num_1d, pin_energy=False)
+    assert res_1d.eta1_eff == 0.0
+    assert res_1d.tau0_eff == 0.0
+    np.testing.assert_allclose(res_1d.cov_t1, res_1d.cov_t1_pure + res_1d.cov_bank, rtol=1e-14, atol=1e-16)
+
+    # Explicit override (0.25, 0.25) remains intact when passed!
+    res_1d_ov = bundle.evaluate_custom_observable(num_1d, pin_energy=False, eta1=0.25, tau0=0.25)
+    assert res_1d_ov.eta1_eff == 0.25 and res_1d_ov.tau0_eff == 0.25
+    assert float(res_1d_ov.cov_t1[0, 0]) > float(res_1d.cov_t1[0, 0])
+
+    # 2. Full-rank uncorrelated 3-D observables (r_eff = d = 3) -> eta1 = tau0 = 0 & exact linear sum rule!
+    num_3d = psi[:, :3]
+    res_3d = bundle.evaluate_custom_observable(num_3d, pin_energy=False)
+    assert abs(res_3d.r_eff - 3.0) < 1e-12
+    assert res_3d.eta1_eff == 0.0
+    assert res_3d.tau0_eff == 0.0
+    np.testing.assert_allclose(res_3d.cov_t1, res_3d.cov_t1_pure + res_3d.cov_bank, rtol=1e-13, atol=1e-15)
+    # Sum rule: 1^T cov_t1 1 matches evaluating the d=1 sum observable directly!
+    res_3d_sum = bundle.evaluate_custom_observable(np.sum(num_3d, axis=1, keepdims=True), pin_energy=False)
+    ones3 = np.ones(3, dtype=np.float64)
+    np.testing.assert_allclose(float(ones3 @ res_3d.cov_t1 @ ones3), float(res_3d_sum.cov_t1[0, 0]), rtol=1e-12, atol=1e-14)
+
+    # 3. Correlated 2-bin (rho = 0.99) observable: lifts stiff difference variance while preserving sum & scale invariance!
+    rho = 0.99
+    # Construct two observables with correlation rho = 0.99 under cov_t1_pure = 0.02 * G @ G.T:
+    # g0 = psi[:, 0], g1 = rho * psi[:, 0] + sqrt(1 - rho^2) * psi[:, 1]
+    num_rho = np.column_stack([psi[:, 0], rho * psi[:, 0] + np.sqrt(1.0 - rho * rho) * psi[:, 1]])
+    res_rho = bundle.evaluate_custom_observable(num_rho, pin_energy=False)
+    assert res_rho.r_eff < 1.05
+    assert 0.0 < res_rho.eta1_eff < 0.05  # strictly positive, far below legacy 0.25 over-shrinkage
+    assert res_rho.tau0_eff > 0.0
+
+    diff_vec = np.array([1.0, -1.0], dtype=np.float64)
+    sum_vec = np.array([1.0, 1.0], dtype=np.float64)
+    cov_raw_rho = res_rho.cov_t1_pure + res_rho.cov_bank
+    var_diff_raw = float(diff_vec @ cov_raw_rho @ diff_vec)
+    var_diff_ra = float(diff_vec @ res_rho.cov_t1 @ diff_vec)
+    assert var_diff_ra > var_diff_raw * 1.05  # stiff difference contrast protected!
+
+    # Compare sum variance preservation vs legacy hardcoded (0.25, 0.25)
+    res_rho_legacy = bundle.evaluate_custom_observable(num_rho, pin_energy=False, eta1=0.25, tau0=0.25)
+    var_sum_raw = float(sum_vec @ cov_raw_rho @ sum_vec)
+    var_sum_ra = float(sum_vec @ res_rho.cov_t1 @ sum_vec)
+    var_sum_leg = float(sum_vec @ res_rho_legacy.cov_t1 @ sum_vec)
+    assert abs(var_sum_ra - var_sum_raw) / var_sum_raw < 0.01
+    assert abs(var_sum_ra - var_sum_raw) < abs(var_sum_leg - var_sum_raw) * 0.10
+
+    # Heterogeneous unit/scale invariance: scaling column 1 by 50x preserves (eta1_eff, tau0_eff, r_eff)
+    num_rho_scaled = np.column_stack([num_rho[:, 0], 50.0 * num_rho[:, 1]])
+    res_rho_sc = bundle.evaluate_custom_observable(num_rho_scaled, pin_energy=False, scale_factor=100.0)
+    assert abs(res_rho_sc.eta1_eff - res_rho.eta1_eff) < 1e-12
+    assert abs(res_rho_sc.tau0_eff - res_rho.tau0_eff) < 1e-12
+    assert abs(res_rho_sc.r_eff - res_rho.r_eff) < 1e-12
+
+    # 4. Legacy .npz without shrinkage_mode (having stored 0.25, 0.25 defaults) upgrades cleanly on load()
+    legacy_path = tmp_path / "legacy_bundle.npz"
+    np.savez(
+        legacy_path,
+        psi_80=psi.astype(np.float32),
+        w0=w0,
+        t2_boot_alphas=t2_boots,
+        sigma_alpha_t1=Sigma_t1,
+        sigma_alpha_bank=Sigma_bank,
+        sigma_alpha_prior=Sigma_prior,
+        heldin_family_alphas=fam_alphas,
+        delta_eff=np.float64(0.8),
+        beta2=np.float64(0.3991),
+        eta1=np.float64(0.25),
+        tau0=np.float64(0.25),
+        ood_corr_shrink=np.float64(0.65),
+        scale_prior_weight=np.float64(0.5),
+    )
+    loaded_legacy = UQReleaseBundle.load(legacy_path)
+    assert loaded_legacy.eta1 is None and loaded_legacy.tau0 is None
+    res_leg_1d = loaded_legacy.evaluate_custom_observable(num_1d, pin_energy=False)
+    assert res_leg_1d.eta1_eff == 0.0 and res_leg_1d.tau0_eff == 0.0

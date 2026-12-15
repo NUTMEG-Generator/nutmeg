@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#ffc83d">
   <meta name="description" content="NUTMEG is a neural neutrino event generator with exact physical conservation, an exact differentiable per-event likelihood, multi-channel coverage, experimental data adaptation, and calibrated experimental + nuclear-model uncertainties.">
   <title>NUTMEG · A neural neutrino event generator</title>
-  <link rel="icon" href="assets/tumble-blue.png">
+  <link rel="icon" href="../assets/logos/nutmeg-tumble-blue.png">
   <link rel="stylesheet" href="site.css">
 </head>
 <body>
@@ -30,7 +30,7 @@
           <h1 id="project-title">NUTMEG</h1>
           <p class="subtitle">A neural neutrino<br>event generator.</p>
         </div>
-        <img class="emblem" src="assets/tumble-blue.png" width="757" height="850" alt="Ouroboros Chipmunk curled around the blue NUTMEG lettering">
+        <img class="emblem" src="../assets/logos/nutmeg-tumble-blue.png" width="757" height="850" alt="Ouroboros Chipmunk curled around the blue NUTMEG lettering">
       </div>
     </section>
     <section class="intro split frame" aria-labelledby="generator">
@@ -64,35 +64,35 @@
 
       <div class="carousel-track" id="carousel-track" tabindex="0">
         <figure class="carousel-slide">
-          <img src="assets/showcase/01_multichannel_kinematics.png" alt="Multi-channel exclusive neutrino-nucleus kinematics across Ar40, C12, and O16 plus narrow pi0 decay line">
+          <img src="../assets/showcase/01_multichannel_kinematics.png" alt="Multi-channel exclusive neutrino-nucleus kinematics across Ar40, C12, and O16 plus narrow pi0 decay line">
           <figcaption><strong>1. Multi-Channel Exclusive Event Fidelity &amp; Narrow Decay Features.</strong> Compared against held-out GENIE, NuWro, NEUT, and GiBUU Monte Carlo truth, a single unified model reproduces inclusive kinematics, resonance peaks, and razor-sharp 0.25 MeV π⁰ → γγ decay lines with exact 4-momentum conservation.</figcaption>
         </figure>
         <figure class="carousel-slide">
-          <img src="assets/showcase/02_multigenerator_fidelity.png" alt="Single shared NUTMEG model reproducing diverse neutrino event generators across Ar40 and C12">
+          <img src="../assets/showcase/02_multigenerator_fidelity.png" alt="Single shared NUTMEG model reproducing diverse neutrino event generators across Ar40 and C12">
           <figcaption><strong>2. Single Shared Model Across Diverse Generators.</strong> Evaluating one 21.5M-parameter NUTMEG checkpoint at each generator's 16D z′ embedding reproduces a broad ensemble of neutrino interaction models — showcased here across representative GENIE (hA, hN, INCL++, CRPA21), NEUT (5.8, DCC), and NuWro (25.3, LFG+RPA) models on both νμ–⁴⁰Ar δpT and ν̄μ–¹²C leading pion momentum (KS = 0.003–0.014).</figcaption>
         </figure>
         <figure class="carousel-slide">
-          <img src="assets/showcase/03_generator_latent_manifold.png" alt="Continuous multi-generator latent manifold across GENIE, NEUT, NuWro, and GiBUU">
+          <img src="../assets/showcase/03_generator_latent_manifold.png" alt="Continuous multi-generator latent manifold across GENIE, NEUT, NuWro, and GiBUU">
           <figcaption><strong>3. Continuous Multi-Generator Physics Latent Space.</strong> Embeds 11 interaction models across GENIE, NEUT, NuWro, and GiBUU into a smooth, physically metric-calibrated manifold (Pearson r = 0.967).</figcaption>
         </figure>
         <figure class="carousel-slide">
-          <img src="assets/showcase/04_latent_space_navigation.png" alt="Moving in latent physics space: smooth interpolation, zero-shot transfer, geodesic extrapolation, and modular surgery">
+          <img src="../assets/showcase/04_latent_space_navigation.png" alt="Moving in latent physics space: smooth interpolation, zero-shot transfer, geodesic extrapolation, and modular surgery">
           <figcaption><strong>4. Moving in Latent Physics Space.</strong> Smoothly interpolates between generators with no dead valleys, transfers zero-shot to unseen generators (held-out GiBUU), extrapolates geodesically past all 17 training worlds, and performs modular physics surgery (GENIE + GiBUU FSI).</figcaption>
         </figure>
         <figure class="carousel-slide">
-          <img src="assets/showcase/05_experimental_adaptation_microboone.png" alt="Direct experimental adaptation and blind multi-differential prediction on MicroBooNE liquid argon data">
+          <img src="../assets/showcase/05_experimental_adaptation_microboone.png" alt="Direct experimental adaptation and blind multi-differential prediction on MicroBooNE liquid argon data">
           <figcaption><strong>5. Direct Experimental Adaptation (MicroBooNE).</strong> Jointly adapted on CC0π Np + 1D CC-inclusive data (238 DoF, Born-constrained) and evaluated blindly on 520 DoF of energy-transfer and 2D/3D releases, cutting blind χ²/ndf from 985.7/520 (GENIE μB tune) to 501.4/520 (0.96/ndf, 90.8% coverage at 90% CL; all 621 DoF: 628.5/621, 90.7%).</figcaption>
         </figure>
         <figure class="carousel-slide">
-          <img src="assets/showcase/06_cross_experiment_transfer.png" alt="Zero-shot cross-nucleus transfer from argon to hydrocarbon and out-of-distribution coverage">
+          <img src="../assets/showcase/06_cross_experiment_transfer.png" alt="Zero-shot cross-nucleus transfer from argon to hydrocarbon and out-of-distribution coverage">
           <figcaption><strong>6. Cross-Nucleus Generalization (Ar → CH) &amp; Unseen-Generator Coverage.</strong> Evaluated zero-shot from the MicroBooNE (⁴⁰Ar) tune onto MINERvA LE and T2K ND280 CH data (mean χ²/ndf = 0.94 and 0.93, 91.6–91.7% coverage at 90% CL, rate ratio 0.94–1.00) while maintaining nominal 68% / 90% coverage under unseen generators.</figcaption>
         </figure>
         <figure class="carousel-slide">
-          <img src="assets/showcase/07_oscillation_uncertainty_coverage.png" alt="DUNE-like exact 2D profile-likelihood oscillation contours and frequentist coverage across held-out generators">
+          <img src="../assets/showcase/07_oscillation_uncertainty_coverage.png" alt="DUNE-like exact 2D profile-likelihood oscillation contours and frequentist coverage across held-out generators">
           <figcaption><strong>7. Downstream Oscillation Impact (DUNE-like, L = 1300 km).</strong> Exact 2D profile-likelihood contours show data-only near-detector fits severely under-cover oscillation parameters under nuclear-model mismatch (8.4% / 22.9%), while NUTMEG achieves calibrated 70.1% / 92.0% frequentist 2D coverage.</figcaption>
         </figure>
         <figure class="carousel-slide">
-          <img src="assets/showcase/08_theory_constrained_adaptation.png" alt="Theory-guided adaptation enforcing weak-scattering Born, positivity-cone, LFU, and charge-symmetry constraints">
+          <img src="../assets/showcase/08_theory_constrained_adaptation.png" alt="Theory-guided adaptation enforcing weak-scattering Born, positivity-cone, LFU, and charge-symmetry constraints">
           <figcaption><strong>8. Theory-Guided Adaptation (Weak-Scattering Constraints).</strong> Differentiable Born scaling, response-tensor positivity, lepton-flavor universality, and charge-symmetry penalties cut symmetry violations by 89–94% while improving blind MicroBooNE holdout χ²/ndf by 14% and cross-energy MINERvA → T2K transfer by 32%.</figcaption>
         </figure>
       </div>

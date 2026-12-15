@@ -139,6 +139,7 @@ def _halfblock_cell(top: str | None, bottom: str | None) -> str:
         return f"\x1b[48;2;{_rgb_sgr(top)}m\x1b[38;2;{_rgb_sgr(bottom)}m\u2584"
     if top is not None:
         return f"\x1b[0m\x1b[38;2;{_rgb_sgr(top)}m\u2580"
+    assert bottom is not None
     return f"\x1b[0m\x1b[38;2;{_rgb_sgr(bottom)}m\u2584"
 
 
@@ -331,8 +332,15 @@ def print_banner(
 
 def banner_main(argv: list[str] | None = None) -> int:
     """CLI entrypoint for ``nutmeg banner`` / ``nutmeg-banner``."""
+    from nutmeg.cli._common import get_version, prepare_subcommand_cli
+
+    clean_argv, prog, early_rc = prepare_subcommand_cli(argv, "banner", emit_banner=False)
+    if early_rc is not None:
+        return early_rc
+
+    version = get_version()
     parser = argparse.ArgumentParser(
-        prog="nutmeg banner",
+        prog=prog,
         description="Display the NUTMEG Ouroboros Chipmunk terminal banner.",
     )
     parser.add_argument(
@@ -341,6 +349,15 @@ def banner_main(argv: list[str] | None = None) -> int:
         default="full",
         help="Banner rendering mode (default: full).",
     )
-    args = parser.parse_args(argv)
-    print(format_banner(style=args.style, stream=sys.stdout))
+    parser.add_argument(
+        "-V",
+        "--version",
+        action="version",
+        version=f"NUTMEG {version}",
+        help="Show the NUTMEG version and exit.",
+    )
+    args = parser.parse_args(clean_argv)
+    rendered = format_banner(style=args.style, version=version, stream=sys.stdout)
+    if rendered:
+        print(rendered)
     return 0

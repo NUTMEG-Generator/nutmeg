@@ -36,19 +36,29 @@ import matplotlib as mpl
 import numpy as np
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.collections import PathCollection, QuadMesh
-from matplotlib.colors import LinearSegmentedColormap, LogNorm, Normalize
+from matplotlib.colors import LogNorm, Normalize
 from matplotlib.figure import Figure
 from matplotlib.image import AxesImage
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 
-from nutmeg.plotting.style import PALETTE, nutmeg_rc, sequential_cmap, theme_colors
+from nutmeg.plotting.style import (
+    PALETTE,
+    diverging_cmap,
+    nutmeg_rc,
+    sequential_cmap,
+    theme_colors,
+)
 
 PAGE_SIZE: tuple[float, float] = (11.0, 7.0)
 PAGE_DPI = 150
 _DENSE_SCATTER_RASTER_THRESHOLD = 300
 _PAGE_OUTPUT_MODE: contextvars.ContextVar[tuple[bool, bool] | None] = contextvars.ContextVar(
     "nutmeg_page_output_mode",
+    default=None,
+)
+_COLLECTED_FIGURES: contextvars.ContextVar[list[tuple[Path, Figure]] | None] = contextvars.ContextVar(
+    "nutmeg_collected_figures",
     default=None,
 )
 #: Model line styles in assignment order (solid, dashed, dash-dot, dotted).
@@ -101,12 +111,6 @@ def series_styles(labels: Sequence[str]) -> list[SeriesStyle]:
     return styles
 
 
-def diverging_cmap() -> LinearSegmentedColormap:
-    """Indigo (negative) - white - rose (positive) ramp for pulls and signed residuals."""
-    surface = theme_colors()["surface"]
-    return LinearSegmentedColormap.from_list("gvae_diverging", ["#1E2B5C", PALETTE[0], "#b3bce4", surface, "#e7b8c6", PALETTE[1], "#6e2440"])
-
-
 def validation_rc(scale: float = 1.0) -> dict[str, Any]:
     """House rc for validation pages. The colour cycle starts with the ink so legacy two-series pages that draw the
     reference first get the reference convention for free."""
@@ -115,7 +119,8 @@ def validation_rc(scale: float = 1.0) -> dict[str, Any]:
     rc["savefig.dpi"] = PAGE_DPI
     rc["figure.dpi"] = 100
     rc["legend.handlelength"] = 2.4
-    rc["pdf.fonttype"] = 3
+    rc["pdf.fonttype"] = 42
+    rc["ps.fonttype"] = 42
     rc["pdf.compression"] = 9
     return rc
 
@@ -146,6 +151,17 @@ def page_output_mode(*, pdf: bool = True, png: bool = False) -> Iterator[None]:
         yield
     finally:
         _PAGE_OUTPUT_MODE.reset(token)
+
+
+@contextlib.contextmanager
+def collect_saved_figures() -> Iterator[list[tuple[Path, Figure]]]:
+    """Collect live ``(path, Figure)`` pairs passed to :func:`save_page` for multi-page ``PdfPages`` assembly."""
+    bucket: list[tuple[Path, Figure]] = []
+    token = _COLLECTED_FIGURES.set(bucket)
+    try:
+        yield bucket
+    finally:
+        _COLLECTED_FIGURES.reset(token)
 
 
 def _rasterize_heavy_artists(fig: Figure) -> None:
@@ -462,7 +478,6 @@ def save_page(
     standalone PNGs are retained.
     """
     path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
     default_pdf, default_png = current_page_output_mode()
     do_pdf = default_pdf if write_pdf is None else bool(write_pdf)
     do_png = default_png if write_png is None else bool(write_png)
@@ -474,12 +489,17 @@ def save_page(
     else:
         pdf_path = path.with_suffix(".pdf")
         png_path = path
+    if do_pdf or do_png:
+        path.parent.mkdir(parents=True, exist_ok=True)
     if do_pdf:
         _rasterize_heavy_artists(fig)
-        with mpl.rc_context({"pdf.fonttype": 3, "pdf.compression": 9}):
+        with mpl.rc_context({"pdf.fonttype": 42, "ps.fonttype": 42, "pdf.compression": 9}):
             fig.savefig(pdf_path, format="pdf", dpi=dpi, facecolor=fc)
     if do_png:
         fig.savefig(png_path, dpi=dpi, facecolor=fc)
+    bucket = _COLLECTED_FIGURES.get()
+    if bucket is not None:
+        bucket.append((path, fig))
     return path
 
 

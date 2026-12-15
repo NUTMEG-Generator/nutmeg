@@ -28,7 +28,10 @@ export NUTMEG_NO_BANNER=1
 export OMP_NUM_THREADS=1
 
 mkdir -p "$NUTMEG_DATA_DIR"
-nutmeg build-shards \
+nutmeg build-shards build \
     --plan "$NUTMEG_PLAN" \
-    --out-dir "$NUTMEG_DATA_DIR" \
+    --outdir "$NUTMEG_DATA_DIR" \
     --workers "${NUTMEG_WORKERS:-16}"
+nutmeg build-shards finalize \
+    --plan "$NUTMEG_PLAN" \
+    --outdir "$NUTMEG_DATA_DIR"

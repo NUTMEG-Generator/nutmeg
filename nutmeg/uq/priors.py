@@ -1023,7 +1023,7 @@ def _solve_local_prior_from_sufficient_stats(
 
     w_loc_sum = max(prior.w_dial + prior.w_iso, 1e-12)
     sigma_local_unit = (prior.w_dial * prior.c_dial_blk + prior.w_iso * prior.d_iso) / w_loc_sum
-    d_eff_veto = max(min(float(dof), float(k_dim)), 1.0)
+    dof_eff = max(float(dof), 1.0)
     md = mode.strip().lower()
 
     if md == "global":
@@ -1051,11 +1051,13 @@ def _solve_local_prior_from_sufficient_stats(
     def _eval_bma_misfit(sig_loc_u: np.ndarray, h_f: np.ndarray, u_m: np.ndarray, q_r: np.ndarray) -> np.ndarray:
         sig_loc = float(local_cov_scale) * sig_loc_u + 1e-6 * np.eye(k_dim, dtype=np.float64)
         sig_loc = 0.5 * (sig_loc + sig_loc.T)
-        s_inv = sla.inv(sig_loc)
-        h_inner = 0.5 * ((s_inv + h_f) + (s_inv + h_f).T)
-        c_fac = sla.cho_factor(h_inner, lower=True, check_finite=False)
-        v_mat = sla.cho_solve(c_fac, u_m.T, check_finite=False).T
-        q_corr = np.einsum("ij,ij->i", u_m, v_mat)
+        l_sig = np.linalg.cholesky(sig_loc)
+        m_inner = np.eye(k_dim, dtype=np.float64) + l_sig.T @ h_f @ l_sig
+        m_inner = 0.5 * (m_inner + m_inner.T)
+        c_fac = sla.cho_factor(m_inner, lower=True, check_finite=False)
+        w_mat = u_m @ l_sig
+        z_mat = sla.cho_solve(c_fac, w_mat.T, check_finite=False).T
+        q_corr = np.einsum("ij,ij->i", w_mat, z_mat)
         return np.maximum(q_r - q_corr, 0.0)
 
     def _find_q_ref_by_diversity(q_vals: np.ndarray) -> float:
@@ -1137,23 +1139,23 @@ def _solve_local_prior_from_sufficient_stats(
                 if tr_loc > tr_rob_cap:
                     sigma_local_unit = sigma_local_unit * (tr_rob_cap / tr_loc)
                     misfit = _eval_bma_misfit(sigma_local_unit, h_fisher, u_mat, q_raw)
-        q_red = misfit / max(dof, 1.0)
-        q_veto_stat = misfit / d_eff_veto
-        q_veto_scale = max(1.0, float(np.min(q_red)))
+        q_red = misfit / dof_eff
+        q_veto_stat = q_red
+        q_veto_scale = max(1.0, float(np.min(q_veto_stat)))
     elif md == "exact_chi2_k200":
         if q_raw is None:
             raise ValueError("q_raw exact experimental chi2 is required for mode='exact_chi2_k200'")
         misfit = np.maximum(np.asarray(q_raw, dtype=np.float64), 0.0)
-        q_red = misfit / max(dof, 1.0)
-        q_veto_stat = misfit / d_eff_veto
-        q_veto_scale = max(1.0, float(np.min(q_red)))
+        q_red = misfit / dof_eff
+        q_veto_stat = q_red
+        q_veto_scale = max(1.0, float(np.min(q_veto_stat)))
     elif md == "wphys_local_k200":
         if q_wphys_raw is None:
             raise ValueError("w_phys pure-shape metric is required for mode='wphys_local_k200'")
-        misfit = np.maximum(np.asarray(q_wphys_raw, dtype=np.float64) / max(dof, 1.0), 0.0)
+        misfit = np.maximum(np.asarray(q_wphys_raw, dtype=np.float64) / dof_eff, 0.0)
         q_red = misfit
-        q_veto_stat = misfit * (max(dof, 1.0) / d_eff_veto)
-        q_veto_scale = max(1.0, float(np.min(q_red)))
+        q_veto_stat = misfit
+        q_veto_scale = max(1.0, float(np.min(q_veto_stat)))
     else:
         raise ValueError(f"Unknown local prior mode {mode!r}; expected bma_mog_k200|exact_chi2_k200|wphys_local_k200|global")
 
@@ -1562,13 +1564,16 @@ def compute_multi_experiment_local_t1_cov(
     if md == "bma_mog_k200":
         sig_loc = float(local_cov_scale) * sig_loc_u_final + 1e-6 * np.eye(k_dim, dtype=np.float64)
         sig_loc = 0.5 * (sig_loc + sig_loc.T)
-        s_inv = sla.inv(sig_loc)
+        l_sig = np.linalg.cholesky(sig_loc)
+        eye_k = np.eye(k_dim, dtype=np.float64)
         for ename, h_e, u_e, qr_e, _, _ in per_exp_cache:
             assert h_e is not None and u_e is not None and qr_e is not None
-            h_in_e = 0.5 * ((s_inv + h_e) + (s_inv + h_e).T)
-            c_e = sla.cho_factor(h_in_e, lower=True, check_finite=False)
-            v_e = sla.cho_solve(c_e, u_e.T, check_finite=False).T
-            per_exp_misfit[ename] = np.maximum(qr_e - np.einsum("ij,ij->i", u_e, v_e), 0.0)
+            m_in_e = eye_k + l_sig.T @ h_e @ l_sig
+            m_in_e = 0.5 * (m_in_e + m_in_e.T)
+            c_e = sla.cho_factor(m_in_e, lower=True, check_finite=False)
+            w_e = u_e @ l_sig
+            z_e = sla.cho_solve(c_e, w_e.T, check_finite=False).T
+            per_exp_misfit[ename] = np.maximum(qr_e - np.einsum("ij,ij->i", w_e, z_e), 0.0)
     elif md == "exact_chi2_k200":
         for ename, _, _, qr_e, _, _ in per_exp_cache:
             assert qr_e is not None

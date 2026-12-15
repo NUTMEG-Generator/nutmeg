@@ -43,9 +43,10 @@ from typing import Any, Mapping, Sequence
 
 import numpy as np
 
+from nutmeg.physics.constants import CM2_PER_GEV_MINUS2
+
 NUISANCE_RATE_EVENT_WEIGHT_KIND = "nuisance_fscale_wght"
 NUISANCE_RATE_SPEC_VERSION = "nuisflat_rate_v1"
-CM2_PER_GEV_MINUS2 = 0.3893793721e-27
 GEV_MINUS2_PER_CM2 = 1.0 / CM2_PER_GEV_MINUS2
 SIGMA_UNIT = "GeV^-2 per target nucleus (per target electron for target code 11); GENIE spline convention"
 MONO_CELL_RTOL = 1.0e-9

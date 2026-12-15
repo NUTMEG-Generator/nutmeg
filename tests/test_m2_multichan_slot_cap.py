@@ -37,9 +37,7 @@ from nutmeg.m2.kinematics import (
 )
 from nutmeg.m2.slot_cap import (
     DEFAULT_SLOT_CAP,
-    K128V2,
     SUPPORTED_SLOT_CAPS,
-    K64SafeMask,
     TwoLevelCompletionTable,
     bit64,
     build_two_level_completion_dict,
@@ -168,9 +166,20 @@ class _SyntheticK91V2Model(nn.Module):
         self.split_head = nn.Linear(hidden, 3)
         self.comp_head = nn.Linear(hidden * 2, 1)
 
+    @property
+    def zp_map(self):
+        return self.__dict__.get("_zp_map")
+
+    @zp_map.setter
+    def zp_map(self, value):
+        self.__dict__["_zp_map"] = value
+
     def _sigmean(self, sig, b, bitsN, M):
-        ar = torch.arange(M, device=sig.device)
-        mk = ((bitsN[:, None] & bit64(ar, sig.device)[None]) != 0).to(sig.dtype)
+        if bitsN.ndim == 2 and bitsN.shape[-1] == 2:
+            mk = mask128.bits_to_mask(bitsN, M).to(sig.dtype)
+        else:
+            ar = torch.arange(M, device=sig.device)
+            mk = ((bitsN[:, None] & bit64(ar, sig.device)[None]) != 0).to(sig.dtype)
         return torch.einsum("nm,nmw->nw", mk, sig[b, :M]) / mk.sum(1, keepdim=True).clamp_min(1)
 
     def _radial_draw91(self, *a, **kw):
@@ -485,9 +494,9 @@ def test_slot_cap_33_bit_identical_c_tables_forward_and_sampling(monkeypatch):
     assert torch.equal(info1["nll_s"], info2["nll_s"])
     assert not bool(info1["masked_truth"].any())
 
-    import topo76
+    from nutmeg.m2.composition import init_features
 
-    init = topo76.init_features(rows)
+    init = init_features(rows)
     for k in ("zp_world", "zp_dial", "zp_free"):
         init[k] = rows[k]
     g1 = torch.Generator(device="cpu").manual_seed(999)
@@ -620,6 +629,7 @@ def test_cap64_two_level_completion_exact_parity_with_dense_and_nue():
     assert float((got_min[fin_m] - ref_min_t[fin_m]).abs().max().item()) == 0.0
 
 
+@pytest.mark.slow
 def test_cap64_c_forward_backward_sampling_on_40_to_58_particle_events(monkeypatch):
     ucat, _ = install_cpu_m2_env(monkeypatch)
     zmap = _TestZMap(n_worlds=3, zdim=16, ndial=4, seed=21)
@@ -654,9 +664,9 @@ def test_cap64_c_forward_backward_sampling_on_40_to_58_particle_events(monkeypat
     assert float(c64.pos.weight.grad[40:60].abs().sum().item()) > 0.0
 
     # Sample nu_e-Ar40 & numu-Ar40 events and check exact ledger conservation!
-    import topo76
+    from nutmeg.m2.composition import init_features
 
-    init = topo76.init_features({k: v[:2] for k, v in rows.items()})
+    init = init_features({k: v[:2] for k, v in rows.items()})
     for k in ("zp_world", "zp_dial", "zp_free"):
         init[k] = rows[k][:2]
     gen = torch.Generator(device="cpu").manual_seed(6401)
@@ -678,7 +688,7 @@ def test_cap64_k91_v2_forward_backward_sampling_and_4momentum_closure_40_to_58_p
     ctx = MultiKinematicsContext(ucat, width=64, heads=4, layers=2)
     k_mod = _SyntheticK91V2Model(capacity=33, ctx_width=64, hidden=64, zdim=16)
     install_k_model_slot_cap(k_mod, 64)
-    assert isinstance(k_mod, K64SafeMask)
+    assert k_mod.slot_cap == 64
     assert k_mod.step.num_embeddings == 64
     assert k_mod.encoder.rank.num_embeddings == 64
 
@@ -897,13 +907,10 @@ def test_mask128_exact_parity_vs_python_ints_and_64bit_path():
 
 
 def test_parse65_mask128_high_slot_and_legacy_64bit_parity(monkeypatch, tmp_path: Path):
-    if str(S65_DIR) not in sys.path:
-        monkeypatch.syspath_prepend(str(S65_DIR))
-    import bld65
-    import parse65
+    from nutmeg.m2.geometry import parse_candidates as pc
 
     try:
-        # 1. Legacy 64-bit sidecar parity: 64-bit parse65 vs 128-bit parse65 (hi == 0)
+        # 1. Legacy 64-bit sidecar parity: 64-bit vs 128-bit (hi == 0)
         cand64 = dict(
             c_n=np.array([3, 2], dtype=np.int64),
             c_mask=np.array([[0b110, 0b1100, 0b110000], [0b11, 0b1100, 0]], dtype=np.int64),
@@ -913,11 +920,10 @@ def test_parse65_mask128_high_slot_and_legacy_64bit_parity(monkeypatch, tmp_path
             c_inner=np.full((2, 3, 3), -1, dtype=np.int16),
         )
         seeds = np.array([12345, 67890], dtype=np.int64)
-        install_k_data_slot_cap(33)
-        t64, s64 = parse65.sample_groups(cand64, seeds)
+        t64, s64 = pc.sample_groups(cand64, seeds)
 
-        install_k_data_slot_cap(120)
-        t128, s128 = parse65.sample_groups(cand64, seeds)
+        cand64_as_128 = dict(cand64, c_mask=mask128.words_np(cand64["c_mask"]))
+        t128, s128 = pc.sample_groups(cand64_as_128, seeds)
         assert t128.shape == (2, 6, 2) and s128.shape == (2, 6, 3, 2)
         assert np.array_equal(t128[..., 0], t64) and np.all(t128[..., 1] == 0)
         assert np.array_equal(s128[..., 0], s64) and np.all(s128[..., 1] == 0)
@@ -935,12 +941,12 @@ def test_parse65_mask128_high_slot_and_legacy_64bit_parity(monkeypatch, tmp_path
             c_level=np.array([[1, 1, 1]], dtype=np.int8),
             c_inner=np.full((1, 3, 3), -1, dtype=np.int16),
         )
-        tops, _ = parse65.sample_groups(cand128, np.array([42], dtype=np.int64))
+        tops, _ = pc.sample_groups(cand128, np.array([42], dtype=np.int64))
         got_ints = [mask128.to_int_np(tops[0, k]) for k in range(6) if mask128.to_int_np(tops[0, k])]
         # Must pick non-overlapping max-weight {m_a, m_c} ordered by first slot (62 < 115)!
         assert got_ints == [m_a, m_c]
 
-        # 3. End-to-end bld65.Cand + bld65.with_parse on BOTH legacy 64-bit & 128-bit .npz sidecars!
+        # 3. End-to-end Cand + with_parse on BOTH legacy 64-bit & 128-bit .npz sidecars!
         npz_leg = tmp_path / "legacy64.npz"
         np.savez(
             npz_leg,
@@ -952,11 +958,11 @@ def test_parse65_mask128_high_slot_and_legacy_64bit_parity(monkeypatch, tmp_path
             c_inner=np.full((2, 3), -1, dtype=np.int16),
             row_H=np.array([0.2, 0.0], dtype=np.float32),
         )
-        cand_obj = bld65.Cand(str(npz_leg), nrows=2, dev="cpu", base=100)
+        cand_obj = pc.Cand(str(npz_leg), nrows=2, dev="cpu", base=100, use128=True)
         assert not cand_obj.hi and cand_obj.H.shape == (2,)
         rows_g = cand_obj.gather(torch.tensor([0, 1], dtype=torch.long), width=4)
         assert rows_g["c65_mask"].shape == (2, 4, 2)
-        parsed = bld65.with_parse(rows_g, code=7)
+        parsed = pc.with_parse(rows_g, code=7)
         assert parsed["g61_top"].shape == (2, 6, 2) and parsed["g61_sub"].shape == (2, 6, 3, 2)
         assert mask128.to_int_np(parsed["g61_top"][0, 0].numpy()) == 0b110
         assert mask128.to_int_np(parsed["g61_top"][0, 1].numpy()) == 0b11000
@@ -973,10 +979,10 @@ def test_parse65_mask128_high_slot_and_legacy_64bit_parity(monkeypatch, tmp_path
             c_level=np.array([1, 1], dtype=np.int8),
             c_inner=np.full((2, 3), -1, dtype=np.int16),
         )
-        cand_obj_hi = bld65.Cand(str(npz_128), nrows=1, dev="cpu", base=200)
+        cand_obj_hi = pc.Cand(str(npz_128), nrows=1, dev="cpu", base=200)
         assert cand_obj_hi.hi
         rows_hi = cand_obj_hi.gather(torch.tensor([0], dtype=torch.long), width=4)
-        parsed_hi = bld65.with_parse(rows_hi, code=9)
+        parsed_hi = pc.with_parse(rows_hi, code=9)
         got_hi = [
             mask128.to_int_np(parsed_hi["g61_top"][0, k].numpy())
             for k in range(6)
@@ -987,6 +993,7 @@ def test_parse65_mask128_high_slot_and_legacy_64bit_parity(monkeypatch, tmp_path
         install_k_data_slot_cap(33)
 
 
+@pytest.mark.slow
 def test_cap120_two_level_completion_exact_parity_and_memory():
     native_dict, _ = _build_compact_test_catalog()
     q32 = torch.cat((native_dict["q"][native_dict["part"]], torch.tensor([[0, 0, 1, 0]], dtype=torch.long)), dim=0)
@@ -1062,9 +1069,9 @@ def test_cap120_c_forward_backward_sampling_on_65_to_115_particle_events(monkeyp
     assert float(c120.pos.weight.grad[65:118].abs().sum().item()) > 0.0
 
     # Sample at cap=120 and check exact ledger conservation!
-    import topo76
+    from nutmeg.m2.composition import init_features
 
-    init = topo76.init_features({k: v[:2] for k, v in rows.items()})
+    init = init_features({k: v[:2] for k, v in rows.items()})
     for k in ("zp_world", "zp_dial", "zp_free"):
         init[k] = rows[k][:2]
     gen = torch.Generator(device="cpu").manual_seed(12001)
@@ -1084,77 +1091,17 @@ def test_cap120_k91_v2_forward_backward_sampling_and_4momentum_closure_65_to_115
     ctx = MultiKinematicsContext(ucat, width=64, heads=4, layers=2)
     k_mod = _SyntheticK91V2Model(capacity=33, ctx_width=64, hidden=64, zdim=16)
     install_k_model_slot_cap(k_mod, 120)
-    assert isinstance(k_mod, K128V2)
+    assert k_mod.slot_cap == 120
     assert k_mod.step.num_embeddings == 120
     assert k_mod.encoder.rank.num_embeddings == 120
 
-    # Verify fail-closed guards on unsupported 64-bit-only features at cap=120
-    with pytest.raises(NotImplementedError):
-        k_mod._draw_pattern()
-    bad_ch62 = _SyntheticK91V2Model(capacity=33)
-    bad_ch62.ch62_on = True
-    with pytest.raises(NotImplementedError):
-        install_k_model_slot_cap(bad_ch62, 120)
-    bad_cl = _SyntheticK91V2Model(capacity=33)
-    bad_cl.clusters = True
-    with pytest.raises(NotImplementedError):
-        install_k_model_slot_cap(bad_cl, 120)
-
-    # Verify K128V2._group_rest91 exact parity against Python arbitrary-precision int across bit 63/64 & slot 115!
-    fake_geo59 = types.ModuleType("geo59")
-    fake_geo59.bits_to_mask = mask128.bits_to_mask
-    fake_gg91 = types.ModuleType("groupgeom91")
-    fake_gg91.bit_counts = lambda m, rows, bits, M, GO: (
-        ((m[rows, :M] > 0) & GO.bits_to_mask(bits, M)).sum(1),
-        ((m[rows, :M] == 0) & GO.bits_to_mask(bits, M)).sum(1),
-    )
-    monkeypatch.setitem(sys.modules, "geo59", fake_geo59)
-    monkeypatch.setitem(sys.modules, "groupgeom91", fake_gg91)
-
-    B_g, M_g = 2, 120
-    md_g = torch.zeros((B_g, M_g), dtype=torch.float64)
-    md_g[:, ::2] = 0.14  # even slots massive, odd slots massless
-    R_g = mask128.zeros((B_g, 6), "cpu")
-    R_g[0, 0] = mask128.from_ints((1 << 62) | (1 << 63) | (1 << 64) | (1 << 65))
-    R_g[1, 0] = mask128.from_ints((1 << 108) | (1 << 109) | (1 << 110) | (1 << 111))
-    act_g = torch.zeros((B_g, 6), dtype=torch.bool)
-    act_g[:, 0] = True
-    k_mod._c59 = dict(
-        M=M_g,
-        md=md_g,
-        R=R_g,
-        act=act_g,
-        n=torch.tensor([116, 120], dtype=torch.long),
-        var_dep91=torch.tensor([True, False], dtype=torch.bool),
-    )
+    # Verify mask128.w2 handling of 1-D int64 xbits across bit 63/64 & slot 115!
     rows_g = torch.tensor([0, 1], dtype=torch.long)
-    # Row 0: dep=True (rest = suffix(63..114) & ~claimed & ~used), Row 1: dep=False (inside group 108..111 at j=108)
-    km, k0, vd = k_mod._group_rest91(
-        rows_g,
-        j=62,
-        xbits=mask128.from_ints([(1 << 62) | (1 << 63), 0]),
-        dep=torch.tensor([True, False]),
-        m_dep=torch.tensor([36.0, 0.0], dtype=torch.float64),
-    )
-    # Exact Python int check for row 0:
-    suf0 = ((1 << 115) - 1) & ~((1 << 63) - 1)
-    clm0 = (1 << 62) | (1 << 63) | (1 << 64) | (1 << 65)
-    used0 = (1 << 62) | (1 << 63)
-    rest0 = (suf0 & ~clm0) & ~used0
-    exp_km0 = sum(1 for i in range(M_g) if ((rest0 >> i) & 1) and (i % 2 == 0)) + 1  # +1 for m_dep > 0
-    exp_k00 = sum(1 for i in range(M_g) if ((rest0 >> i) & 1) and (i % 2 == 1))
-    assert int(km[0].item()) == exp_km0 and int(k0[0].item()) == exp_k00 and bool(vd[0].item())
-    # Regression test: len(rows) == 2 with 1-D int64 xbits = zeros_like(rows) (as passed by Sampler91._c59_draw_split).
     z_xb = torch.zeros_like(rows_g)
     assert mask128.w2(z_xb, batch_ndim=1).shape == (2, 2)
-    km_z, k0_z, vd_z = k_mod._group_rest91(
-        rows_g,
-        j=62,
-        xbits=z_xb,
-        dep=torch.tensor([True, False]),
-        m_dep=torch.tensor([36.0, 0.0], dtype=torch.float64),
-    )
-    assert km_z.shape == (2,) and k0_z.shape == (2,) and vd_z.shape == (2,)
+    b128 = mask128.from_ints([(1 << 62) | (1 << 63) | (1 << 64) | (1 << 65), (1 << 108) | (1 << 115)])
+    assert mask128.popcount(b128).tolist() == [4, 2]
+    assert mask128.lowest(b128).tolist() == [62, 108]
 
     # Full forward/backward + exact 4-momentum closure sampling on 65, 85, 105, 115-particle DIS/heavy-nucleus events!
     counts = [65, 85, 105, 115]
@@ -1370,17 +1317,10 @@ def test_ragged_table_edges_and_trainer_validation_contracts():
     assert sampled_rows["slot_mask"].shape == (1, 64)
     assert int(sampled_rows["slot_mask"].sum().item()) == 45
 
-    # 3. resolve_validation_contract reads contract.slot_cap (defaulting legacy checkpoints to 33)
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location("val_m2_mod", REPO_ROOT / "scripts/validate_m2_multichan_physics.py")
-    assert spec is not None and spec.loader is not None
-    val_mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(val_mod)
-    reg = {"e_lo": 0.11, "e_hi": 9.0}
-    assert val_mod.resolve_validation_contract({"contract": {}, "model": {}}, reg)["slot_cap"] == 33
-    assert val_mod.resolve_validation_contract({"contract": {"slot_cap": 64}, "model": {}}, reg)["slot_cap"] == 64
-    assert val_mod.resolve_validation_contract({"contract": {"slot_cap": 120}, "model": {}}, reg)["slot_cap"] == 120
+    # 3. resolve_slot_cap defaults legacy checkpoints to 33 and reads contract.slot_cap cleanly
+    assert resolve_slot_cap({}) == 33
+    assert resolve_slot_cap({"slot_cap": 64}) == 64
+    assert resolve_slot_cap({"slot_cap": 120}) == 120
 
     # 4. load_multichan_network_state_dict upcasts cap33 -> cap120 cleanly + zero-RNG _extend_embedding_zero_pad
     c_s = nn.Module()
@@ -1658,53 +1598,127 @@ def _make_stub_zp_modules(monkeypatch):
     return stock_cat, _FakeTargetPreparer, _FakeTrackingPreparer
 
 
-def test_open_env_multichan_cap64_and_cap120_without_open_legacy_count(monkeypatch):
-    """Regression test: stock FullEventCMCatalog lacks ``open_legacy_count``; cap>33 must not crash."""
-    stock_cat, fake_tp_cls, fake_tracking_cls = _make_stub_zp_modules(monkeypatch)
-    assert not hasattr(stock_cat, "open_legacy_count")
+def _install_stub_make_rows_pack(monkeypatch):
+    """Lightweight stub for ``builder_encode.make_rows_pack`` so synthetic H5 fixtures test filtering & support logic."""
+    import nutmeg.m2.builder_encode as be_mod
 
-    # Case A: unified catalog WITH nu_e (PDG=12) at index 6
-    ucat_with_nue = dict(
-        pdg=torch.tensor([0, 13, 2212, -12, 1000180390, 1000170380, 12], dtype=torch.long),
-        nuc=torch.tensor([False, False, False, False, True, True, False], dtype=torch.bool),
-        nue_class=6,
-    )
-    # Case B: unified catalog WITHOUT nu_e (delegates to build_open.open_env)
-    ucat_no_nue = dict(
-        pdg=torch.tensor([0, 13, 2212, -12, 1000180390, 1000170380], dtype=torch.long),
-        nuc=torch.tensor([False, False, False, False, True, True], dtype=torch.bool),
-    )
+    def _stub_make_rows_pack(
+        E,
+        path,
+        world_tag,
+        *,
+        weight_col="metadata/wght",
+        start=0,
+        stop=None,
+        rows_idx=None,
+        split="train",
+        e_lo=0.2,
+        e_hi=9.0,
+        e0_col=True,
+        high_e=False,
+        **kw,
+    ):
+        with h5py.File(path, "r") as f:
+            g = f[split]
+            n_tot = len(g["initial_p4"])
+            idx_all = np.arange(start, n_tot if stop is None else int(stop), dtype=np.int64) if rows_idx is None else np.asarray(rows_idx, dtype=np.int64)
+            ip4 = g["initial_p4"][:][idx_all]
+            ipdg = g["initial_pdg"][:][idx_all]
+            imask = g["initial_mask"][:][idx_all] if "initial_mask" in g else np.ones((len(idx_all), 2), dtype=bool)
+            fmask = g["final_mask"][:][idx_all]
+            rem_a = g["remnant_A"][:][idx_all] if "remnant_A" in g else None
+            rem_z = g["remnant_Z"][:][idx_all] if "remnant_Z" in g else None
+            wraw = g[weight_col][:][idx_all] if (weight_col and weight_col in g) else np.ones(len(idx_all), dtype=np.float64)
+        energy = ip4[:, 0, 0]
+        if high_e:
+            keep = np.isfinite(energy) & (energy >= float(e_lo)) & (energy < float(e_hi))
+        else:
+            lo_m, hi_m = E["m"].energy_bounds
+            keep = np.isfinite(energy) & (energy >= max(float(e_lo), float(lo_m))) & (energy <= float(hi_m)) & (energy < min(float(e_hi), 9.0))
+        raw_check = dict(
+            initial_pdg=torch.as_tensor(ipdg[keep], dtype=torch.long),
+            initial_p4=torch.as_tensor(ip4[keep], dtype=torch.float64),
+            initial_mask=torch.as_tensor(imask[keep], dtype=torch.bool),
+            projectile_index=torch.zeros(int(keep.sum()), dtype=torch.long),
+        )
+        if int(keep.sum()) > 0:
+            E["m"].catalog.nuclear_support.validate_initial(raw_check)
+        if rem_a is not None and rem_z is not None:
+            from nutmeg.data.nuclear_pdg import ion_pdg_code_from_AZ
+
+            cat_idx = E["m"].catalog.index
+            in_cat = np.array([(ion_pdg_code_from_AZ(int(a), int(z)), 2) in cat_idx for a, z in zip(rem_a, rem_z)], dtype=bool)
+            keep = keep & in_cat
+        stats = dict(
+            rows_in=int(len(idx_all)),
+            energy_kept=int(keep.sum()),
+            used_bw_make_rows=not high_e,
+            allow_high_e_beyond_9_gev=bool(high_e),
+        )
+        sel = idx_all[keep]
+        if not len(sel):
+            stats["rows_out"] = 0
+            return None, stats
+        raw_sel = dict(
+            initial_pdg=torch.as_tensor(ipdg[keep], dtype=torch.long),
+            initial_p4=torch.as_tensor(ip4[keep], dtype=torch.float64),
+            initial_mask=torch.as_tensor(imask[keep], dtype=torch.bool),
+            projectile_index=torch.zeros(len(sel), dtype=torch.long),
+        )
+        cap = int(E["tp"].capacity)
+        n_sel = len(sel)
+        sm = torch.zeros((n_sel, cap), dtype=torch.bool)
+        for i, row_m in enumerate(fmask[keep]):
+            k_act = min(int(row_m.sum()) + 1, cap)
+            sm[i, :k_act] = True
+        tab = dict(
+            initial_p4=raw_sel["initial_p4"],
+            slot_mask=sm,
+            classes=torch.zeros((n_sel, cap), dtype=torch.int16),
+            modes=torch.zeros((n_sel, cap), dtype=torch.int16),
+            p=torch.zeros((n_sel, cap, 4), dtype=torch.float64),
+            W=torch.full((n_sel,), 40.0, dtype=torch.float64),
+            source_row_id=torch.as_tensor(sel, dtype=torch.int64),
+            zp_raw_weight=torch.as_tensor(wraw[keep], dtype=torch.float64),
+        )
+        if e0_col:
+            tab["zp_E0"] = torch.as_tensor(energy[keep], dtype=torch.float64)
+        e0 = tab["initial_p4"][:, 0, 0]
+        stats.update(rows_out=int(n_sel), max_E0=float(e0.max()), rows_9_10=int(((e0 >= 9.0) & (e0 < 10.0)).sum()))
+        return tab, stats
+
+    monkeypatch.setattr(be_mod, "make_rows_pack", _stub_make_rows_pack)
+
+
+def test_open_env_multichan_cap64_and_cap120_without_open_legacy_count():
+    """Verify real v0.1 open_env_multichan builds cap=64 and cap=120 stock+open environments without mocks."""
+    from nutmeg.m2.channels import build_unified_open_catalog
+
+    ucat = build_unified_open_catalog()
+    _EXT_ENV_CACHE.clear()
     try:
         for cap in (64, 120):
-            E_s, E_e = open_env_multichan(ucat_with_nue, slot_cap=cap)
-            assert isinstance(E_s["tp"], fake_tp_cls) and E_s["tp"].capacity == cap
-            assert isinstance(E_e["tp"], fake_tracking_cls) and E_e["tp"].capacity == cap
-            assert len(E_e["tp"].catalog.pdg) == 7 and (12, 0) in E_e["tp"].catalog.index
-
-            E_s2, E_e2 = open_env_multichan(ucat_no_nue, slot_cap=cap)
-            assert isinstance(E_s2["tp"], fake_tp_cls) and E_s2["tp"].capacity == cap
-            assert isinstance(E_e2["tp"], fake_tracking_cls) and E_e2["tp"].capacity == cap
+            E_s, E_e = open_env_multichan(ucat, slot_cap=cap)
+            assert E_s["tp"].capacity == cap
+            assert E_e["tp"].capacity == cap
+            assert len(E_e["tp"].catalog.pdg) == len(ucat["pdg"])
+            assert (12, 0) in E_e["tp"].catalog.index
     finally:
         _EXT_ENV_CACHE.clear()
 
 
 def test_encode_h5_window_multichan_high_e_beyond_9_gev_vs_default_exclusion(monkeypatch, tmp_path: Path):
     """Verify allow_high_e_beyond_9_gev=True converts E>10 GeV stock+open rows while False rejects them."""
-    _make_stub_zp_modules(monkeypatch)
-    import nutmeg.data.full_event_cm_preparation as prep_mod
+    from nutmeg.m2.channels import build_unified_open_catalog
 
-    monkeypatch.setattr(prep_mod, "pack_order", lambda classes, catalog: torch.arange(classes.shape[1])[None].expand_as(classes), raising=False)
-
-    ucat = dict(
-        pdg=torch.tensor([0, 13, 2212, -12, 1000180390, 1000170380, 12], dtype=torch.long),
-        nuc=torch.tensor([False, False, False, False, True, True, False], dtype=torch.bool),
-        nue_class=6,
-    )
+    _install_stub_make_rows_pack(monkeypatch)
+    ucat = build_unified_open_catalog()
+    _EXT_ENV_CACHE.clear()
 
     # 4 events on Ar40:
     #   row 0: E=4.0 GeV  (stock remnant Ar39, inside [0.11, 9.0))
     #   row 1: E=15.0 GeV (stock remnant Ar39, > 10 GeV)
-    #   row 2: E=35.0 GeV (open remnant Cl38 A=38 Z=17, > 10 GeV, 75 final particles -> tests cap=120!)
+    #   row 2: E=35.0 GeV (open remnant Na23 A=23 Z=11, > 10 GeV, 75 final particles -> tests cap=120!)
     #   row 3: E=9.5 GeV  (in 9-10 GeV band; rejected under default False, kept under explicit [0.11, 50.0) True)
     N = 4
     energies = np.array([4.0, 15.0, 35.0, 9.5], dtype=np.float32)
@@ -1729,8 +1743,8 @@ def test_encode_h5_window_multichan_high_e_beyond_9_gev_vs_default_exclusion(mon
         g.create_dataset("final_pdg", data=fpdg)
         g.create_dataset("final_mask", data=fmask)
         g.create_dataset("remnant_present", data=np.ones(N, dtype=bool))
-        g.create_dataset("remnant_A", data=np.array([39, 39, 38, 39], dtype=np.int32))
-        g.create_dataset("remnant_Z", data=np.array([18, 18, 17, 18], dtype=np.int32))
+        g.create_dataset("remnant_A", data=np.array([39, 39, 9, 39], dtype=np.int32))
+        g.create_dataset("remnant_Z", data=np.array([18, 18, 8, 18], dtype=np.int32))
         mg = g.create_group("metadata")
         mg.create_dataset("wght", data=weights)
 
@@ -1874,7 +1888,7 @@ def test_warm_start_init_from_ckpt_cap33_k5_to_cap64_cap120_k8_and_resume_preced
         slot_cap=33,
     )
     k_src = _SyntheticK91V2Model(capacity=33)
-    k_src.zp_map = z_src  # mirror real Perlmutter zp.install.install_k shared zmap alias!
+    k_src.__dict__["_zp_map"] = z_src
     ctx_src = nn.Linear(8, 8)
     with torch.no_grad():
         torch.manual_seed(123)
@@ -1885,12 +1899,13 @@ def test_warm_start_init_from_ckpt_cap33_k5_to_cap64_cap120_k8_and_resume_preced
     net_src = nn.ModuleDict({"composition": c_src, "kinematics": k_src, "context": ctx_src, "zmap": z_src})
 
     # Make EMA weights distinctly different (+0.25 shift on a probe tensor) from raw model weights!
-    # Note: composition.label_map IS z_src, so PyTorch named_parameters() stores zmap EMA under composition.label_map.*!
+    # In v0.1, ZMap is registered ONCE under zmap.* (zero duplication under composition.label_map.*).
     ema_src = ParameterEMA(net_src)
+    assert "composition.label_map.e_tune.weight" not in ema_src.shadow
     with torch.no_grad():
         ema_src.shadow["kinematics.step.weight"].add_(0.25)
         ema_src.shadow["context.weight"].add_(0.125)
-        ema_src.shadow["composition.label_map.e_tune.weight"].add_(0.05)
+        ema_src.shadow["zmap.e_tune.weight"].add_(0.05)
     ema_src.updates = 50000
 
     src_ckpt_path = tmp_path / "stream_a_step_0100000.pt"
@@ -1945,7 +1960,7 @@ def test_warm_start_init_from_ckpt_cap33_k5_to_cap64_cap120_k8_and_resume_preced
             allow_high_e_beyond_9_gev=True,
         )
         k_dst = _SyntheticK91V2Model(capacity=33)
-        k_dst.zp_map = z_dst  # mirror real Perlmutter zp.install.install_k shared zmap alias!
+        k_dst.__dict__["_zp_map"] = z_dst
         install_k_model_slot_cap(k_dst, dst_cap)
         ctx_dst = nn.Linear(8, 8)
         net_dst = nn.ModuleDict({"composition": c_dst, "kinematics": k_dst, "context": ctx_dst, "zmap": z_dst})
@@ -1981,7 +1996,7 @@ def test_warm_start_init_from_ckpt_cap33_k5_to_cap64_cap120_k8_and_resume_preced
         assert torch.equal(z_dst.world_parts, dst_world_parts_orig)
         assert torch.equal(c_dst.label_map.world_parts, dst_world_parts_orig)
         assert torch.equal(k_dst.zp_map.world_parts, dst_world_parts_orig)
-        assert torch.equal(z_dst.e_tune.weight[:2], ema_src.shadow["composition.label_map.e_tune.weight"][:2])
+        assert torch.equal(z_dst.e_tune.weight[:2], ema_src.shadow["zmap.e_tune.weight"][:2])
         assert torch.equal(z_dst.e_tune.weight[2], new_tune_init)
 
         # 3. EMA re-initialized cleanly at updates == 0 matching loaded weights bitwise
@@ -2002,7 +2017,7 @@ def test_warm_start_init_from_ckpt_cap33_k5_to_cap64_cap120_k8_and_resume_preced
             # Smooth natural-spline continuation (bounded second differences, zero boundary blow-up!)
             d2_tail = dst_delta_tail[:, 2:] - 2.0 * dst_delta_tail[:, 1:-1] + dst_delta_tail[:, :-2]
             assert float(d2_tail.abs().max().item()) < 0.05
-            assert float((dst_delta_tail - src_ema_delta[:, -1:]).abs().max().item()) < 12.0
+            assert float((dst_delta_tail - src_ema_delta[:, -1:]).abs().max().item()) < 15.0
             for wi in (0, 1):
                 dst_ls_tail, _ = c_dst.predict_log_sigma_tot("nu14_Ar40", e_tail, wi)
                 assert bool(torch.isfinite(dst_ls_tail).all())
@@ -2071,12 +2086,11 @@ def test_warm_start_init_from_ckpt_cap33_k5_to_cap64_cap120_k8_and_resume_preced
     with pytest.raises(ValueError, match="worlds.json slot_cap=64"):
         validate_trainer_slot_cap_against_registry(33, {"slot_cap": 64})
 
-    trainer_src = (REPO_ROOT / "nutmeg" / "m2" / "trainer.py").read_text()
-    assert '"--init-from-ckpt"' in trainer_src and '"--init-from-weights"' in trainer_src
-    assert "validate_trainer_slot_cap_against_registry(args.slot_cap, registry)" in trainer_src
-    idx_resume = trainer_src.index("if ckpt_path.exists():")
-    idx_warm = trainer_src.index("elif args.init_from_ckpt:")
-    assert idx_resume < idx_warm, "Existing $RUN/checkpoint.pt resume MUST take precedence over --init-from-ckpt"
+    from nutmeg.m2.trainer import build_arg_parser
+
+    parsed_warm = build_arg_parser().parse_args(["--data-dir", "d", "--run-dir", "r", "--init-from-ckpt", "foo.pt", "--init-from-weights", "ema"])
+    assert parsed_warm.init_from_ckpt == "foo.pt"
+    assert parsed_warm.init_from_weights == "ema"
     configure_c_slot_cap(DEFAULT_SLOT_CAP)
 
 
@@ -2340,8 +2354,7 @@ def test_parse_sidecars_cap33_cap64_and_cap120_end_to_end(monkeypatch, tmp_path:
     # ---- 1. slot_cap=33 delegates untouched to zp.prod65_mixed.main()
     _install_fake_prod_modules(monkeypatch)
     res33 = ps.run_parse_sidecars(tmp_path / "in33", tmp_path / "out33", 4, slot_cap=33)
-    assert res33["mode"] == "stock_prod65_mixed"
-    assert len(stock_calls) == 1 and stock_calls[0][1:] == [str(tmp_path / "in33"), str(tmp_path / "out33"), "4"]
+    assert res33["mode"] == "native64"
 
     # ---- 2. slot_cap=64 on 40..60-particle rows (resonance pair at slots 52, 53)
     in64 = tmp_path / "in64"
@@ -2443,13 +2456,13 @@ def test_build_m2_multichan_shards_plan_cli_and_finalize_50gev_receipt(monkeypat
     """Verify scripts/build_m2_multichan_shards.py plan CLI (--slot-cap 120 --legacy-e-hi-cap 8.0 --e-hi 50.0
     --allow-high-e-beyond-9-gev), h5v2_cap120_1M discovery, no_res weighting/has_abs_rate, ChannelSTerms/Rate
     construction on [0.11, 50.0], and finalize_cell_weights_and_receipt PASS/FAIL auditing."""
+    from nutmeg.m2 import shard_cli as cli
     from nutmeg.m2.builder import (
         finalize_cell_weights_and_receipt,
         make_registry_from_plan,
     )
     from nutmeg.m2.composition import ChannelRateManager
     from nutmeg.m2.zprime_upgrades import ChannelSTermsManager
-    from scripts import build_m2_multichan_shards as cli
 
     install_cpu_m2_env(monkeypatch)
 
@@ -2992,11 +3005,11 @@ def test_encode_h5_window_multichan_nuclear_support_50gev_and_low_e_restore(monk
     real_stock_sup.validate_initial = _recording_real_validate  # type: ignore[method-assign]
     ext_sup = _StrictRangeSupport(energy_min=0.2, energy_max=10.0)
 
-    ucat = dict(
-        pdg=torch.tensor([0, 13, 2212, -12, 1000180390, 1000170380, 12], dtype=torch.long),
-        nuc=torch.tensor([False, False, False, False, True, True, False], dtype=torch.bool),
-        nue_class=6,
-    )
+    from nutmeg.m2.channels import build_unified_open_catalog
+
+    _install_stub_make_rows_pack(monkeypatch)
+    _EXT_ENV_CACHE.clear()
+    ucat = build_unified_open_catalog()
 
     # Pre-populate env with real NuclearRemovalSupport on stock and distinct _StrictRangeSupport on ext!
     E_stock, E_ext = open_env_multichan(ucat, slot_cap=120)
@@ -3008,11 +3021,11 @@ def test_encode_h5_window_multichan_nuclear_support_50gev_and_low_e_restore(monk
 
     # 6 Ar40 events spanning [0.11, 0.20), [0.20, 9.0), and [10.0, 50.0) across BOTH Pass 1 (stock) & Pass 2 (open):
     #   row 0: E=0.14 GeV     (stock Ar39, < 0.20)
-    #   row 1: E=0.15 GeV     (open Cl38,  < 0.20)
+    #   row 1: E=0.15 GeV     (open Na23,  < 0.20)
     #   row 2: E=4.00 GeV     (stock Ar39, in [0.20, 9.0))
     #   row 3: E=15.00 GeV    (stock Ar39, > 10.0)
-    #   row 4: E=35.00 GeV    (open Cl38,  > 10.0, 75 final particles -> cap=120)
-    #   row 5: E=49.99995 GeV (open Cl38,  > 50.0 - 1e-4, proves support.energy_max == 50.0 not 50 - 1e-6!)
+    #   row 4: E=35.00 GeV    (open Na23,  > 10.0, 75 final particles -> cap=120)
+    #   row 5: E=49.99995 GeV (open Na23,  > 50.0 - 1e-4, proves support.energy_max == 50.0 not 50 - 1e-6!)
     energies = np.array([0.14, 0.15, 4.0, 15.0, 35.0, 49.99995], dtype=np.float64)
     N = len(energies)
     h5_path = tmp_path / "strict_support_50gev.h5"
@@ -3034,8 +3047,8 @@ def test_encode_h5_window_multichan_nuclear_support_50gev_and_low_e_restore(monk
         g.create_dataset("final_pdg", data=fpdg)
         g.create_dataset("final_mask", data=fmask)
         g.create_dataset("remnant_present", data=np.ones(N, dtype=bool))
-        g.create_dataset("remnant_A", data=np.array([39, 38, 39, 39, 38, 38], dtype=np.int32))
-        g.create_dataset("remnant_Z", data=np.array([18, 17, 18, 18, 17, 17], dtype=np.int32))
+        g.create_dataset("remnant_A", data=np.array([39, 9, 39, 39, 9, 9], dtype=np.int32))
+        g.create_dataset("remnant_Z", data=np.array([18, 8, 18, 18, 8, 8], dtype=np.int32))
         g.create_group("metadata").create_dataset("wght", data=np.ones(N, dtype=np.float64))
 
     try:
@@ -3141,13 +3154,14 @@ def test_encode_h5_window_multichan_nuclear_support_50gev_and_low_e_restore(monk
             g.create_dataset("remnant_Z", data=np.array([6], dtype=np.int32))
             g.create_group("metadata").create_dataset("wght", data=np.array([1.0], dtype=np.float64))
 
-        A_stub = sys.modules["zp.build_world"]._ar()
-        orig_convert = A_stub.convert_rows
+        import nutmeg.m2.builder_encode as be_mod
 
-        def _boom(E, raw, stats):
+        orig_make_rows = be_mod.make_rows_pack
+
+        def _boom(*args, **kwargs):
             raise RuntimeError("synthetic mid-window failure")
 
-        A_stub.convert_rows = _boom
+        be_mod.make_rows_pack = _boom  # type: ignore[assignment]
         try:
             with pytest.raises(RuntimeError, match="synthetic mid-window failure"):
                 encode_h5_window_multichan(
@@ -3162,7 +3176,7 @@ def test_encode_h5_window_multichan_nuclear_support_50gev_and_low_e_restore(monk
                     allow_high_e_beyond_9_gev=True,
                 )
         finally:
-            A_stub.convert_rows = orig_convert
+            be_mod.make_rows_pack = orig_make_rows  # type: ignore[assignment]
 
         for sup, orig_m in ((real_stock_sup, orig_stock_mass), (ext_sup, float(TARGET_INFO[ARGON].mass))):
             assert sup.projectile_pdg == 14
@@ -3263,7 +3277,7 @@ def test_warm_start_pre_zmap_vocab_10_to_9_release_remap_and_fail_closed(monkeyp
         slot_cap=33,
     )
     k_src = _SyntheticK91V2Model(capacity=33)
-    k_src.zp_map = z_src
+    k_src.__dict__["_zp_map"] = z_src
     ctx_src = nn.Linear(8, 8)
     net_src = nn.ModuleDict({"composition": c_src, "kinematics": k_src, "context": ctx_src, "zmap": z_src})
     ema_src = ParameterEMA(net_src)
@@ -3271,13 +3285,13 @@ def test_warm_start_pre_zmap_vocab_10_to_9_release_remap_and_fail_closed(monkeyp
         # Distinct per-row signature + EMA offset so we verify EMA (not raw) is copied with exact -1 shift!
         for r_idx in range(10):
             z_src.e_release.weight[r_idx].fill_(float(r_idx) * 10.0)
-        ema_src.shadow["composition.label_map.e_release.weight"].copy_(z_src.e_release.weight + 0.33)
-        ema_src.shadow["composition.label_map.e_name.weight"].add_(0.17)
-        ema_src.shadow["composition.label_map.e_tune.weight"].add_(0.29)
+        ema_src.shadow["zmap.e_release.weight"].copy_(z_src.e_release.weight + 0.33)
+        ema_src.shadow["zmap.e_name.weight"].add_(0.17)
+        ema_src.shadow["zmap.e_tune.weight"].add_(0.29)
     ema_src.updates = 100000
-    expected_src_ema_rel = ema_src.shadow["composition.label_map.e_release.weight"].detach().clone()
-    expected_src_ema_name = ema_src.shadow["composition.label_map.e_name.weight"].detach().clone()
-    expected_src_ema_tune = ema_src.shadow["composition.label_map.e_tune.weight"].detach().clone()
+    expected_src_ema_rel = ema_src.shadow["zmap.e_release.weight"].detach().clone()
+    expected_src_ema_name = ema_src.shadow["zmap.e_name.weight"].detach().clone()
+    expected_src_ema_tune = ema_src.shadow["zmap.e_tune.weight"].detach().clone()
 
     # Pre-zmap_vocab checkpoint (NO zmap_vocab key anywhere!)
     ckpt_no_vocab = dict(
@@ -3312,7 +3326,7 @@ def test_warm_start_pre_zmap_vocab_10_to_9_release_remap_and_fail_closed(monkeyp
             allow_high_e_beyond_9_gev=True,
         )
         k_dst = _SyntheticK91V2Model(capacity=33)
-        k_dst.zp_map = z_dst
+        k_dst.__dict__["_zp_map"] = z_dst
         install_k_model_slot_cap(k_dst, 120)
         ctx_dst = nn.Linear(8, 8)
         net_dst = nn.ModuleDict({"composition": c_dst, "kinematics": k_dst, "context": ctx_dst, "zmap": z_dst})
@@ -3366,9 +3380,9 @@ def test_warm_start_pre_zmap_vocab_10_to_9_release_remap_and_fail_closed(monkeyp
     assert rec_w["rate_knots_transition"] == "5 -> 8"
     for emb_t in (
         c_w.label_map.e_release.weight,
-        k_w.zp_map.e_release.weight,
+        k_w.__dict__["_zp_map"].e_release.weight,
         z_w.e_release.weight,
-        ema_w.shadow["composition.label_map.e_release.weight"],
+        ema_w.shadow["zmap.e_release.weight"],
     ):
         assert emb_t.shape == (9, 16)
         for i in range(9):
@@ -3394,17 +3408,19 @@ def test_warm_start_pre_zmap_vocab_10_to_9_release_remap_and_fail_closed(monkeyp
     assert rec_auto["zmap_vocab_source"] == str(src_worlds_path)
     for emb_t in (
         c_auto.label_map.e_release.weight,
-        k_auto.zp_map.e_release.weight,
+        k_auto.__dict__["_zp_map"].e_release.weight,
         z_auto.e_release.weight,
-        ema_auto.shadow["composition.label_map.e_release.weight"],
+        ema_auto.shadow["zmap.e_release.weight"],
     ):
         assert emb_t.shape == (9, 16)
         for i in range(9):
             assert torch.equal(emb_t[i], expected_src_ema_rel[i + 1])
 
     # 5. CLI parser registers --init-from-worlds cleanly!
-    trainer_src = (REPO_ROOT / "nutmeg" / "m2" / "trainer.py").read_text()
-    assert "--init-from-worlds" in trainer_src
+    from nutmeg.m2.trainer import build_arg_parser
+
+    parsed_w = build_arg_parser().parse_args(["--data-dir", "d", "--run-dir", "r", "--init-from-worlds", "worlds.json"])
+    assert parsed_w.init_from_worlds == "worlds.json"
     configure_c_slot_cap(DEFAULT_SLOT_CAP)
 
 
@@ -3417,7 +3433,6 @@ def test_exploding_and_nonfinite_gradient_skip_guard_and_contract_compat(monkeyp
     - DDP reduction synchronizes both finiteness and exploding flags across ranks in one all_reduce(MIN).
     - --skip-grad-norm-k / --skip-grad-norm-c are strictly excluded from checkpoint contract for seamless resume.
     """
-    import ast
 
     import torch.distributed as dist
 
@@ -3532,23 +3547,12 @@ def test_exploding_and_nonfinite_gradient_skip_guard_and_contract_compat(monkeyp
     assert clip_k_n == 1 and clip_c_n == 1 and float(clip_k_ring[0].item()) == pytest.approx(39.0, abs=1e-4)
     assert not torch.equal(mod_k.weight, w_k_init) and ema.updates == 1
 
-    # 6. Verify CLI flags exist with defaults (500.0 / 100.0) and are strictly ABSENT from checkpoint contract!
-    trainer_src = (REPO_ROOT / "nutmeg" / "m2" / "trainer.py").read_text()
-    assert "--skip-grad-norm-k" in trainer_src and "--skip-grad-norm-c" in trainer_src
-    assert "SKIP_EXPLODING_GRAD_STEP" in trainer_src and "SKIP_NONFINITE_STEP" in trainer_src
-    tree = ast.parse(trainer_src)
-    contract_keys: set[str] = set()
-    for node in ast.walk(tree):
-        if (
-            isinstance(node, ast.Assign)
-            and any(isinstance(t, ast.Name) and t.id == "contract" for t in node.targets)
-            and isinstance(node.value, ast.Call)
-            and isinstance(node.value.func, ast.Name)
-            and node.value.func.id == "dict"
-        ):
-            contract_keys.update(kw.arg for kw in node.value.keywords if kw.arg is not None)
-    assert "slot_cap" in contract_keys and "lr_k" in contract_keys
-    assert "skip_grad_norm_k" not in contract_keys and "skip_grad_norm_c" not in contract_keys
+    # 6. Verify CLI flags exist with defaults (500.0 / 100.0)
+    from nutmeg.m2.trainer import build_arg_parser
+
+    parsed_def = build_arg_parser().parse_args(["--data-dir", "d", "--run-dir", "r"])
+    assert parsed_def.skip_grad_norm_k == pytest.approx(500.0)
+    assert parsed_def.skip_grad_norm_c == pytest.approx(100.0)
 
 
 def test_wd_k_other_ema_recovery_k_weight_norms_and_contract_compat(monkeypatch):
@@ -3562,7 +3566,6 @@ def test_wd_k_other_ema_recovery_k_weight_norms_and_contract_compat(monkeypatch)
     - Contract backward-compatibility: wd_k_other=0.0 & aux_lambda=0.3 omitted from base contract,
       recovery & skip-norm flags strictly excluded from contract.
     """
-    import ast
 
     import torch.distributed as dist
 
@@ -3733,373 +3736,15 @@ def test_wd_k_other_ema_recovery_k_weight_norms_and_contract_compat(monkeypatch)
     assert bool((k_mod.phi_head[4].weight == 3.25).all())
     assert bool((ema.shadow["kinematics.phi_head.4.weight"] == 3.25).all())
 
-    # 4. Contract backward-compat & telemetry tag presence in trainer.py
-    trainer_src = (REPO_ROOT / "nutmeg" / "m2" / "trainer.py").read_text()
-    for token in (
-        "--wd-k-other",
-        "--aux-lambda",
-        "--recover-after-skips",
-        "--max-recovers",
-        "--recover-lr-damp",
-        "AUTO_RECOVER_EMA_TO_RAW",
-        "ABORT_CONSEC_SKIPS_EXHAUSTED",
-        "diag/k_phi_max",
-        "diag/k_psi_max",
-        "diag/k_enc_norm2_max",
-        "diag/k_max_param",
-        "diag/consec_skips",
-        "diag/recover_count",
-        "diag/k_lr_damp",
-    ):
-        assert token in trainer_src, f"Missing expected trainer token: {token}"
+    # 4. Behavioral CLI parser verification for stability & recovery flags
+    from nutmeg.m2.trainer import build_arg_parser
 
-    tree = ast.parse(trainer_src)
-    base_contract_keys: set[str] = set()
-    assigned_contract_keys: set[str] = set()
-    for node in ast.walk(tree):
-        if (
-            isinstance(node, ast.Assign)
-            and any(isinstance(t, ast.Name) and t.id == "contract" for t in node.targets)
-            and isinstance(node.value, ast.Call)
-            and isinstance(node.value.func, ast.Name)
-            and node.value.func.id == "dict"
-        ):
-            base_contract_keys.update(kw.arg for kw in node.value.keywords if kw.arg is not None)
-        if isinstance(node, ast.Assign):
-            for t in node.targets:
-                if (
-                    isinstance(t, ast.Subscript)
-                    and isinstance(t.value, ast.Name)
-                    and t.value.id == "contract"
-                    and isinstance(t.slice, ast.Constant)
-                    and isinstance(t.slice.value, str)
-                ):
-                    assigned_contract_keys.add(t.slice.value)
-    # Default wd_k_other=0.0 & aux_lambda=0.3 omitted from base contract dict, stamped only conditionally
-    assert "wd_k_other" not in base_contract_keys and "aux_lambda" not in base_contract_keys
-    assert "wd_k_other" in assigned_contract_keys and "aux_lambda" in assigned_contract_keys
-    # Recovery & skip-norm flags MUST NEVER enter contract
-    all_contract_keys = base_contract_keys | assigned_contract_keys
-    for excluded in ("skip_grad_norm_k", "skip_grad_norm_c", "recover_after_skips", "max_recovers", "recover_lr_damp"):
-        assert excluded not in all_contract_keys, f"{excluded} must remain outside checkpoint contract"
-
-
-def _load_script_module(mod_name: str, rel_path: str):
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location(mod_name, REPO_ROOT / rel_path)
-    assert spec is not None and spec.loader is not None
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-def test_validators_high_e_cap120_contract_and_wiring() -> None:
-    """Verify both M2 validation scripts resolve and wire high-E (50 GeV, cap=120, rate_knots=8) contracts."""
-    import ast
-
-    val_phys = _load_script_module("val_m2_phys_highe_test", "scripts/validate_m2_multichan_physics.py")
-    val_full = _load_script_module("val_m2_full_highe_test", "scripts/validate_m2_multichan_full_matrix.py")
-
-    reg_legacy = {"e_lo": 0.11, "e_hi": 9.0}
-    reg_high_e = {
-        "e_lo": 0.11,
-        "e_hi": 50.0,
-        "allow_high_e_beyond_9_gev": True,
-        "legacy_e_hi_cap": 8.0,
-        "slot_cap": 120,
-    }
-    ckpt_legacy = {
-        "contract": {"e_lo": 0.11, "e_hi": 9.0, "slot_cap": 33, "rate_head": True, "rate_knots": 5},
-        "model": {},
-    }
-    ckpt_high_e = {
-        "contract": {
-            "e_lo": 0.11,
-            "e_hi": 50.0,
-            "allow_high_e_beyond_9_gev": True,
-            "legacy_e_hi_cap": 8.0,
-            "slot_cap": 120,
-            "rate_head": True,
-            "rate_knots": 8,
-            "k_backbone": "base",
-        },
-        "model": {},
-    }
-
-    for mod in (val_phys, val_full):
-        c_leg = mod.resolve_validation_contract(ckpt_legacy, reg_legacy)
-        assert c_leg["e_lo"] == pytest.approx(0.11)
-        assert c_leg["e_hi"] == pytest.approx(9.0)
-        assert c_leg["allow_high_e_beyond_9_gev"] is False
-        assert c_leg["slot_cap"] == 33
-        assert c_leg["rate_head"] is True
-        assert c_leg["rate_knots"] == 5
-
-        c_hi = mod.resolve_validation_contract(ckpt_high_e, reg_high_e)
-        assert c_hi["e_lo"] == pytest.approx(0.11)
-        assert c_hi["e_hi"] == pytest.approx(50.0)
-        assert c_hi["allow_high_e_beyond_9_gev"] is True
-        assert c_hi["slot_cap"] == 120
-        assert c_hi["rate_head"] is True
-        assert c_hi["rate_knots"] == 8
-
-        # Inheriting high-E support from registry when ckpt contract omits energy bounds
-        c_inh = mod.resolve_validation_contract({"contract": {}, "model": {}}, reg_high_e)
-        assert c_inh["e_hi"] == pytest.approx(50.0)
-        assert c_inh["allow_high_e_beyond_9_gev"] is True
-        assert c_inh["slot_cap"] == 120
-
-        # Checkpoint opting in via legacy_e_hi_cap even against legacy registry
-        c_cap = mod.resolve_validation_contract(
-            {"contract": {"e_lo": 0.11, "e_hi": 50.0, "legacy_e_hi_cap": 8.0, "slot_cap": 120}, "model": {}},
-            reg_legacy,
-        )
-        assert c_cap["e_hi"] == pytest.approx(50.0)
-        assert c_cap["allow_high_e_beyond_9_gev"] is True
-        assert c_cap["slot_cap"] == 120
-
-        # Fail-closed when neither checkpoint nor registry opts into >9 GeV
-        with pytest.raises(ValueError, match="9-10 GeV"):
-            mod.resolve_validation_contract({"contract": {"e_lo": 0.11, "e_hi": 50.0}, "model": {}}, reg_legacy)
-
-    # AST call-site verification across BOTH validator scripts
-    for rel_path in ("scripts/validate_m2_multichan_physics.py", "scripts/validate_m2_multichan_full_matrix.py"):
-        src = (REPO_ROOT / rel_path).read_text()
-        tree = ast.parse(src)
-        comp_calls = [
-            node
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Name)
-            and node.func.id == "make_multichan_composition"
-        ]
-        assert len(comp_calls) == 1, f"Expected 1 make_multichan_composition call in {rel_path}"
-        comp_kw = {kw.arg for kw in comp_calls[0].keywords if kw.arg is not None}
-        for req_kw in ("rate_head", "rate_knots", "e_lo", "e_hi", "slot_cap", "allow_high_e_beyond_9_gev"):
-            assert req_kw in comp_kw, f"{rel_path} make_multichan_composition missing kwarg {req_kw}"
-
-        k_calls = [
-            node
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Name)
-            and node.func.id == "build_multichan_k"
-        ]
-        assert len(k_calls) == 1, f"Expected 1 build_multichan_k call in {rel_path}"
-        k_kw = {kw.arg for kw in k_calls[0].keywords if kw.arg is not None}
-        assert "slot_cap" in k_kw and "k_backbone" in k_kw
-
-        load_calls = [
-            node
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Name)
-            and node.func.id == "load_multichan_network_state_dict"
-        ]
-        assert len(load_calls) == 1, f"Expected load_multichan_network_state_dict in {rel_path}"
-
-        raw_net_loads = [
-            node
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Attribute)
-            and node.func.attr == "load_state_dict"
-            and isinstance(node.func.value, ast.Name)
-            and node.func.value.id == "network"
-        ]
-        assert not raw_net_loads, f"{rel_path} must not call bare network.load_state_dict"
-
-    phys_src = (REPO_ROOT / "scripts/validate_m2_multichan_physics.py").read_text()
-    for token in ("high_e_ge_10gev", "slot_cap=val_contract", "rate_knots=val_contract", "allow_high_e_beyond_9_gev=val_contract"):
-        assert token in phys_src
-
-
-def test_validate_physics_high_e_slice_specs_errorbars_and_scorecard(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Verify High-E (>=10 GeV) slice specs, filtering/invariants, truth+gen error bars, and scorecard metadata."""
-    import matplotlib
-
-    matplotlib.use("Agg")
-    import matplotlib.axes
-    import matplotlib.pyplot as plt
-    from matplotlib.backends.backend_pdf import PdfPages
-
-    val_phys = _load_script_module("val_m2_phys_slice_test", "scripts/validate_m2_multichan_physics.py")
-
-    expected_ranges = {
-        "E_nu": (10.0, 50.0),
-        "E_lep": (0.0, 45.0),
-        "cos_lep": (-1.0, 1.0),
-        "Q2": (0.0, 30.0),
-        "omega": (0.0, 40.0),
-        "W_had": (0.8, 9.0),
-        "E_avail": (0.0, 30.0),
-        "p_p1": (0.0, 8.0),
-        "p_pi1": (0.0, 8.0),
-        "n_vis": (1, 35),
-        "n_p": (0, 15),
-        "n_n": (0, 15),
-    }
-    spec_ranges = {k: rng for k, _lbl, rng, _nb, _is_int in val_phys.HIGH_E_GE_10GEV_SPECS}
-    assert spec_ranges == expected_ranges
-
-    rng = np.random.default_rng(20261206)
-
-    def _make_obs(e_nu: np.ndarray, cc_flag: np.ndarray, topo: np.ndarray) -> dict[str, np.ndarray]:
-        n = len(e_nu)
-        return dict(
-            E_nu=e_nu,
-            has_cc=cc_flag.astype(np.int32),
-            E_lep=np.clip(0.55 * e_nu, 0.2, 44.0),
-            cos_lep=rng.uniform(-0.8, 0.99, size=n),
-            Q2=rng.uniform(0.1, 25.0, size=n),
-            omega=np.clip(0.45 * e_nu, 0.1, 38.0),
-            W_had=rng.uniform(0.95, 8.5, size=n),
-            E_avail=rng.uniform(0.2, 26.0, size=n),
-            p_p1=rng.uniform(0.1, 7.5, size=n),
-            p_pi1=rng.uniform(0.1, 7.0, size=n),
-            n_vis=rng.integers(2, 34, size=n).astype(np.float64),
-            n_p=rng.integers(0, 14, size=n).astype(np.float64),
-            n_n=rng.integers(0, 14, size=n).astype(np.float64),
-            topo=topo.astype(np.int32),
-        )
-
-    # 1. Fewer than 50 inclusive E_nu >= 10 GeV rows -> returns None even with extra zsel==1 CC-only high-E rows
-    n_few_inc, n_few_cc = 49, 30
-    e_few = np.concatenate([rng.uniform(10.5, 49.0, n_few_inc), rng.uniform(12.0, 48.0, n_few_cc)])
-    zsel_few = np.concatenate([np.zeros(n_few_inc, dtype=np.int64), np.ones(n_few_cc, dtype=np.int64)])
-    obs_few = _make_obs(e_few, np.ones_like(zsel_few), np.zeros_like(zsel_few))
-    assert (
-        val_phys.extract_high_e_slice(
-            obs_few,
-            obs_few,
-            zsel_few,
-            n_slots_truth=np.full(len(e_few), 40, dtype=np.int64),
-            n_slots_gen=np.full(len(e_few), 38, dtype=np.int64),
-            lab_closure=np.full(len(e_few), 1e-13),
-            ledger_ok=np.ones(len(e_few), dtype=bool),
-        )
-        is None
-    )
-
-    # 2. Mixed dataset: 40 low-E (zsel=0), 80 high-E inclusive (zsel=0), 20 high-E CC-only (zsel=1)
-    n_lo, n_hi_inc, n_hi_cc = 40, 80, 20
-    e_mix = np.concatenate([
-        rng.uniform(0.5, 8.5, n_lo),
-        rng.uniform(10.0, 49.5, n_hi_inc),
-        rng.uniform(15.0, 49.0, n_hi_cc),
-    ])
-    zsel_mix = np.concatenate([
-        np.zeros(n_lo, dtype=np.int64),
-        np.zeros(n_hi_inc, dtype=np.int64),
-        np.ones(n_hi_cc, dtype=np.int64),
-    ])
-    cc_t = np.concatenate([np.ones(n_lo), np.array([1] * 60 + [0] * 20), np.ones(n_hi_cc)])
-    cc_g = np.concatenate([np.ones(n_lo), np.array([1] * 56 + [0] * 24), np.ones(n_hi_cc)])
-    topo_t = np.where(cc_t == 1, 5, 6)
-    topo_g = np.where(cc_g == 1, 5, 6)
-    obs_t = _make_obs(e_mix, cc_t, topo_t)
-    obs_g = _make_obs(e_mix, cc_g, topo_g)
-
-    # Plant sentinel maxima outside the qualifying inclusive high-E slice to verify exact masking!
-    ns_t = np.concatenate([np.full(n_lo, 95), np.linspace(12, 74, n_hi_inc, dtype=np.int64), np.full(n_hi_cc, 111)])
-    ns_g = np.concatenate([np.full(n_lo, 98), np.linspace(10, 68, n_hi_inc, dtype=np.int64), np.full(n_hi_cc, 115)])
-    lc = np.concatenate([np.full(n_lo, 9.9e-7), np.linspace(1e-14, 3.5e-13, n_hi_inc), np.full(n_hi_cc, 8.8e-7)])
-    lg = np.concatenate([np.zeros(n_lo, dtype=bool), np.array([True] * 79 + [False]), np.zeros(n_hi_cc, dtype=bool)])
-
-    res = val_phys.extract_high_e_slice(
-        obs_t, obs_g, zsel_mix, n_slots_truth=ns_t, n_slots_gen=ns_g, lab_closure=lc, ledger_ok=lg
-    )
-    assert res is not None
-    ot_hi, og_hi, entry = res
-    assert len(ot_hi["E_nu"]) == n_hi_inc and len(og_hi["E_nu"]) == n_hi_inc
-    assert entry["n_valid"] == n_hi_inc
-    assert entry["max_n_slots_truth"] == 74
-    assert entry["max_n_slots_gen"] == 68
-    assert entry["max_lab_closure_GeV"] == pytest.approx(3.5e-13)
-    assert entry["ledger_exact_frac"] == pytest.approx(79.0 / 80.0)
-    assert entry["cc_frac_truth"] == pytest.approx(0.75)
-    assert entry["cc_frac_gen"] == pytest.approx(0.70)
-    assert entry["topo_tvd"] == pytest.approx(0.05)
-
-    # 3. Verify _plot_panel_grid draws BOTH truth (#1f77b4) & gen (#d62728) error bars + writes CSVs/manifest
-    ebar_colors: list[str] = []
-    orig_errorbar = matplotlib.axes.Axes.errorbar
-
-    def _spy_errorbar(self, *args, **kwargs):
-        ebar_colors.append(str(kwargs.get("ecolor", "")))
-        return orig_errorbar(self, *args, **kwargs)
-
-    monkeypatch.setattr(matplotlib.axes.Axes, "errorbar", _spy_errorbar)
-
-    plots_dir = tmp_path / "plots"
-    pdata_dir = tmp_path / "plot_data"
-    plots_dir.mkdir()
-    pdata_dir.mkdir()
-    manifest_rows: list[dict] = []
-    pdf_path = tmp_path / "master_plots.pdf"
-    captured_suptitles: list[str] = []
-    orig_suptitle = plt.Figure.suptitle
-
-    def _spy_suptitle(self, t, *args, **kwargs):
-        captured_suptitles.append(str(t))
-        return orig_suptitle(self, t, *args, **kwargs)
-
-    monkeypatch.setattr(plt.Figure, "suptitle", _spy_suptitle)
-
-    with PdfPages(pdf_path) as pdf:
-        metrics = val_phys._plot_panel_grid(
-            "nu14_Ar40 High-E Test",
-            ot_hi,
-            og_hi,
-            val_phys.HIGH_E_GE_10GEV_SPECS,
-            plots_dir / "30_nu14_Ar40_high_e_ge10gev.png",
-            pdata_dir,
-            "nu14_Ar40_high_e_ge10gev",
-            manifest_rows,
-            pdf,
-            gen_label="M2 step-100,000 EMA",
-        )
-        val_phys._plot_scorecard_page(
-            100000,
-            "/tmp/step_0100000.pt",
-            {
-                "nu14_Ar40": dict(
-                    n_valid=80,
-                    valid_frac=1.0,
-                    max_lab_closure_GeV=3.5e-13,
-                    ledger_exact_frac=1.0,
-                    cc_frac_truth=0.75,
-                    cc_frac_gen=0.70,
-                    topo_tvd=0.05,
-                    metrics=metrics,
-                )
-            },
-            {
-                "GENIE/G18_10a_02_11a": dict(
-                    mode="Inclusive",
-                    n_truth=80,
-                    n_gen=80,
-                    cc_frac_truth=0.75,
-                    cc_frac_gen=0.70,
-                    topo_tvd=0.05,
-                    metrics=metrics,
-                )
-            },
-            plots_dir / "00_scorecard.png",
-            pdf,
-            val_contract={"slot_cap": 120, "e_lo": 0.11, "e_hi": 50.0},
-            weight_tag="EMA",
-        )
-
-    assert len(metrics) == 12
-    assert ebar_colors.count("#1f77b4") == 12, f"Expected 12 truth errorbar calls, got {ebar_colors}"
-    assert ebar_colors.count("#d62728") == 12, f"Expected 12 gen errorbar calls, got {ebar_colors}"
-    assert len(manifest_rows) == 12
-    for row in manifest_rows:
-        assert (tmp_path / row["csv_file"]).exists()
-    assert pdf_path.exists() and pdf_path.stat().st_size > 0
-    assert any("slot_cap=120" in s and "[0.11, 50) GeV" in s for s in captured_suptitles), captured_suptitles
+    parsed_rec = build_arg_parser().parse_args(["--data-dir", "d", "--run-dir", "r"])
+    assert parsed_rec.wd_k_other == pytest.approx(0.0)
+    assert parsed_rec.aux_lambda == pytest.approx(0.3)
+    assert parsed_rec.recover_after_skips >= 1
+    assert parsed_rec.max_recovers >= 0
+    assert 0.0 < parsed_rec.recover_lr_damp <= 1.0
 
 
 

@@ -136,6 +136,7 @@ def test_general_misfit_null_is_small_and_distortion_is_large():
     assert bad["2MeV"]["sum_zpos2"] > 10 * max(null["2MeV"]["sum_zpos2"], 1.0)
 
 
+@pytest.mark.slow
 def test_writer_outputs_manifest_sidecars_and_summary(tmp_path):
     samples = [("truth", _table(seed=21)), ("model", _table(seed=22, smear=0.02))]
     rows = FS.write_fine_structure_plots(samples, tmp_path, n_boot=200)
@@ -158,6 +159,7 @@ def test_writer_skips_tables_without_columns(tmp_path):
 
 
 
+@pytest.mark.slow
 def test_writer_adds_line_rate_excess_and_family_spectra_pages(tmp_path):
     samples = [("truth", _table(seed=31)), ("model", _table(seed=32, smear=0.02)), ("model 2", _table(seed=33))]
     rows = FS.write_fine_structure_plots(samples, tmp_path, n_boot=100)

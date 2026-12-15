@@ -85,7 +85,16 @@ GST_BRANCHES = (
 
 _T = TypeVar("_T")
 _R = TypeVar("_R")
-_WORKER_PARTICLE_SIGNATURES: ParticleSignatureTable | None = None
+
+
+@dataclass(frozen=True)
+class V2DynamicSignatures:
+    """Single-pass v2 conversion marker: build per-shard /particle_signatures on close()."""
+
+    overrides: dict[int, dict[str, Any]] | None = None
+
+
+_WORKER_PARTICLE_SIGNATURES: ParticleSignatureTable | V2DynamicSignatures | None = None
 
 
 @dataclass(frozen=True)
@@ -367,7 +376,7 @@ def count_particle_and_final_pdgs(
 
 
 def _initialize_conversion_worker(
-    particle_signatures: ParticleSignatureTable | None,
+    particle_signatures: ParticleSignatureTable | V2DynamicSignatures | None,
     options: ConversionOptions | None = None,
 ) -> None:
     """Install the immutable dataset signature table once per worker process."""
@@ -482,7 +491,7 @@ def _iter_converted_files(
     max_final: int,
     num_workers: int,
     allow_missing_generator_weight: bool = False,
-    particle_signatures: ParticleSignatureTable | None = None,
+    particle_signatures: ParticleSignatureTable | V2DynamicSignatures | None = None,
     options: ConversionOptions | None = None,
 ) -> Iterable[tuple[Path, dict[str, Any], float]]:
     workers = max(int(num_workers), 1)
@@ -787,7 +796,7 @@ def _convert_arrays(
     max_final: int,
     *,
     allow_missing_generator_weight: bool = False,
-    particle_signatures: ParticleSignatureTable | None = None,
+    particle_signatures: ParticleSignatureTable | V2DynamicSignatures | None = None,
     target_recoil_policy: bool | None = None,
     include_pre_fsi: bool = False,
     extra: dict[str, Any] | None = None,
@@ -810,14 +819,19 @@ def _convert_arrays(
 
     import awkward as ak
 
-    target_recoil_policy = resolve_target_recoil_policy(target_recoil_policy, v2=particle_signatures is not None)
+    is_v2 = particle_signatures is not None
+    dynamic_v2 = isinstance(particle_signatures, V2DynamicSignatures)
+    target_recoil_policy = resolve_target_recoil_policy(target_recoil_policy, v2=is_v2)
     n = len(arrays["neu"])
     out = _empty_chunk(
         n,
         max_final,
-        include_particle_signatures=particle_signatures is not None,
+        include_particle_signatures=is_v2,
         include_target_recoil=bool(target_recoil_policy),
     )
+    if dynamic_v2:
+        del out["initial_property_signature_id"]
+        del out["final_property_signature_id"]
     other_pdg = int(PDG_BY_NAME[OTHER_SPECIES])
     source = np.asarray([source_file] * n, dtype=object)
     metadata: dict[str, np.ndarray] = {"source_file": source}
@@ -893,10 +907,11 @@ def _convert_arrays(
     out["initial_pdg"][:, 1] = target_pdg
     out["initial_p4"][:, 0, :] = projectile_p4
     out["initial_p4"][:, 1, 0] = target_mass
-    if particle_signatures is not None:
-        out["initial_property_signature_id"] = particle_signatures.signature_ids(
-            out["initial_pdg"], mask=out["initial_mask"]
-        )
+    if is_v2:
+        if not dynamic_v2 and isinstance(particle_signatures, ParticleSignatureTable):
+            out["initial_property_signature_id"] = particle_signatures.signature_ids(
+                out["initial_pdg"], mask=out["initial_mask"]
+            )
         projectile_mass, projectile_mass_valid = _invariant_mass_from_p4(
             projectile_p4, np.ones(n, dtype=np.bool_)
         )
@@ -963,7 +978,7 @@ def _convert_arrays(
     out["was_truncated"] = n_raw > int(max_final)
     out["final_mask"] = final_mask
 
-    if particle_signatures is None:
+    if not is_v2:
         mapped_pdgs = raw_pdgs.copy()
         if keep_pdgs:
             keep_array = np.asarray(sorted(int(pdg) for pdg in keep_pdgs), dtype=np.int64)
@@ -979,17 +994,36 @@ def _convert_arrays(
     out["final_p4"] = raw_p4
     out["final_p4"][~final_mask] = 0.0
     out["final_p3"] = out["final_p4"][:, :, 1:4]
-    if particle_signatures is not None:
-        out["final_property_signature_id"] = particle_signatures.signature_ids(
-            raw_pdgs, mask=final_mask
+
+    ledger_signatures: ParticleSignatureTable | None
+    if dynamic_v2 and isinstance(particle_signatures, V2DynamicSignatures):
+        chunk_pdgs: set[int] = set()
+        if out["initial_pdg"].size:
+            chunk_pdgs.update(
+                int(x) for x in np.unique(out["initial_pdg"][out["initial_mask"]]) if int(x) != 0
+            )
+        if raw_pdgs.size:
+            chunk_pdgs.update(int(x) for x in np.unique(raw_pdgs[final_mask]) if int(x) != 0)
+        ledger_signatures = build_v2_particle_signatures(
+            chunk_pdgs, overrides=particle_signatures.overrides
         )
+    elif isinstance(particle_signatures, ParticleSignatureTable):
+        ledger_signatures = particle_signatures
+    else:
+        ledger_signatures = None
+
+    if ledger_signatures is not None:
+        if not dynamic_v2:
+            out["final_property_signature_id"] = ledger_signatures.signature_ids(
+                raw_pdgs, mask=final_mask
+            )
         final_mass, final_mass_valid = _invariant_mass_from_p4(raw_p4, final_mask)
         out["final_instance_mass_GeV"] = final_mass
         out["final_instance_mass_valid"] = final_mass_valid
         variable_mass_pdgs = np.asarray(
             [
                 signature.raw_pdg
-                for signature in particle_signatures.signatures
+                for signature in ledger_signatures.signatures
                 if not signature.valid("mass")
             ],
             dtype=np.int64,
@@ -1017,7 +1051,7 @@ def _convert_arrays(
                     + ", ".join(str(value) for value in bad_pdgs)
                 )
 
-    if particle_signatures is None:
+    if ledger_signatures is None:
         baryon_by_slot, charge_by_slot = _lookup_quantum_numbers(raw_pdgs)
         A_emit = (baryon_by_slot * final_mask).sum(axis=1)
         Z_emit = (charge_by_slot * final_mask).sum(axis=1)
@@ -1027,13 +1061,13 @@ def _convert_arrays(
         valid_integer_ledger = np.ones(n, dtype=np.bool_)
     else:
         emitted_baryon_3 = (
-            particle_signatures.ledger(raw_pdgs, "baryon_3", mask=final_mask) * final_mask
+            ledger_signatures.ledger(raw_pdgs, "baryon_3", mask=final_mask) * final_mask
         ).sum(axis=1)
         emitted_charge_3 = (
-            particle_signatures.ledger(raw_pdgs, "charge_3", mask=final_mask) * final_mask
+            ledger_signatures.ledger(raw_pdgs, "charge_3", mask=final_mask) * final_mask
         ).sum(axis=1)
-        projectile_baryon_3 = particle_signatures.ledger(projectile_pdg, "baryon_3")
-        projectile_charge_3 = particle_signatures.ledger(projectile_pdg, "charge_3")
+        projectile_baryon_3 = ledger_signatures.ledger(projectile_pdg, "baryon_3")
+        projectile_charge_3 = ledger_signatures.ledger(projectile_pdg, "charge_3")
         remnant_baryon_3 = 3 * A0 + projectile_baryon_3 - emitted_baryon_3
         remnant_charge_3 = 3 * Z0 + projectile_charge_3 - emitted_charge_3
         valid_integer_ledger = (remnant_baryon_3 % 3 == 0) & (remnant_charge_3 % 3 == 0)
@@ -1298,7 +1332,7 @@ class _SplitWriter:
         max_final: int,
         compression: str | None,
         h5_shuffle: bool = True,
-        particle_signatures: ParticleSignatureTable | None = None,
+        particle_signatures: ParticleSignatureTable | V2DynamicSignatures | None = None,
         *,
         source_format: str = "gst",
         target_recoil_policy: bool | None = None,
@@ -1310,10 +1344,19 @@ class _SplitWriter:
         self.offset = 0
         self.compression = normalize_h5_compression(compression)
         self.h5_shuffle = bool(h5_shuffle)
-        self.particle_signatures = particle_signatures
+        self._dynamic_v2 = isinstance(particle_signatures, V2DynamicSignatures)
+        self._dynamic_v2_overrides = (
+            particle_signatures.overrides if isinstance(particle_signatures, V2DynamicSignatures) else None
+        )
+        self.v2 = particle_signatures is not None
+        self.particle_signatures: ParticleSignatureTable | None = (
+            particle_signatures if isinstance(particle_signatures, ParticleSignatureTable) else None
+        )
+        self.observed_pdgs: set[int] = set()
+        self.observed_final_pdgs: set[int] = set()
         self.source_format = str(source_format)
         self.target_recoil_policy = resolve_target_recoil_policy(
-            target_recoil_policy, v2=particle_signatures is not None
+            target_recoil_policy, v2=self.v2
         )
         self.file_records: list[dict[str, Any]] = []
         _ensure_directory(self.path.parent)
@@ -1334,7 +1377,7 @@ class _SplitWriter:
         template = _empty_chunk(
             self.n_events,
             max_final,
-            include_particle_signatures=self.particle_signatures is not None,
+            include_particle_signatures=self.v2,
             include_target_recoil=self.target_recoil_policy,
         )
         for key, value in template.items():
@@ -1489,6 +1532,22 @@ class _SplitWriter:
                 dataset[sub_sl] = b""
             offset += int(row_count)
 
+    def _record_observed_pdgs(
+        self,
+        initial_pdg: np.ndarray,
+        initial_mask: np.ndarray,
+        final_pdg: np.ndarray,
+        final_mask: np.ndarray,
+    ) -> None:
+        if initial_pdg.size:
+            init_vals = np.unique(initial_pdg[initial_mask])
+            self.observed_pdgs.update(int(v) for v in init_vals if int(v) != 0)
+        if final_pdg.size:
+            fin_vals = np.unique(final_pdg[final_mask])
+            fin_nonzero = [int(v) for v in fin_vals if int(v) != 0]
+            self.observed_pdgs.update(fin_nonzero)
+            self.observed_final_pdgs.update(fin_nonzero)
+
     def write_batch(self, chunks: Sequence[dict[str, Any]]) -> None:
         chunks = [chunk for chunk in chunks if self._rows_in_chunk(chunk) > 0]
         if not chunks:
@@ -1526,6 +1585,12 @@ class _SplitWriter:
                 continue
             value = np.concatenate([np.asarray(chunk[key]) for chunk in chunks], axis=0)
             self._row_dataset(key, value)[sl] = value
+        if self.v2:
+            init_pdg = np.concatenate([np.asarray(chunk["initial_pdg"]) for chunk in chunks], axis=0)
+            init_mask = np.concatenate([np.asarray(chunk["initial_mask"], dtype=np.bool_) for chunk in chunks], axis=0)
+            fin_pdg = np.concatenate([np.asarray(chunk["final_pdg"]) for chunk in chunks], axis=0)
+            fin_mask = np.concatenate([np.asarray(chunk["final_mask"], dtype=np.bool_) for chunk in chunks], axis=0)
+            self._record_observed_pdgs(init_pdg, init_mask, fin_pdg, fin_mask)
 
         metadata_keys = sorted({meta_key for chunk in chunks for meta_key in chunk.get("metadata", {})})
         meta = self.group["metadata"]
@@ -1602,12 +1667,55 @@ class _SplitWriter:
             else:
                 value_array = np.asarray(value)
                 self._row_dataset(key, value_array)[sl] = value_array if mask_all else value_array[mask_array]
+        if self.v2:
+            init_pdg = np.asarray(chunk["initial_pdg"])
+            init_mask = np.asarray(chunk["initial_mask"], dtype=np.bool_)
+            fin_pdg = np.asarray(chunk["final_pdg"])
+            fin_mask = np.asarray(chunk["final_mask"], dtype=np.bool_)
+            if not mask_all:
+                init_pdg = init_pdg[mask_array]
+                init_mask = init_mask[mask_array]
+                fin_pdg = fin_pdg[mask_array]
+                fin_mask = fin_mask[mask_array]
+            self._record_observed_pdgs(init_pdg, init_mask, fin_pdg, fin_mask)
         self.offset += n
 
     def close(self) -> None:
+        import json
+
         if self.offset != self.n_events:
             self.handle.close()
             raise RuntimeError(f"{self.path} expected {self.n_events} events but wrote {self.offset}")
+        if self._dynamic_v2 and self.particle_signatures is None:
+            self.particle_signatures = build_v2_particle_signatures(
+                self.observed_pdgs,
+                overrides=self._dynamic_v2_overrides,
+            )
+            self.particle_signatures.write_h5(self.handle)
+            stamp_h5_contract(
+                self.handle,
+                name="gst_event_shard",
+                version="2.0.0",
+                writer="nutmeg.data.gst._SplitWriter",
+            )
+            init_sig_ds = self.group["initial_property_signature_id"]
+            fin_sig_ds = self.group["final_property_signature_id"]
+            init_pdg_ds = self.group["initial_pdg"]
+            init_mask_ds = self.group["initial_mask"]
+            fin_pdg_ds = self.group["final_pdg"]
+            fin_mask_ds = self.group["final_mask"]
+            step = 65_536
+            for start_idx in range(0, self.n_events, step):
+                stop_idx = min(start_idx + step, self.n_events)
+                sl = slice(start_idx, stop_idx)
+                init_sig_ds[sl] = self.particle_signatures.signature_ids(
+                    init_pdg_ds[sl], mask=init_mask_ds[sl]
+                )
+                fin_sig_ds[sl] = self.particle_signatures.signature_ids(
+                    fin_pdg_ds[sl], mask=fin_mask_ds[sl]
+                )
+        if self.v2:
+            self.group.attrs["observed_final_pdgs_json"] = json.dumps(sorted(self.observed_final_pdgs))
         if self.file_records:
             table = self.handle.require_group(SOURCE_FILES_GROUP)
             write_source_file_records(table, self.file_records)
@@ -1656,17 +1764,12 @@ def write_gst_hdf5_splits(config: GstPreprocessConfig) -> dict[str, Any]:
         + f" seed={config.seed}"
     )
     use_v2 = str(config.particle_contract_version).startswith("2")
-    particle_signatures: ParticleSignatureTable | None = None
+    particle_signatures: ParticleSignatureTable | V2DynamicSignatures | None = None
+    pdg_counts: dict[int, int] = {}
     if use_v2:
-        log("counting all initial/final PDGs for the v2 exact property ledger")
-        all_pdg_counts, pdg_counts = count_particle_and_final_pdgs(files, num_workers=workers)
-        particle_signatures = build_v2_particle_signatures(
-            all_pdg_counts,
-            overrides=config.particle_property_overrides,
-        )
-        keep_pdgs = {int(pdg) for pdg in pdg_counts}
-        mapped_count = 0
-        log(f"resolved {len(particle_signatures.signatures)} signed PDGs; raw identities are lossless")
+        log("single-pass v2 conversion enabled; per-shard /particle_signatures will be built on write")
+        particle_signatures = V2DynamicSignatures(overrides=config.particle_property_overrides)
+        keep_pdgs: set[int] = set()
     else:
         log("counting final-state PDGs for legacy rare-particle mapping")
         pdg_counts = count_final_pdgs(files, num_workers=workers)
@@ -1760,9 +1863,16 @@ def write_gst_hdf5_splits(config: GstPreprocessConfig) -> dict[str, Any]:
             writer.close()
     log("closed all split files")
 
-    mapped_to_other = {
-        int(pdg): int(count) for pdg, count in pdg_counts.items() if int(pdg) not in keep_pdgs
-    }
+    if use_v2:
+        keep_pdgs = set().union(*(w.observed_final_pdgs for w in writers.values()))
+        mapped_to_other: dict[int, int] = {}
+        train_sigs = writers["train"].particle_signatures
+        registry_hash = train_sigs.registry_hash if train_sigs is not None else None
+    else:
+        mapped_to_other = {
+            int(pdg): int(count) for pdg, count in pdg_counts.items() if int(pdg) not in keep_pdgs
+        }
+        registry_hash = None
     summary = {
         "input_dir": str(config.input_dir),
         "n_files": len(files),
@@ -1770,9 +1880,7 @@ def write_gst_hdf5_splits(config: GstPreprocessConfig) -> dict[str, Any]:
         "splits": split_sizes,
         "max_final_particles": config.max_final_particles,
         "particle_contract_version": config.particle_contract_version,
-        "particle_registry_hash": (
-            particle_signatures.registry_hash if particle_signatures is not None else None
-        ),
+        "particle_registry_hash": registry_hash,
         "truncated_events": trunc_raw,
         "truncated_fraction": float(trunc_raw / max(n_total, 1)),
         "kept_pdgs": sorted(int(pdg) for pdg in keep_pdgs),

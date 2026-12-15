@@ -8,20 +8,20 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from nutmeg.uq.microboone_2402_19216 import (
+from nutmeg.experiments.kinematics import PROTON_MASS_GEV
+from nutmeg.experiments.microboone.cc0pi_np_2609 import (
+    N_BLOCKS,
+    N_GLOBAL_BINS,
+    MicroBooNE260940237Operator,
+    build_rate_shape_target_from_root,
+)
+from nutmeg.experiments.microboone.ccinc_2402 import (
     BLOCKS_1D,
     NON_REDUNDANT_1D_BLOCKS,
     SIGMA_1E38_TO_1E36,
     MicroBooNE240219216Evaluator,
 )
-from nutmeg.uq.microboone_2609_40237 import (
-    N_BLOCKS,
-    N_GLOBAL_BINS,
-    PROTON_MASS_GEV,
-    BNBFluxSpectrum,
-    MicroBooNE260940237Operator,
-    build_rate_shape_target_from_root,
-)
+from nutmeg.uq.rate_flux import BNBFluxSpectrum
 
 DATA_2609_DIR = Path("data/experimental/microboone_2609_40237")
 ROOT_2609_PATH = DATA_2609_DIR / "DataRelease.root"

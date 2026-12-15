@@ -1,0 +1,228 @@
+{
+  "profile": "m2-train-fast-v1",
+  "schema_version": 1,
+  "scope": "Multi-channel NUTMEG M2 training runtime tiers (off, exact, bf16) and v0.1 foundation model hyperparameters",
+  "default_tier": "exact",
+  "multichan_entrypoint": "nutmeg.m2.trainer",
+  "preflight_cli": "nutmeg check-defaults",
+  "release_reference": {
+    "repo_id": "NUTMEG-Generator/nutmeg-m2-50gev",
+    "checkpoint_filename": "model.pt",
+    "step": 80000,
+    "weights": "ema",
+    "k_backbone": "base",
+    "slot_cap": 120,
+    "qmax": 60.0,
+    "energy_support_gev": [0.11, 50.0],
+    "excluded_transition_band_gev": [9.0, 10.0],
+    "channels_count": 18,
+    "worlds_count": 16,
+    "rate_mode": "direct_log_sigma_over_e",
+    "rate_knots": 16,
+    "theory_penalty_mode": "t1"
+  },
+  "settings": {
+    "default_tier": "exact",
+    "high_energy_leg2_tier": "bf16",
+    "k_backbone": "base",
+    "slot_cap": 120,
+    "qmax": 60.0,
+    "energy_min_gev": 0.11,
+    "energy_max_gev": 50.0,
+    "weights": "ema",
+    "ema_decay": 0.999,
+    "rate_head": true,
+    "rate_mode": "direct_log_sigma_over_e",
+    "rate_knots": 16,
+    "rate_loss_weight": 0.1,
+    "rate_huber_delta": 1.0,
+    "rate_smooth_weight": 0.001,
+    "theory_penalty_mode": "t1",
+    "theory_t1_weight": 0.05,
+    "theory_t1_every": 1,
+    "theory_t1_extrap_scale": 1.55,
+    "mix_frac": 0.1,
+    "mds_lambda": 0.03
+  },
+  "tier_notes": {
+    "off": "Reference uncompiled FP32/FP64 eager execution for parity verification and CPU smoke testing.",
+    "exact": "Default lossless GPU training tier (~2x speedup and ~27% peak VRAM reduction via compiled causal SDPA blocks, GPU particle grids, and overlapped DDP gradient reduction).",
+    "bf16": "Selective Tensor-Core BF16 tier (Leg-2 high-energy 50 GeV / QMAX=60 training): runs the K causal transformer trunk in BF16 (~2.09x speedup, ~36% peak VRAM reduction) while keeping all BRC geometry, charts, small density heads, NLLs, and EMA shadow weights strictly in FP32/FP64."
+  },
+  "tiers": {
+    "off": {
+      "tier": "off",
+      "c_fast_support": false,
+      "c_batched_sterm": false,
+      "c_compile": false,
+      "c_compile_nll": false,
+      "c_nosync_checks": false,
+      "k_fast_trunk": false,
+      "k_compile_trunk": false,
+      "k_clean_graphs": false,
+      "k_c2f52": false,
+      "k_fast_terms61": false,
+      "k_cache_chooser_live65": false,
+      "k_compile_chooser": false,
+      "single_canon_build": false,
+      "builder_workers": 1,
+      "builder_lowprio": false,
+      "mds_fast_choose": false,
+      "mds_nograd_k": false,
+      "mds_reuse_c_cache": false,
+      "skip_unused_enc_payload": false,
+      "throttle_struct_sig": false,
+      "flatgrad_fast_norm": false,
+      "ddp_overlap_k_sync": false,
+      "inductor_fx_cache": false,
+      "bf16_k_trunk": false,
+      "bf16_c_transformer": false,
+      "bf16_k_encoder": false,
+      "bf16_k_heads": false
+    },
+    "exact": {
+      "tier": "exact",
+      "c_fast_support": true,
+      "c_batched_sterm": true,
+      "c_compile": true,
+      "c_compile_nll": true,
+      "c_nosync_checks": true,
+      "k_fast_trunk": true,
+      "k_compile_trunk": true,
+      "k_clean_graphs": true,
+      "k_c2f52": true,
+      "k_fast_terms61": true,
+      "k_cache_chooser_live65": true,
+      "k_compile_chooser": true,
+      "single_canon_build": true,
+      "builder_workers": 2,
+      "builder_lowprio": true,
+      "mds_fast_choose": true,
+      "mds_nograd_k": true,
+      "mds_reuse_c_cache": true,
+      "skip_unused_enc_payload": true,
+      "throttle_struct_sig": true,
+      "flatgrad_fast_norm": true,
+      "ddp_overlap_k_sync": true,
+      "inductor_fx_cache": true,
+      "bf16_k_trunk": false,
+      "bf16_c_transformer": false,
+      "bf16_k_encoder": false,
+      "bf16_k_heads": false
+    },
+    "bf16": {
+      "tier": "bf16",
+      "c_fast_support": true,
+      "c_batched_sterm": true,
+      "c_compile": true,
+      "c_compile_nll": true,
+      "c_nosync_checks": true,
+      "k_fast_trunk": true,
+      "k_compile_trunk": true,
+      "k_clean_graphs": true,
+      "k_c2f52": true,
+      "k_fast_terms61": true,
+      "k_cache_chooser_live65": true,
+      "k_compile_chooser": true,
+      "single_canon_build": true,
+      "builder_workers": 2,
+      "builder_lowprio": true,
+      "mds_fast_choose": true,
+      "mds_nograd_k": true,
+      "mds_reuse_c_cache": true,
+      "skip_unused_enc_payload": true,
+      "throttle_struct_sig": true,
+      "flatgrad_fast_norm": true,
+      "ddp_overlap_k_sync": true,
+      "inductor_fx_cache": true,
+      "bf16_k_trunk": true,
+      "bf16_c_transformer": false,
+      "bf16_k_encoder": false,
+      "bf16_k_heads": false
+    }
+  },
+  "recommended_env": {
+    "M2_FAST_TIER": "exact",
+    "SC_TF32": "1",
+    "SC_BF16": "0",
+    "SC_COMPILE": "1",
+    "TORCHINDUCTOR_FX_GRAPH_CACHE": "1",
+    "TORCHINDUCTOR_AUTOGRAD_CACHE": "1"
+  },
+  "env_map": {
+    "default_tier": "M2_FAST_TIER"
+  },
+  "m2_multichan_defaults": {
+    "k_backbone": "base",
+    "weights_mode": "ema",
+    "official_hf_releases": {
+      "broadband_50gev": {
+        "repo_id": "NUTMEG-Generator/nutmeg-m2-50gev",
+        "step": 80000,
+        "slot_cap": 120,
+        "qmax": 60.0,
+        "rate_knots": 16,
+        "rate_mode": "direct_log_sigma_over_e",
+        "energy_support_gev": [0.11, 50.0]
+      },
+      "microboone_tune": {
+        "repo_id": "NUTMEG-Generator/nutmeg-m2-microboone-tune"
+      }
+    },
+    "rate_head": {
+      "enabled": true,
+      "module": "RateHeadM2",
+      "rate_knots_9gev": 5,
+      "rate_knots_50gev": 16,
+      "rate_loss_weight": 0.1,
+      "rate_huber_delta": 1.0,
+      "rate_smooth_weight": 0.001,
+      "opt_out_flag": "--disable-rate-head"
+    },
+    "soft_theory_regularization": {
+      "module": "nutmeg.m2.theory_regularizers",
+      "core_constraints_module": "nutmeg.theory",
+      "default_mode": "t1",
+      "opt_out_flag": "--theory-penalty-mode none",
+      "t1_defaults": {
+        "theory_penalty_mode": "t1",
+        "theory_t1_weight": 0.05,
+        "theory_t1_extrap_scale": 1.55
+      },
+      "posttrain_t1_t3_extrap_recipe": {
+        "preset_constant": "POSTTRAIN_T1_T3_EXTRAP_PRESET",
+        "cli_flags": [
+          "--theory-penalty-mode", "t1_t3_extrap",
+          "--theory-t1-weight", "0.05",
+          "--theory-t1-extrap-scale", "1.55",
+          "--theory-t3-weight", "0.004",
+          "--theory-t3-every", "8",
+          "--theory-t3-extrap-frac", "0.30",
+          "--theory-t3-extrap-scale", "1.55",
+          "--lr-k", "1.5e-4",
+          "--lr-c", "1.5e-4",
+          "--ema-decay", "0.995"
+        ]
+      }
+    },
+    "leg2_scheduling_defaults": {
+      "rate_every": 8,
+      "pcc_every": 8,
+      "pcc_refresh_every": 1600,
+      "mds_every": 32,
+      "prefetch_workers": 4,
+      "max_resident": 48,
+      "high_e_50gev_leg2_tier": "bf16"
+    },
+    "slot_cap_contract": {
+      "module": "nutmeg.m2.slot_cap",
+      "supported_slot_caps": [33, 64, 120],
+      "default_slot_cap": 33,
+      "caps": {
+        "33": {"s_max": 32, "mask_bits": 64},
+        "64": {"s_max": 63, "mask_bits": 64},
+        "120": {"s_max": 119, "mask_bits": 128}
+      }
+    }
+  }
+}

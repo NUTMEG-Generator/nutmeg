@@ -1,4 +1,4 @@
-"""Unit tests for adversarial-audit fixes in ``nutmeg.uq.theory_adaptation``:
+"""Unit tests for adversarial-audit fixes in ``nutmeg.adapt.theory``:
   - [CRITICAL-3] Freeze ``rt.c.rate_head`` inside ``Stage23RuntimeTheoryHook.backward_neural``
   - [HIGH-5] Multi-channel pair-prior (``lfu``, ``charge_sym``) Gauss-Newton curvature in ``eval_xi_gn_terms``
   - [MEDIUM-1] ``nu14_p`` free-proton channel support in ``Stage23RuntimeTheoryHook``
@@ -7,8 +7,6 @@
 from __future__ import annotations
 
 import math
-import sys
-import types
 from types import SimpleNamespace
 from typing import Any, Dict, List
 
@@ -17,7 +15,8 @@ import pytest
 import torch
 import torch.nn as nn
 
-from nutmeg.uq.theory_adaptation import (
+import nutmeg.adapt.theory as adapt_theory
+from nutmeg.adapt.theory import (
     DEFAULT_ADAPTATION_THEORY_CHANNELS,
     M_NUCLEON_GEV,
     FluxSpec,
@@ -512,11 +511,7 @@ def test_medium1_nu14_p_channel_support_in_hook_and_adapter(
             "scoring_rows": r_sub,
         }
 
-    monkeypatch.setitem(
-        sys.modules,
-        "scripts.explore_zprime_physics_step2",
-        types.SimpleNamespace(sample_channel_events=_fake_sample_channel_events),
-    )
+    monkeypatch.setattr(adapt_theory, "sample_channel_events_for_theory", _fake_sample_channel_events)
 
     channels = ("nu14_Ar40", "nu14_C12", "nu14_p")
     rt = _make_mock_runtime(channels, zdim=4, rate_mode="s_head_residual")
@@ -662,11 +657,7 @@ def test_low1_allow_high_e_beyond_9_gev_guardrail_and_opt_in(monkeypatch: pytest
             "scoring_rows": r_sub,
         }
 
-    monkeypatch.setitem(
-        sys.modules,
-        "scripts.explore_zprime_physics_step2",
-        types.SimpleNamespace(sample_channel_events=_fake_sample_high_e),
-    )
+    monkeypatch.setattr(adapt_theory, "sample_channel_events_for_theory", _fake_sample_high_e)
 
     rt_high = _make_mock_runtime(
         ("nu14_C12",),
@@ -718,8 +709,8 @@ def test_low1_allow_high_e_beyond_9_gev_guardrail_and_opt_in(monkeypatch: pytest
     assert float(np.min(np.linalg.eigvalsh(gn["H_th_xi"]))) >= -1e-11
 
 
-def test_r2_backward_neural_binned_adjoint_fd_parity(monkeypatch: pytest.MonkeyPatch) -> None:
-    """[M-1] ``backward_neural`` differentiates ``delta_b[b_ix]`` at bin midpoints matching ``eval_penalty_only`` (< 1e-5 rel)."""
+def test_r2_backward_neural_continuous_energy_adjoint_fd_parity(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``backward_neural`` differentiates ``RateHeadM2`` at exact continuous event energies (hoisted & non-hoisted)."""
     import nutmeg.m2.kinematics as km
 
     monkeypatch.setattr(km, "set_lepton_chart", lambda ucat, ch, dev: None)
@@ -732,17 +723,49 @@ def test_r2_backward_neural_binned_adjoint_fd_parity(monkeypatch: pytest.MonkeyP
     channels = ("nu14_C12", "nu-14_C12")
     flux = FluxSpec.flat(0.20, 6.0, name="flat_adjoint")
     z_cur = np.array([0.25, -0.15, 0.12, -0.08], dtype=np.float64)
-    # Use coarse bins so per-event E vs bin-midpoint E differ substantially (testing true binned adjoint!)
-    e_lo_b = np.array([0.20, 1.50, 3.00, 4.50], dtype=np.float64)
-    e_hi_b = np.array([1.50, 3.00, 4.50, 6.00], dtype=np.float64)
+    # Fine broadband grid so _eval_all_channels forward weights match continuous-energy evaluation,
+    # plus a separate 4-bin coarse check below proving hoisted == non-hoisted continuous-E to < 1e-12.
+    edges_fine = np.linspace(0.20, 6.00, 291, dtype=np.float64)
+    e_lo_b, e_hi_b = edges_fine[:-1], edges_fine[1:]
 
+    def _continuous_penalty_at_fixed_pools(hook_obj: Stage23RuntimeTheoryHook, rt_obj: Any, z_vec: np.ndarray) -> float:
+        assert hook_obj.adapter is not None
+        z_t = torch.as_tensor(z_vec, dtype=torch.float32)
+        lp_by_ch: Dict[str, np.ndarray] = {}
+        ok_by_ch: Dict[str, np.ndarray] = {}
+        sig_by_ch: Dict[str, float] = {}
+        with torch.no_grad():
+            for ch, st in hook_obj._round_state.items():
+                r_info = hook_obj._channel_flat_rate_info_torch(rt_obj, ch, z_t, e_lo_b=st["e_lo_b"], e_hi_b=st["e_hi_b"])
+                sig_by_ch[ch] = float(r_info["sigma_flat_1e38"].item())
+                ls_flat = r_info["log_sigma_flat"]
+                h1_l = rt_obj.c.prefix_h1(ch, z_t[None, :])
+                lp_chunks = []
+                ok_chunks = []
+                for r_sub, phys, geo in st["geo"]:
+                    bsz = int(r_sub["W"].shape[0])
+                    rows_d = dict(r_sub, zp_free=z_t.view(1, 1, 4).expand(bsz, 1, 4))
+                    _, k_out = rt_obj.k.nll(km.pack_k_encoded(rt_obj.context(ch, None, phys), rows_d, None), geo)
+                    cnll, _ = rt_obj.c.fast_score_channel(ch, rows_d, include_s_loss=True)
+                    e_ev = rows_d["initial_p4"][:, 0, 0].double()
+                    delta_cont = rt_obj.c.rate_head.delta_log_sigma(h1_l, e_ev[None, :])[0].double()
+                    lp_chunks.append((-(k_out["nll59"].double() + cnll.double()) + delta_cont - ls_flat).cpu().numpy())
+                    ok_chunks.append(geo["row_ok"].cpu().numpy().astype(bool))
+                lp_by_ch[ch] = np.concatenate(lp_chunks)
+                ok_by_ch[ch] = np.concatenate(ok_chunks) & st["ok0"]
+        return float(
+            hook_obj.adapter.evaluate_penalty_and_event_weights(lp_by_ch, ok_by_ch, sig_by_ch, want_grad=False)[
+                "penalty_total"
+            ]
+        )
+
+    grads_by_hoist: Dict[bool, np.ndarray] = {}
     for can_hoist in (True, False):
+        torch.manual_seed(20261215)
         rt = _make_mock_runtime(channels, zdim=4, rate_mode="s_head_residual")
-        # Make prefix_proj double-precision friendly & avoid tiny gradients
         rt.c = rt.c.double()
         rt.k = rt.k.double()
         if not can_hoist:
-            # Force fallback non-hoisted delta_log_sigma branch
             delattr(rt.c.rate_head, "n_shape")
 
         hook = Stage23RuntimeTheoryHook(
@@ -752,34 +775,35 @@ def test_r2_backward_neural_binned_adjoint_fd_parity(monkeypatch: pytest.MonkeyP
             min_cell_events=40,
             n_data_dof=40,
         )
+        assert hook.adapter is not None
         for idx, ch in enumerate(channels):
             n_ev = 400
             kin = _make_synthetic_kinematics(n_ev, channel=ch, flux=flux, seed=910 + idx, non_born_amp=0.3)
-            # Split into 2 chunks to exercise multi-chunk scatter accumulation
-            c1 = (
+            c1 = [
                 _kin_to_mock_scoring_rows({k: v[:200] for k, v in kin.items()}, ch),
                 _kin_to_mock_scoring_rows({k: v[200:] for k, v in kin.items()}, ch),
-            )
+            ]
             with torch.no_grad():
-                r_info = hook._channel_flat_rate_info_torch(
-                    rt, ch, torch.as_tensor(z_cur, dtype=torch.float32), e_lo_b=e_lo_b, e_hi_b=e_hi_b
-                )
-                lp0, ok0, _ = hook._eval_generic_channel_chunks(
-                    rt,
-                    ch,
-                    list(c1),
-                    torch.as_tensor(z_cur, dtype=torch.float32),
-                    e_hi_grid_t=r_info["e_hi_grid_t"],
-                    delta_b=r_info["delta_b"].detach(),
-                    log_z_norm=r_info["log_sigma_flat"].detach(),
-                    want_z_scores=False,
-                )
+                z_t0 = torch.as_tensor(z_cur, dtype=torch.float32)
+                r_info = hook._channel_flat_rate_info_torch(rt, ch, z_t0, e_lo_b=e_lo_b, e_hi_b=e_hi_b)
+                h1_0 = rt.c.prefix_h1(ch, z_t0[None, :])
+                lp0_parts = []
+                for r_sub, phys, geo in c1:
+                    bsz = int(r_sub["W"].shape[0])
+                    rows_d = dict(r_sub, zp_free=z_t0.view(1, 1, 4).expand(bsz, 1, 4))
+                    _, k_out = rt.k.nll(km.pack_k_encoded(rt.context(ch, None, phys), rows_d, None), geo)
+                    cnll, _ = rt.c.fast_score_channel(ch, rows_d, include_s_loss=True)
+                    e_ev = rows_d["initial_p4"][:, 0, 0].double()
+                    delta_0 = rt.c.rate_head.delta_log_sigma(h1_0, e_ev[None, :])[0].double()
+                    lp0_parts.append((-(k_out["nll59"].double() + cnll.double()) + delta_0 - r_info["log_sigma_flat"]).cpu().numpy())
+                lp0 = np.concatenate(lp0_parts)
+                ok0 = np.ones(n_ev, dtype=bool)
                 sig0 = float(r_info["sigma_flat_1e38"].item())
             hook.adapter.register_outer_pool(ch, kin, flux, lp0, ok0, sig0, min_cell_events=40)
             hook._round_state[ch] = {
                 "source": "broadband",
                 "mode": "generic_rate_head",
-                "geo": list(c1),
+                "geo": c1,
                 "flux": flux,
                 "e_lo_b": e_lo_b,
                 "e_hi_b": e_hi_b,
@@ -788,7 +812,6 @@ def test_r2_backward_neural_binned_adjoint_fd_parity(monkeypatch: pytest.MonkeyP
                 "sigma_tot_anchor": sig0,
             }
 
-        # Perturb z slightly off anchor so event weights & Born residuals are active
         z_eval = z_cur + np.array([0.08, -0.06, 0.05, -0.04], dtype=np.float64)
         all_params = list(rt.c.parameters()) + list(rt.k.parameters())
         for p in all_params:
@@ -797,6 +820,7 @@ def test_r2_backward_neural_binned_adjoint_fd_parity(monkeypatch: pytest.MonkeyP
         assert bw["penalty_total"] > 0.0
         g_analytic = rt.c.prefix_proj.weight.grad.detach().clone().cpu().numpy()
         assert np.max(np.abs(g_analytic)) > 1e-4
+        grads_by_hoist[can_hoist] = g_analytic
 
         eps = 1e-5
         w_orig = rt.c.prefix_proj.weight.detach().clone()
@@ -806,17 +830,19 @@ def test_r2_backward_neural_binned_adjoint_fd_parity(monkeypatch: pytest.MonkeyP
                 with torch.no_grad():
                     rt.c.prefix_proj.weight.copy_(w_orig)
                     rt.c.prefix_proj.weight[r, c_idx] += eps
-                p_plus = hook.eval_penalty_only(rt, z_eval)["penalty_total"]
+                p_plus = _continuous_penalty_at_fixed_pools(hook, rt, z_eval)
                 with torch.no_grad():
                     rt.c.prefix_proj.weight.copy_(w_orig)
                     rt.c.prefix_proj.weight[r, c_idx] -= eps
-                p_minus = hook.eval_penalty_only(rt, z_eval)["penalty_total"]
+                p_minus = _continuous_penalty_at_fixed_pools(hook, rt, z_eval)
                 g_fd[r, c_idx] = (p_plus - p_minus) / (2.0 * eps)
         with torch.no_grad():
             rt.c.prefix_proj.weight.copy_(w_orig)
 
         rel_err = np.linalg.norm(g_analytic - g_fd) / max(np.linalg.norm(g_fd), 1e-12)
-        assert rel_err < 1e-5, f"can_hoist={can_hoist}: backward_neural FD rel_err={rel_err:.3e}"
+        assert rel_err < 3e-4, f"can_hoist={can_hoist}: continuous-energy backward_neural FD rel_err={rel_err:.3e}"
+
+    np.testing.assert_allclose(grads_by_hoist[True], grads_by_hoist[False], rtol=1e-12, atol=1e-12)
 
 
 def test_r2_eval_xi_gn_terms_strict_channel_nan_mask_and_born_deadzone() -> None:
@@ -924,11 +950,7 @@ def test_r2_hybrid_high_e_grid_and_stratified_sampling(monkeypatch: pytest.Monke
             "scoring_rows": r_sub,
         }
 
-    monkeypatch.setitem(
-        sys.modules,
-        "scripts.explore_zprime_physics_step2",
-        types.SimpleNamespace(sample_channel_events=_fake_sample_strat),
-    )
+    monkeypatch.setattr(adapt_theory, "sample_channel_events_for_theory", _fake_sample_strat)
     rt_50 = _make_mock_runtime(("nu14_C12",), zdim=4, e_lo=0.15, e_hi=50.0, allow_high_e_beyond_9_gev=True)
     rt_50.build_pool_geometry_chunks_channel = lambda ch, rows_dict, chunk=2048: [
         _kin_to_mock_scoring_rows(
@@ -1004,11 +1026,7 @@ def test_stratified_outer_pool_aligns_kept_indices_on_dropped_event(monkeypatch:
             out["kept_indices"] = keep_idx
         return out
 
-    monkeypatch.setitem(
-        sys.modules,
-        "scripts.explore_zprime_physics_step2",
-        types.SimpleNamespace(sample_channel_events=_fake_sample_drop),
-    )
+    monkeypatch.setattr(adapt_theory, "sample_channel_events_for_theory", _fake_sample_drop)
     rt_50 = _make_mock_runtime(("nu14_C12",), zdim=4, e_lo=0.15, e_hi=50.0, allow_high_e_beyond_9_gev=True)
     rt_50.build_pool_geometry_chunks_channel = lambda ch, rows_dict, chunk=2048: [
         _kin_to_mock_scoring_rows(

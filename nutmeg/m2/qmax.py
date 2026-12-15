@@ -22,7 +22,7 @@ from collections.abc import Mapping
 from typing import Any
 
 DEFAULT_QMAX: float = 10.0
-MIN_QMAX: float = 10.0
+MIN_QMAX: float = 9.0
 MAX_QMAX: float = 200.0
 DEFAULT_S_GRID: float = 1e-3
 
@@ -42,7 +42,7 @@ def validate_qmax(qmax: float) -> float:
 def recommended_qmax_for_e_hi(e_hi: float) -> float:
     """Return recommended `QMAX` ceiling for an energy support upper bound `e_hi` GeV."""
     eh = float(e_hi)
-    if not math.isfinite(eh) or eh <= MIN_QMAX:
+    if not math.isfinite(eh) or eh <= DEFAULT_QMAX:
         return DEFAULT_QMAX
     return validate_qmax(min(MAX_QMAX, math.ceil(eh)))
 
@@ -103,34 +103,10 @@ def assert_qmax_checkpoint_compatible(
 
 
 def install_k_qmax(qmax: float) -> dict[str, float]:
-    """Install ``QMAX`` and ``U_Q`` in process-local K91 geometry modules without editing reference trees.
-
-    Must be called BEFORE ``build_model()`` so every `C2FHead(..., xi_max=G.QMAX)` inherits the
-    exact same `qmax` ceiling. Updates `geom29.{QMAX, U_Q}` and (if importable) `geom91.QMAX`.
-    """
+    """Validate ``qmax`` and return its grid metadata (v0.1 K91 is purely per-instance, no globals)."""
     val = validate_qmax(qmax)
     u_q = math.asinh(val / DEFAULT_S_GRID)
-
-    try:
-        import geom29 as G  # type: ignore[import-not-found]
-    except ImportError:
-        return dict(qmax=val, s_grid=DEFAULT_S_GRID, u_q=u_q, patched_geom29=0.0, patched_geom91=0.0)
-
-    s_grid = float(getattr(G, "S_GRID", DEFAULT_S_GRID))
-    u_q = math.asinh(val / s_grid)
-    G.QMAX = val
-    G.U_Q = u_q
-
-    patched_geom91 = 0.0
-    try:
-        import geom91  # type: ignore[import-not-found]
-
-        geom91.QMAX = val
-        patched_geom91 = 1.0
-    except ImportError:
-        pass
-
-    return dict(qmax=val, s_grid=s_grid, u_q=u_q, patched_geom29=1.0, patched_geom91=patched_geom91)
+    return dict(qmax=val, s_grid=DEFAULT_S_GRID, u_q=u_q, patched_geom29=0.0, patched_geom91=0.0)
 
 
 def patch_k_model_qmax_heads(model: Any, qmax: float) -> dict[str, float]:

@@ -1,8 +1,5 @@
 from __future__ import annotations
 
-import os
-import subprocess
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -96,33 +93,70 @@ def test_volta_rejects_emulated_bf16_support() -> None:
         inspect_cuda_runtime(torch, require_cuda=True, precision="bf16")
 
 
-def _run_selector(tmp_path: Path, capabilities: str) -> subprocess.CompletedProcess[str]:
-    fake_bin = tmp_path / "bin"
-    fake_bin.mkdir()
-    nvidia_smi = fake_bin / "nvidia-smi"
-    nvidia_smi.write_text(f"#!/usr/bin/env bash\nprintf '%s\\n' '{capabilities}'\n")
-    nvidia_smi.chmod(0o755)
-    primary = tmp_path / "primary"
-    volta = tmp_path / "volta"
-    for environment in (primary, volta):
-        python = environment / "bin" / "python"
-        python.parent.mkdir(parents=True)
-        python.write_text("#!/usr/bin/env bash\nexit 0\n")
-        python.chmod(0o755)
-    selector = Path(__file__).parents[1] / "scripts" / "select_cuda_env.sh"
-    return subprocess.run(
-        [str(selector), "--primary", str(primary), "--volta", str(volta)],
-        check=False,
-        capture_output=True,
-        text=True,
-        env={**os.environ, "PATH": f"{fake_bin}:{os.environ['PATH']}"},
+def test_ampere_bf16_representative_kernel_succeeds() -> None:
+    import torch as real_torch
+
+    seen_autocast_dtypes: list[object] = []
+
+    class _FakeAmpereCuda:
+        @staticmethod
+        def is_available() -> bool:
+            return True
+
+        @staticmethod
+        def device_count() -> int:
+            return 1
+
+        @staticmethod
+        def get_device_capability(_index: int) -> tuple[int, int]:
+            return (8, 0)
+
+        @staticmethod
+        def get_device_name(_index: int) -> str:
+            return "Fake A100-SXM4-40GB"
+
+        @staticmethod
+        def get_device_properties(_index: int) -> SimpleNamespace:
+            return SimpleNamespace(total_memory=40 * 1024**3)
+
+        @staticmethod
+        def is_bf16_supported() -> bool:
+            return True
+
+        @staticmethod
+        def synchronize() -> None:
+            return None
+
+    def _fake_autocast(*, device_type: str, dtype: object, enabled: bool):
+        assert device_type == "cuda"
+        assert enabled is True
+        seen_autocast_dtypes.append(dtype)
+        return real_torch.autocast(device_type="cpu", dtype=real_torch.bfloat16, enabled=True)
+
+    fake_torch = SimpleNamespace(
+        __version__="2.6.0+cu124",
+        version=SimpleNamespace(cuda="12.4"),
+        _C=SimpleNamespace(_cuda_getArchFlags=lambda: "sm_80 sm_90"),
+        cuda=_FakeAmpereCuda(),
+        device=lambda _name: real_torch.device("cpu"),
+        manual_seed=real_torch.manual_seed,
+        nn=real_torch.nn,
+        randint=real_torch.randint,
+        bfloat16=real_torch.bfloat16,
+        float16=real_torch.float16,
+        autocast=_fake_autocast,
+        isfinite=real_torch.isfinite,
     )
-
-
-
-
-
-
+    report = inspect_cuda_runtime(
+        fake_torch,
+        require_cuda=True,
+        precision="bf16",
+        run_representative_kernel=True,
+    )
+    assert report.device_arch == "sm_80"
+    assert report.bf16_supported is True
+    assert report.representative_loss is not None and report.representative_loss > 0.0
+    assert seen_autocast_dtypes == [real_torch.bfloat16]
 
 
 def test_arch_support_follows_binary_compatibility_within_a_major() -> None:

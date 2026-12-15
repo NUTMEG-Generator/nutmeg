@@ -1,3 +1,4 @@
+"""Local HDF5 v2 shard inspection and physics-observable caching utility."""
 from __future__ import annotations
 
 import argparse
@@ -5,28 +6,24 @@ import glob
 import hashlib
 import json
 import math
-import shlex
-import subprocess
-import time
+import sys
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Iterable, Sequence
+from typing import Any, Iterable, Sequence
 
 import h5py
 import numpy as np
 
-from nutmeg.evaluation.observables import (
-    _projectile_energy_from_initial_arrays,
+from nutmeg.observables.extract import (
     observables_from_arrays,
+)
+from nutmeg.observables.extract import (
+    projectile_energy_from_initial_arrays as _projectile_energy_from_initial_arrays,
 )
 
 CACHE_VERSION = "nutmeg_h5_physics_explorer_v2_missing_tki"
 DEFAULT_CACHE_DIR = Path("artifacts/notebook_h5_cache")
-DEFAULT_LXPLUS_HOST = "lxplus.cern.ch"
-DEFAULT_LXPLUS_REPO = Path(".")
-DEFAULT_LXPLUS_VENV = DEFAULT_LXPLUS_REPO / ".venv-lxplus-gpu"
-DEFAULT_REMOTE_CACHE_DIR = DEFAULT_LXPLUS_REPO / DEFAULT_CACHE_DIR / "remote"
 
 
 @dataclass(frozen=True)
@@ -34,22 +31,6 @@ class CacheResult:
     output_path: Path | None
     observables: dict[str, np.ndarray]
     metadata: dict[str, Any]
-
-
-@dataclass(frozen=True)
-class RemoteCacheCommands:
-    ssh_command: tuple[str, ...]
-    scp_command: tuple[str, ...]
-    remote_output: str
-    local_output: Path
-
-    @property
-    def ssh_shell(self) -> str:
-        return " ".join(shlex.quote(part) for part in self.ssh_command)
-
-    @property
-    def scp_shell(self) -> str:
-        return " ".join(shlex.quote(part) for part in self.scp_command)
 
 
 def bytes_from_gb(value: float | None) -> int | None:
@@ -109,55 +90,6 @@ def _apply_file_limits(
     return selected
 
 
-def _apply_manifest_limits(
-    rows: Sequence[dict[str, Any]],
-    *,
-    max_files: int | None = None,
-    max_total_size_bytes: int | None = None,
-) -> list[dict[str, Any]]:
-    max_files = _normalize_limit_count(max_files)
-    max_total_size_bytes = _normalize_limit_size(max_total_size_bytes)
-    limited = list(rows)
-    if max_files is not None:
-        limited = limited[:max_files]
-    if max_total_size_bytes is None:
-        return limited
-    selected: list[dict[str, Any]] = []
-    total = 0
-    for row in limited:
-        size = int(row["size"])
-        if total + size > max_total_size_bytes:
-            if not selected:
-                raise ValueError(
-                    f"{row['path']} is {size} bytes, exceeding max_total_size_bytes={max_total_size_bytes}"
-                )
-            break
-        selected.append(dict(row))
-        total += size
-    if not selected:
-        raise ValueError(f"file limits selected zero files from {len(rows)} candidate(s)")
-    return selected
-
-
-def _remote_glob_manifest(pattern: str, *, ssh_host: str = DEFAULT_LXPLUS_HOST) -> list[dict[str, Any]]:
-    script = (
-        "import glob,json,os,sys;"
-        "rows=[{'path':p,'size':os.path.getsize(p)} for p in sorted(glob.glob(sys.argv[1])) if os.path.isfile(p)];"
-        "print(json.dumps(rows))"
-    )
-    command = f"python3 -c {shlex.quote(script)} {shlex.quote(pattern)}"
-    result = subprocess.run(
-        ["ssh", ssh_host, command],
-        check=True,
-        text=True,
-        stdout=subprocess.PIPE,
-    )
-    rows = json.loads(result.stdout or "[]")
-    if not rows:
-        raise FileNotFoundError(f"no remote H5 files matched {pattern!r} on {ssh_host}")
-    return rows
-
-
 def expand_h5_paths(
     path_or_glob: str | Path | Sequence[str | Path],
     *,
@@ -201,6 +133,8 @@ def resolve_split(path: str | Path, split: str | None = None) -> str:
                 raise KeyError(f"split {split!r} not found in {path}; available={list(handle.keys())}")
             return split
         for key, value in handle.items():
+            if key in {"rate", "particle_signatures", "source_files"}:
+                continue
             if isinstance(value, h5py.Group):
                 return str(key)
     raise KeyError(f"no HDF5 group split found in {path}")
@@ -402,6 +336,7 @@ def _read_observable_batch(
         remnant_N=event_filter(_read_dataset(group, "remnant_N", selector)),
         remnant_ground_mass=event_filter(_read_dataset(group, "remnant_ground_mass", selector)),
         remnant_p3=event_filter(_read_dataset(group, "remnant_p3", selector)),
+        remnant_p4=event_filter(_read_dataset(group, "remnant_p4", selector)),
         remnant_excitation=event_filter(_read_dataset(group, "remnant_excitation", selector)),
         remnant_valid_AZ=event_filter(_read_dataset(group, "remnant_valid_AZ", selector)),
         remnant_valid_closure=event_filter(_read_dataset(group, "remnant_valid_closure", selector)),
@@ -467,13 +402,19 @@ def cache_signature(
     return hashlib.sha1(data).hexdigest()
 
 
-def default_cache_path(signature: str, *, label: str | None = None, cache_dir: str | Path = DEFAULT_CACHE_DIR) -> Path:
-    prefix = "".join(char if char.isalnum() or char in "-_" else "_" for char in str(label or "observables")).strip("_")
+def default_cache_path(
+    signature: str, *, label: str | None = None, cache_dir: str | Path = DEFAULT_CACHE_DIR
+) -> Path:
+    prefix = "".join(
+        char if char.isalnum() or char in "-_" else "_" for char in str(label or "observables")
+    ).strip("_")
     prefix = prefix or "observables"
     return Path(cache_dir) / "derived" / f"{prefix}_{signature[:16]}.npz"
 
 
-def write_observable_cache(path: str | Path, observables: dict[str, np.ndarray], metadata: dict[str, Any]) -> Path:
+def write_observable_cache(
+    path: str | Path, observables: dict[str, np.ndarray], metadata: dict[str, Any]
+) -> Path:
     output = Path(path)
     output.parent.mkdir(parents=True, exist_ok=True)
     payload = {key: np.asarray(value) for key, value in observables.items()}
@@ -510,7 +451,9 @@ def build_observable_cache(
     cache_dir: str | Path = DEFAULT_CACHE_DIR,
 ) -> CacheResult:
     paths = expand_h5_paths(path_or_glob, max_files=max_files, max_total_size_bytes=max_total_size_bytes)
-    plan = plan_event_indices(paths, split, max_events=max_events, sample_mode=sample_mode, stride=stride, seed=seed)
+    plan = plan_event_indices(
+        paths, split, max_events=max_events, sample_mode=sample_mode, stride=stride, seed=seed
+    )
     tables: list[dict[str, np.ndarray]] = []
     resolved_files = []
     chunk_size = max(int(chunk_size), 1)
@@ -519,7 +462,9 @@ def build_observable_cache(
             continue
         group_name = resolve_split(path, split)
         indices = np.asarray(plan[path], dtype=np.int64)
-        resolved_files.append({"path": str(path), "split": group_name, "selected_before_filter": int(indices.size)})
+        resolved_files.append(
+            {"path": str(path), "split": group_name, "selected_before_filter": int(indices.size)}
+        )
         with h5py.File(path, "r") as handle:
             group = handle[group_name]
             for start in range(0, indices.size, chunk_size):
@@ -564,217 +509,13 @@ def build_observable_cache(
         "total_size_bytes": int(sum(Path(item["path"]).stat().st_size for item in resolved_files)),
         "n_events": int(np.asarray(observables["beam_E_GeV"]).shape[0]),
     }
-    output_path = Path(output) if output is not None else default_cache_path(signature, label=label, cache_dir=cache_dir)
+    output_path = (
+        Path(output)
+        if output is not None
+        else default_cache_path(signature, label=label, cache_dir=cache_dir)
+    )
     write_observable_cache(output_path, observables, metadata)
     return CacheResult(output_path=output_path, observables=observables, metadata=metadata)
-
-
-def local_raw_cache_path(remote_path: str | Path, *, cache_dir: str | Path = DEFAULT_CACHE_DIR) -> Path:
-    remote = str(remote_path)
-    digest = hashlib.sha1(remote.encode("utf-8")).hexdigest()[:12]
-    basename = Path(remote).name or "remote.h5"
-    return Path(cache_dir) / "raw" / f"{digest}_{basename}"
-
-
-def ensure_local_h5(
-    remote_path: str | Path,
-    *,
-    cache_dir: str | Path = DEFAULT_CACHE_DIR,
-    ssh_host: str = DEFAULT_LXPLUS_HOST,
-    pull: bool = False,
-    max_total_size_bytes: int | None = None,
-    progress_fn: Callable[..., None] | None = None,
-) -> Path:
-    remote = str(remote_path)
-    local_candidate = Path(remote).expanduser()
-    if local_candidate.exists():
-        _apply_file_limits([local_candidate], max_total_size_bytes=max_total_size_bytes)
-        return local_candidate
-    target = local_raw_cache_path(remote, cache_dir=cache_dir)
-    if target.exists():
-        _apply_file_limits([target], max_total_size_bytes=max_total_size_bytes)
-        return target
-    if not pull:
-        raise FileNotFoundError(f"{remote} is not local and cached copy does not exist: {target}")
-    max_total_size_bytes = _normalize_limit_size(max_total_size_bytes)
-    remote_size: int | None = None
-    if max_total_size_bytes is not None:
-        stat = subprocess.run(
-            ["ssh", ssh_host, "stat", "-c", "%s", remote],
-            check=True,
-            text=True,
-            stdout=subprocess.PIPE,
-        )
-        remote_size = int(stat.stdout.strip())
-        if remote_size > max_total_size_bytes:
-            raise ValueError(f"{remote} is {remote_size} bytes, exceeding max_total_size_bytes={max_total_size_bytes}")
-    if progress_fn is not None:
-        progress_fn("file_pull_start", path=remote, local=str(target), idx=1, total=1, size_bytes=remote_size or 0)
-    t0 = time.monotonic()
-    target.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["scp", "-p", f"{ssh_host}:{remote}", str(target)], check=True)
-    elapsed = time.monotonic() - t0
-    if progress_fn is not None:
-        progress_fn("file_pull_done", path=remote, local=str(target), idx=1, total=1, elapsed_s=elapsed, size_bytes=remote_size or 0)
-    return target
-
-
-def ensure_local_h5_set(
-    path_or_glob: str | Path | Sequence[str | Path],
-    *,
-    cache_dir: str | Path = DEFAULT_CACHE_DIR,
-    ssh_host: str = DEFAULT_LXPLUS_HOST,
-    pull: bool = False,
-    max_files: int | None = None,
-    max_total_size_bytes: int | None = None,
-    progress_fn: Callable[..., None] | None = None,
-) -> list[Path]:
-    if isinstance(path_or_glob, (list, tuple)):
-        local_paths = expand_h5_paths(path_or_glob, max_files=max_files, max_total_size_bytes=max_total_size_bytes)
-        return local_paths
-    text = str(path_or_glob)
-    local_matches = glob.glob(text) if any(char in text for char in "*?[]") else []
-    local_candidate = Path(text).expanduser()
-    if local_matches or local_candidate.exists():
-        return expand_h5_paths(text, max_files=max_files, max_total_size_bytes=max_total_size_bytes)
-    if any(char in text for char in "*?[]"):
-        if progress_fn is not None:
-            progress_fn("manifest_start", pattern=text, ssh_host=ssh_host)
-        rows = _apply_manifest_limits(
-            _remote_glob_manifest(text, ssh_host=ssh_host),
-            max_files=max_files,
-            max_total_size_bytes=max_total_size_bytes,
-        )
-        if progress_fn is not None:
-            progress_fn("manifest_done", n_files=len(rows), total_bytes=sum(r["size"] for r in rows))
-        local_paths = [local_raw_cache_path(row["path"], cache_dir=cache_dir) for row in rows]
-        missing_set = {str(local) for row, local in zip(rows, local_paths) if not local.exists()}
-        if missing_set and not pull:
-            missing_text = ", ".join(row["path"] for row, local in zip(rows, local_paths) if str(local) in missing_set)[:200]
-            raise FileNotFoundError(f"cached copies missing for remote H5 path(s): {missing_text}")
-        n_total = len(local_paths)
-        for idx, (row, local) in enumerate(zip(rows, local_paths), start=1):
-            if str(local) not in missing_set:
-                if progress_fn is not None:
-                    progress_fn("file_skip", path=row["path"], local=str(local), idx=idx, total=n_total, size_bytes=row["size"])
-            else:
-                if progress_fn is not None:
-                    progress_fn("file_pull_start", path=row["path"], local=str(local), idx=idx, total=n_total, size_bytes=row["size"])
-                t0 = time.monotonic()
-                local.parent.mkdir(parents=True, exist_ok=True)
-                subprocess.run(["scp", "-p", f"{ssh_host}:{row['path']}", str(local)], check=True)
-                elapsed = time.monotonic() - t0
-                if progress_fn is not None:
-                    progress_fn("file_pull_done", path=row["path"], local=str(local), idx=idx, total=n_total, elapsed_s=elapsed, size_bytes=row["size"])
-        return local_paths
-    path = ensure_local_h5(
-        text,
-        cache_dir=cache_dir,
-        ssh_host=ssh_host,
-        pull=pull,
-        max_total_size_bytes=max_total_size_bytes,
-        progress_fn=progress_fn,
-    )
-    return _apply_file_limits([path], max_files=max_files, max_total_size_bytes=max_total_size_bytes)
-
-
-def build_remote_cache_commands(
-    remote_path: str | Path,
-    *,
-    split: str | None = None,
-    label: str | None = None,
-    max_events: int | None = 50_000,
-    sample_mode: str = "first",
-    stride: int = 10,
-    seed: int = 12345,
-    chunk_size: int = 16_384,
-    energy_min_GeV: float | None = None,
-    energy_max_GeV: float | None = None,
-    max_files: int | None = None,
-    max_total_size_bytes: int | None = None,
-    ssh_host: str = DEFAULT_LXPLUS_HOST,
-    remote_repo: str | Path = DEFAULT_LXPLUS_REPO,
-    remote_venv: str | Path = DEFAULT_LXPLUS_VENV,
-    remote_cache_dir: str | Path = DEFAULT_REMOTE_CACHE_DIR,
-    local_cache_dir: str | Path = DEFAULT_CACHE_DIR,
-) -> RemoteCacheCommands:
-    remote = str(remote_path)
-    remote_repo_path = Path(remote_repo)
-    remote_venv_path = Path(remote_venv)
-    remote_label = label or Path(remote).stem
-    remote_payload = {
-        "version": CACHE_VERSION,
-        "remote_path": remote,
-        "split": split,
-        "label": remote_label,
-        "max_events": max_events,
-        "sample_mode": sample_mode,
-        "stride": int(stride),
-        "seed": int(seed),
-        "chunk_size": int(chunk_size),
-        "energy_min_GeV": energy_min_GeV,
-        "energy_max_GeV": energy_max_GeV,
-        "max_files": max_files,
-        "max_total_size_bytes": max_total_size_bytes,
-    }
-    digest = hashlib.sha1(json.dumps(remote_payload, sort_keys=True).encode("utf-8")).hexdigest()[:16]
-    safe_label = "".join(char if char.isalnum() or char in "-_" else "_" for char in remote_label).strip("_") or "remote"
-    remote_output = Path(remote_cache_dir) / f"{safe_label}_{digest}.npz"
-    local_output = Path(local_cache_dir) / "remote" / remote_output.name
-    cache_args = [
-        "python",
-        "-m",
-        "nutmeg.evaluation.h5_physics_explorer",
-        "cache",
-        "--path",
-        remote,
-        "--output",
-        str(remote_output),
-        "--label",
-        remote_label,
-        "--sample-mode",
-        sample_mode,
-        "--stride",
-        str(int(stride)),
-        "--seed",
-        str(int(seed)),
-        "--chunk-size",
-        str(int(chunk_size)),
-    ]
-    if split:
-        cache_args.extend(["--split", split])
-    if max_events is not None:
-        cache_args.extend(["--max-events", str(int(max_events))])
-    if energy_min_GeV is not None:
-        cache_args.extend(["--energy-min-GeV", str(float(energy_min_GeV))])
-    if energy_max_GeV is not None:
-        cache_args.extend(["--energy-max-GeV", str(float(energy_max_GeV))])
-    if max_files is not None:
-        cache_args.extend(["--max-files", str(int(max_files))])
-    if max_total_size_bytes is not None:
-        cache_args.extend(["--max-size-bytes", str(int(max_total_size_bytes))])
-    remote_command = (
-        f"cd {shlex.quote(str(remote_repo_path))} && "
-        f"source {shlex.quote(str(remote_venv_path / 'bin' / 'activate'))} && "
-        f"mkdir -p {shlex.quote(str(remote_output.parent))} && "
-        + " ".join(shlex.quote(part) for part in cache_args)
-    )
-    return RemoteCacheCommands(
-        ssh_command=("ssh", ssh_host, remote_command),
-        scp_command=("scp", "-p", f"{ssh_host}:{remote_output}", str(local_output)),
-        remote_output=str(remote_output),
-        local_output=local_output,
-    )
-
-
-def run_remote_cache_query(*args: Any, dry_run: bool = False, **kwargs: Any) -> RemoteCacheCommands:
-    commands = build_remote_cache_commands(*args, **kwargs)
-    if dry_run:
-        return commands
-    commands.local_output.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run(list(commands.ssh_command), check=True)
-    subprocess.run(list(commands.scp_command), check=True)
-    return commands
 
 
 def _print_json(payload: Any) -> None:
@@ -785,50 +526,62 @@ def _none_if_missing(value: float | None) -> float | None:
     return None if value is None else float(value)
 
 
-def build_arg_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Explore converted GENIE HDF5 physics content cheaply.")
-    sub = parser.add_subparsers(dest="command", required=True)
+def build_arg_parser(prog: str | None = None) -> argparse.ArgumentParser:
+    resolved_prog = prog or (Path(sys.argv[0]).name if sys.argv and sys.argv[0] else "nutmeg h5-explorer")
+    parser = argparse.ArgumentParser(
+        prog=resolved_prog,
+        description="Compute and cache physics observables from local NUTMEG v2 HDF5 event shards.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Examples:\n"
+            f"  {resolved_prog} describe --path 'path/to/val/*.h5'\n"
+            f"  {resolved_prog} cache --path 'path/to/val/*.h5' --max-events 50000 --sample-mode stride"
+        ),
+    )
+    sub = parser.add_subparsers(dest="command", required=False)
 
     describe = sub.add_parser("describe", help="Describe one local H5 path or glob.")
-    describe.add_argument("--path", required=True)
-    describe.add_argument("--split")
-    describe.add_argument("--max-files", type=int)
-    describe.add_argument("--max-size-gb", type=float)
-    describe.add_argument("--max-size-bytes", type=int)
+    describe.add_argument("--path", required=True, help="Local HDF5 file path or glob pattern.")
+    describe.add_argument("--split", help="HDF5 split group name (defaults to first available split).")
+    describe.add_argument("--max-files", type=int, help="Cap the number of matched files inspected.")
+    describe.add_argument("--max-size-gb", type=float, help="Stop adding files after this cumulative size in GB.")
+    describe.add_argument(
+        "--max-size-bytes", type=int, help="Stop adding files after this cumulative size in bytes."
+    )
 
     cache = sub.add_parser("cache", help="Build a compact observable cache from one local H5 path or glob.")
-    cache.add_argument("--path", required=True)
-    cache.add_argument("--split")
-    cache.add_argument("--output")
-    cache.add_argument("--label")
-    cache.add_argument("--max-events", type=int, default=50_000)
-    cache.add_argument("--sample-mode", choices=("first", "stride", "random"), default="first")
-    cache.add_argument("--stride", type=int, default=10)
-    cache.add_argument("--seed", type=int, default=12345)
-    cache.add_argument("--chunk-size", type=int, default=16_384)
-    cache.add_argument("--energy-min-GeV", type=float)
-    cache.add_argument("--energy-max-GeV", type=float)
-    cache.add_argument("--max-files", type=int)
-    cache.add_argument("--max-size-gb", type=float)
-    cache.add_argument("--max-size-bytes", type=int)
-    cache.add_argument("--cache-dir", default=str(DEFAULT_CACHE_DIR))
-
-    remote = sub.add_parser("remote-command", help="Print the SSH/SCP commands for a bounded LXPLUS observable query.")
-    remote.add_argument("--path", required=True)
-    remote.add_argument("--split")
-    remote.add_argument("--label")
-    remote.add_argument("--max-events", type=int, default=50_000)
-    remote.add_argument("--sample-mode", choices=("first", "stride", "random"), default="first")
-    remote.add_argument("--stride", type=int, default=10)
-    remote.add_argument("--seed", type=int, default=12345)
-    remote.add_argument("--chunk-size", type=int, default=16_384)
-    remote.add_argument("--energy-min-GeV", type=float)
-    remote.add_argument("--energy-max-GeV", type=float)
-    remote.add_argument("--max-files", type=int)
-    remote.add_argument("--max-size-gb", type=float)
-    remote.add_argument("--max-size-bytes", type=int)
-    remote.add_argument("--ssh-host", default=DEFAULT_LXPLUS_HOST)
-
+    cache.add_argument("--path", required=True, help="Local HDF5 file path or glob pattern.")
+    cache.add_argument("--split", help="HDF5 split group name (defaults to first available split).")
+    cache.add_argument("--output", help="Explicit output .npz cache file path.")
+    cache.add_argument("--label", help="Optional label stored in cache metadata and default filename.")
+    cache.add_argument(
+        "--max-events", type=int, default=50_000, help="Maximum sampled events (default: %(default)s)."
+    )
+    cache.add_argument(
+        "--sample-mode",
+        choices=("first", "stride", "random"),
+        default="first",
+        help="Event sampling strategy (default: %(default)s).",
+    )
+    cache.add_argument(
+        "--stride", type=int, default=10, help="Stride step when --sample-mode stride (default: %(default)s)."
+    )
+    cache.add_argument(
+        "--seed", type=int, default=12345, help="PRNG seed when --sample-mode random (default: %(default)s)."
+    )
+    cache.add_argument(
+        "--chunk-size", type=int, default=16_384, help="HDF5 read chunk size (default: %(default)s)."
+    )
+    cache.add_argument("--energy-min-GeV", type=float, help="Minimum projectile energy filter in GeV.")
+    cache.add_argument("--energy-max-GeV", type=float, help="Maximum projectile energy filter in GeV.")
+    cache.add_argument("--max-files", type=int, help="Cap the number of matched files read.")
+    cache.add_argument("--max-size-gb", type=float, help="Stop adding files after this cumulative size in GB.")
+    cache.add_argument(
+        "--max-size-bytes", type=int, help="Stop adding files after this cumulative size in bytes."
+    )
+    cache.add_argument(
+        "--cache-dir", default=str(DEFAULT_CACHE_DIR), help="Directory for output cache files (default: %(default)s)."
+    )
     return parser
 
 
@@ -842,9 +595,12 @@ def _size_limit_from_args(args: argparse.Namespace) -> int | None:
     return bytes_from_gb(gb_limit)
 
 
-def main(argv: list[str] | None = None) -> None:
-    parser = build_arg_parser()
+def main(argv: Sequence[str] | None = None, *, prog: str | None = None) -> int:
+    parser = build_arg_parser(prog=prog)
     args = parser.parse_args(argv)
+    if not args.command:
+        parser.print_help()
+        return 0
     if args.command == "describe":
         _print_json(
             describe_h5(
@@ -854,7 +610,7 @@ def main(argv: list[str] | None = None) -> None:
                 max_total_size_bytes=_size_limit_from_args(args),
             )
         )
-        return
+        return 0
     if args.command == "cache":
         result = build_observable_cache(
             args.path,
@@ -873,34 +629,9 @@ def main(argv: list[str] | None = None) -> None:
             cache_dir=args.cache_dir,
         )
         _print_json({"output": str(result.output_path), "metadata": result.metadata})
-        return
-    if args.command == "remote-command":
-        commands = build_remote_cache_commands(
-            args.path,
-            split=args.split,
-            label=args.label,
-            max_events=args.max_events,
-            sample_mode=args.sample_mode,
-            stride=args.stride,
-            seed=args.seed,
-            chunk_size=args.chunk_size,
-            energy_min_GeV=_none_if_missing(args.energy_min_GeV),
-            energy_max_GeV=_none_if_missing(args.energy_max_GeV),
-            max_files=args.max_files,
-            max_total_size_bytes=_size_limit_from_args(args),
-            ssh_host=args.ssh_host,
-        )
-        _print_json(
-            {
-                "ssh": commands.ssh_shell,
-                "scp": commands.scp_shell,
-                "remote_output": commands.remote_output,
-                "local_output": str(commands.local_output),
-            }
-        )
-        return
+        return 0
     raise AssertionError(f"unhandled command {args.command!r}")
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

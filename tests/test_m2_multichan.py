@@ -642,15 +642,9 @@ def test_mono_stratified_applies_to_val_and_caps_window(tmp_path):
 
 
 def test_validate_m2_physics_guards_zero_momentum_proton_angles():
-    import sys
-    from pathlib import Path
-
     import numpy as np
 
-    scripts_dir = str(Path(__file__).resolve().parents[1] / "scripts")
-    if scripts_dir not in sys.path:
-        sys.path.insert(0, scripts_dir)
-    from validate_m2_multichan_physics import extract_observables
+    from nutmeg.evaluation.m2_physics_validation import extract_observables
 
     # Event 0: antineutrino CC0pi + 1 literal zero-KE proton at rest (|p|=0) -> cos_p1 & delta_phi_T MUST be NaN
     # Event 1: antineutrino CC0pi + 1 moving proton along +z -> cos_p1 == +1.0

@@ -23,7 +23,7 @@ from .schema import GeneratorConfig, InputSampleSpec, MeasurementSpec, Uncertain
 from .selections import (
     EventSummary,
     build_selection_mask,
-    compute_event_summary,
+    compute_event_summary_vectorized,
     filter_sample_projectile_target_flux,
 )
 from .suites import build_suites
@@ -208,7 +208,7 @@ def _summary_for_spec(
     threshold_key = tuple(sorted(spec.support.thresholds.to_dict().items()))
     key = (threshold_key, bool(spec.support.allow_any_charged_lepton_anchor))
     if key not in cache:
-        cache[key] = compute_event_summary(
+        cache[key] = compute_event_summary_vectorized(
             data,
             spec.support.thresholds,
             allow_any_charged_lepton_anchor=spec.support.allow_any_charged_lepton_anchor,

@@ -1,4 +1,15 @@
-"""Toggleable speed optimizations for default M2 (m2_nsm / m2_nsmP) training."""
-from .config import M2FastConfig, load_defaults_json
+"""M2 fast training configuration, DDP flat-grad overlap, and K91 compile installers."""
+from __future__ import annotations
 
-__all__ = ["M2FastConfig", "load_defaults_json"]
+from .config import M2FastConfig, load_defaults_json
+from .k_fast import install_fast_k, install_fast_trunk90
+from .trainer_fast import FastFlatGrad, configure_inductor
+
+__all__ = [
+    "FastFlatGrad",
+    "M2FastConfig",
+    "configure_inductor",
+    "install_fast_k",
+    "install_fast_trunk90",
+    "load_defaults_json",
+]

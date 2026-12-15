@@ -6,6 +6,8 @@ import os
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from ..config import load_m2_json_config
+
 DEFAULT_CONFIG_PATH = Path(__file__).resolve().parents[3] / "configs" / "m2_train_fast_defaults.json"
 
 
@@ -25,16 +27,13 @@ def _env_int(name: str, default: int) -> int:
 
 @dataclass
 class M2FastConfig:
-    """Toggleable optimization configuration for default M2 (m2_nsm / m2_nsmP) training.
+    """Toggleable optimization configuration for M2 multi-channel training.
 
     Tiers:
-      - ``off``: stock unmodified M2 training path.
-      - ``exact`` (Tier 1): FP32+TF32 exact/lossless optimizations only (tight per-row NLL
-        and gradient parity with stock FP32+TF32 training).
-      - ``bf16`` (Tier 2): Tier 1 + selective BF16 autocast on Tensor-Core neural blocks
-        (CausalTrunk90, TopoModel76 transformer, K encoder/chooser/head MLPs) while keeping
-        geometry, charts, c2f91/tmol91/vm91, s_logpdf, sterm, losses, reductions, weights,
-        and Adam states in FP32/FP64.
+      - ``off``: eager uncompiled FP32/TF32 reference path.
+      - ``exact`` (Tier 1): lossless FP32+TF32 optimizations (compiled trunk/chooser/C).
+      - ``bf16`` (Tier 2): Tier 1 + selective BF16 autocast on CausalTrunk90 while keeping
+        geometry, charts, densities, losses, weights, and Adam states in FP32/FP64.
     """
 
     tier: str = "exact"
@@ -76,11 +75,15 @@ class M2FastConfig:
     bf16_k_encoder: bool = False
     bf16_k_heads: bool = False
 
+    @property
+    def k_compile(self) -> bool:
+        return bool(self.k_compile_trunk or self.k_compile_chooser or self.k_fast_trunk)
+
     def to_dict(self) -> dict:
         return asdict(self)
 
     @classmethod
-    def for_tier(cls, tier: str) -> "M2FastConfig":
+    def for_tier(cls, tier: str) -> M2FastConfig:
         t = (tier or "exact").strip().lower()
         if t == "off":
             return cls(
@@ -116,10 +119,6 @@ class M2FastConfig:
         if t == "exact":
             return cls(tier="exact")
         if t == "bf16":
-            # Empirically tuned on A100 under MPS: CausalTrunk90 BF16 FlashAttention-2
-            # wins cleanly (-4.3..-6.4 ms/step, -1.5 GiB VRAM, 0 extra graphs), whereas
-            # d=256 TopoModel76.tr, BRCEncoder, and the 14 tiny K head MLPs are launch/cast-bound
-            # in BF16 (all remain individually opt-in via M2_FAST_BF16_* for larger d/batch).
             return cls(
                 tier="bf16",
                 bf16_k_trunk=True,
@@ -130,12 +129,9 @@ class M2FastConfig:
         raise ValueError(f"Unknown M2_FAST_TIER={tier!r} (expected 'off', 'exact', or 'bf16')")
 
     @classmethod
-    def from_env(cls, default_tier: str = "exact") -> "M2FastConfig":
+    def from_env(cls, default_tier: str = "exact") -> M2FastConfig:
         tier = os.environ.get("M2_FAST_TIER", default_tier).strip().lower()
         cfg = cls.for_tier(tier)
-        if tier == "off":
-            # Explicit off disables everything unless an individual override is explicitly set.
-            pass
         cfg.c_fast_support = _env_bool("M2_FAST_C_SUPPORT", cfg.c_fast_support)
         cfg.c_batched_sterm = _env_bool("M2_FAST_C_STERM", cfg.c_batched_sterm)
         cfg.c_compile = _env_bool("M2_FAST_C_COMPILE", cfg.c_compile)
@@ -166,8 +162,11 @@ class M2FastConfig:
         return cfg
 
 
-def load_defaults_json(path: Path | str = DEFAULT_CONFIG_PATH) -> dict:
-    p = Path(path)
-    if not p.exists():
+def load_defaults_json(path: Path | str | None = None) -> dict:
+    """Load ``m2_train_fast_defaults.json`` safely in both editable checkouts and installed wheels."""
+    if path is not None:
+        p = Path(path)
+        if p.exists():
+            return json.loads(p.read_text(encoding="utf-8"))
         return {}
-    return json.loads(p.read_text())
+    return load_m2_json_config("m2_train_fast_defaults.json")

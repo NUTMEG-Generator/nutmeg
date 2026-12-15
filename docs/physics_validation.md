@@ -8,13 +8,15 @@ Every NUTMEG model release is validated end-to-end by drawing fresh events with 
 
 ```bash
 nutmeg validate \
-  --checkpoint /path/to/checkpoint.pt \
+  --model /path/to/model.pt \
   --data-dir /path/to/m2_shards \
   --out-dir ./validation_out \
   --channels nu14_Ar40,nu-14_Ar40,nu12_Ar40,nu14_C12,nu-12_O16,nu14_p
 ```
 
-For a comprehensive multi-world, multi-channel sweep:
+(`--checkpoint` is also accepted as an alias for `--model`.)
+
+For a comprehensive multi-world, multi-channel sweep (`--stage generate`, `--stage report`, `--stage summarize`):
 
 ```bash
 nutmeg validate-matrix --help

@@ -2,36 +2,16 @@
 
 Manuscript-style axes (left/bottom spines, dotted grid, warm ink), the
 validated Studio categorical palette, and Computer Modern mathtext.
-
-Usage::
-
-    from nutmeg.plotting import use_style, style_context, PALETTE
-
-    use_style()                       # paper figures (white background)
-    use_style(scale=1.4)              # presentation figures (larger fonts)
-    with style_context(paper=True):   # warm-paper variant, scoped
-        ...
-
-Every font size is multiplied by ``scale``; nothing else changes, so the
-same plotting code serves papers and talks.
-
-The categorical palette was machine-validated (lightness band, chroma
-floor, CVD separation, normal-vision separation, contrast) against both
-the white and warm-paper surfaces. Assign series colors in palette order
-and do not cycle past it; the truth/reference series should use the
-theme ``ink`` with a ``faint`` fill, not a palette color.
-
-Text fonts fall back Charter -> Iowan Old Style -> Georgia -> DejaVu
-Serif, so cluster renders (NERSC/LXPLUS) degrade gracefully; mathtext is
-Computer Modern, which ships with matplotlib and is identical everywhere.
+Matplotlib is imported lazily inside functions so importing ``nutmeg.plotting``
+does not eagerly initialize font/backend machinery.
 """
 from __future__ import annotations
 
 import contextlib
-from typing import Iterator
+from typing import TYPE_CHECKING, Any, Iterator
 
-import matplotlib as mpl
-from matplotlib.colors import LinearSegmentedColormap
+if TYPE_CHECKING:
+    from matplotlib.colors import LinearSegmentedColormap
 
 #: Categorical palette, fixed assignment order: indigo, rose, amber, teal.
 PALETTE: tuple[str, ...] = ("#4059AD", "#C25576", "#BA7D0E", "#0B8A76")
@@ -61,23 +41,40 @@ def theme_colors(paper: bool = False) -> dict[str, str]:
 
 def sequential_cmap(paper: bool = False) -> LinearSegmentedColormap:
     """Single-hue indigo ramp from the surface color, for 2D densities."""
+    from matplotlib.colors import LinearSegmentedColormap
+
     theme = _PAPER_THEME if paper else _WHITE_THEME
     return LinearSegmentedColormap.from_list(
-        "gvae_indigo_paper" if paper else "gvae_indigo",
+        "nutmeg_indigo_paper" if paper else "nutmeg_indigo",
         [theme["surface"], "#b3bce4", "#4059AD", "#1E2B5C"],
     )
 
 
-def nutmeg_rc(scale: float = 1.0, paper: bool = False) -> dict:
-    """rcParams for the house style.
+def diverging_cmap(paper: bool = False) -> LinearSegmentedColormap:
+    """Indigo (negative) - surface - rose (positive) ramp for pulls and signed residuals."""
+    from matplotlib.colors import LinearSegmentedColormap
+
+    surface = theme_colors(paper=paper)["surface"]
+    return LinearSegmentedColormap.from_list(
+        "nutmeg_diverging",
+        ["#1E2B5C", PALETTE[0], "#b3bce4", surface, "#e7b8c6", PALETTE[1], "#6e2440"],
+    )
+
+
+def nutmeg_rc(scale: float = 1.0, paper: bool = False) -> dict[str, Any]:
+    """rcParams for the NUTMEG house style.
 
     ``scale=1.0`` for paper figures; ~1.3-1.4 for presentation figures.
     ``paper=True`` switches to the warm-paper background variant.
     """
+    import matplotlib as mpl
+
     theme = _PAPER_THEME if paper else _WHITE_THEME
     return {
         "figure.dpi": 150,
         "savefig.dpi": 300,
+        "pdf.fonttype": 42,
+        "ps.fonttype": 42,
         "font.family": "serif",
         "font.serif": ["Charter", "Iowan Old Style", "Georgia", "DejaVu Serif"],
         "mathtext.fontset": "cm",
@@ -121,11 +118,24 @@ def nutmeg_rc(scale: float = 1.0, paper: bool = False) -> dict:
 
 def use_style(scale: float = 1.0, paper: bool = False) -> None:
     """Apply the house style to the global rcParams."""
+    import matplotlib as mpl
+
     mpl.rcParams.update(nutmeg_rc(scale=scale, paper=paper))
 
 
 @contextlib.contextmanager
 def style_context(scale: float = 1.0, paper: bool = False) -> Iterator[None]:
     """Scoped variant of :func:`use_style`."""
+    import matplotlib as mpl
+
     with mpl.rc_context(nutmeg_rc(scale=scale, paper=paper)):
         yield
+
+
+# Branded & backward-compatibility aliases
+nutmeg_sequential_cmap = sequential_cmap
+nutmeg_diverging_cmap = diverging_cmap
+# Backward-compatible gvae_* aliases
+gvae_rc = nutmeg_rc
+gvae_sequential_cmap = sequential_cmap
+gvae_diverging_cmap = diverging_cmap

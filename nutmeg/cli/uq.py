@@ -1,66 +1,46 @@
-"""Branded NUTMEG UQ (T1 x T2 / JVP release) and defaults-preflight CLI entrypoints."""
+"""Branded NUTMEG UQ (T1 x T2 / JVP release) and defaults-preflight CLI entrypoints (wheel-self-contained, <350 ms --help)."""
 from __future__ import annotations
 
 import argparse
 import sys
 
-from nutmeg.cli._scripts import load_repo_script
-from nutmeg.cli.banner import print_banner
+from nutmeg.cli._common import prepare_subcommand_cli, print_cli_error
+from nutmeg.cli.defaults_check import check_defaults_cli
+
+
+def build_uq_parser(prog: str) -> argparse.ArgumentParser:
+    from nutmeg.uq.release_pipeline import build_parser
+
+    return build_parser(prog=prog)
 
 
 def uq_main(argv: list[str] | None = None) -> int:
     """Run NUTMEG UQ JVP release and T1 x T2 uncertainty pipelines."""
-    if sys.argv[0].endswith("nutmeg-uq"):
-        print_banner(stream=sys.stderr)
-    import nutmeg._runtime  # noqa: F401
-    _mod = load_repo_script("run_uq_jvp_release_pipeline")
+    clean, prog, early_rc = prepare_subcommand_cli(argv, "uq")
+    if early_rc is not None:
+        return early_rc
 
-    args = list(sys.argv[1:] if argv is None else argv)
+    build_uq_parser(prog).parse_args(clean)
+
     prev = sys.argv
     try:
-        sys.argv = ["nutmeg uq", *args]
-        return int(_mod.main() or 0)
+        from nutmeg.uq.release_pipeline import main as _uq_main
+
+        sys.argv = [prog, *clean]
+        return int(_uq_main(clean) or 0)
+    except Exception as exc:
+        return print_cli_error(prog, exc)
     finally:
         sys.argv = prev
 
 
 def check_defaults_main(argv: list[str] | None = None) -> int:
-    """Verify registered M2 training, validation, and UQ JSON default profiles."""
-    if sys.argv[0].endswith("nutmeg-check-defaults"):
-        print_banner(stream=sys.stderr)
-    raw_argv = list(sys.argv[1:] if argv is None else argv)
-    parser = argparse.ArgumentParser(
-        prog="nutmeg check-defaults",
-        description="Preflight registered NUTMEG M2 and UQ default JSON profiles.",
-        add_help=False,
-    )
-    parser.add_argument(
-        "suite",
-        nargs="?",
-        choices=("m2-train", "m2-val", "uq"),
-        help="Default profile suite to check.",
-    )
-    if not raw_argv or raw_argv[0] in {"-h", "--help"}:
-        parser.print_help()
-        return 0
-    args, rest = parser.parse_known_args(raw_argv)
-    if args.suite is None:
-        parser.error("suite is required (choose from 'm2-train', 'm2-val', 'uq')")
-    prev = sys.argv
+    """Verify packaged NUTMEG M2 training, validation, inference, and UQ JSON default profiles."""
+    clean, prog, early_rc = prepare_subcommand_cli(argv, "check-defaults")
+    if early_rc is not None:
+        return early_rc
+
     try:
-        if args.suite == "m2-train":
-            mod = load_repo_script("check_m2_train_defaults")
-
-            sys.argv = ["nutmeg check-defaults m2-train", *rest]
-            return int(mod.main() or 0)
-        if args.suite == "m2-val":
-            mod = load_repo_script("check_m2_validation_settings")
-
-            sys.argv = ["nutmeg check-defaults m2-val", *rest]
-            return int(mod.main() or 0)
-        mod = load_repo_script("check_uq_defaults")
-
-        sys.argv = ["nutmeg check-defaults uq", *rest]
-        return int(mod.main() or 0)
-    finally:
-        sys.argv = prev
+        return int(check_defaults_cli(clean, prog) or 0)
+    except Exception as exc:
+        return print_cli_error(prog, exc)

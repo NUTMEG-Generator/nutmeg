@@ -8,6 +8,10 @@ import pytest
 
 from nutmeg.plotting import (
     PALETTE,
+    diverging_cmap,
+    gvae_diverging_cmap,
+    gvae_rc,
+    gvae_sequential_cmap,
     nutmeg_rc,
     sequential_cmap,
     style_context,
@@ -22,7 +26,11 @@ def test_rc_builds_for_both_surfaces_and_scales():
             rc = nutmeg_rc(scale=scale, paper=paper)
             assert rc["axes.labelsize"] == pytest.approx(11.0 * scale)
             assert rc["mathtext.fontset"] == "cm"
+            assert rc["pdf.fonttype"] == 42
+            assert rc["ps.fonttype"] == 42
             assert not rc["axes.spines.top"]
+            # Backward-compatible gvae_rc alias returns identical settings
+            assert gvae_rc(scale=scale, paper=paper) == rc
 
 
 def test_palette_and_theme_are_consistent():
@@ -32,6 +40,11 @@ def test_palette_and_theme_are_consistent():
         assert {"surface", "ink", "muted", "faint", "grid", "spine"} <= set(theme)
         cmap = sequential_cmap(paper=paper)
         assert cmap(0.0) != cmap(1.0)
+        assert cmap.name == ("nutmeg_indigo_paper" if paper else "nutmeg_indigo")
+        assert gvae_sequential_cmap(paper=paper).name == cmap.name
+    div = diverging_cmap()
+    assert div.name == "nutmeg_diverging"
+    assert gvae_diverging_cmap().name == "nutmeg_diverging"
 
 
 def test_style_context_renders_mathtext_figure(tmp_path):

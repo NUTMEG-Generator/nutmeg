@@ -1,0 +1,38 @@
+{
+  "profile": "m2-multichan-inference-v1",
+  "profile_name": "m2-multichan-inference-v1",
+  "schema_version": 1,
+  "scope": "Broadband (0.11 to 50.0 GeV, slot_cap=120, qmax=60.0) and low-energy NUTMEG M2 multi-channel generation and evaluation",
+  "release_reference": {
+    "repo_id": "NUTMEG-Generator/nutmeg-m2-50gev",
+    "checkpoint_filename": "model.pt",
+    "step": 80000,
+    "weights": "ema",
+    "k_backbone": "base",
+    "slot_cap": 120,
+    "qmax": 60.0,
+    "rate_mode": "direct_log_sigma_over_e",
+    "rate_knots": 16,
+    "worlds_count": 16,
+    "channels_count": 18,
+    "energy_support_gev": [0.11, 50.0]
+  },
+  "settings": {
+    "chunk_default": 16384,
+    "chunk_a100_40gb_recommended": 32768,
+    "chunk_cpu_default": 1024,
+    "k_max_slots": 450000,
+    "vm_sync_stride": 8,
+    "fused_inverse": "both",
+    "fast_c_sample": true,
+    "allow_tf32": true,
+    "canonicalize_closure_slot": true,
+    "weights": "ema"
+  },
+  "env_map": {},
+  "expected_throughput_a100": {
+    "broadband_50gev_cap120_gpu_ev_per_s": [1100, 1700],
+    "low_energy_9gev_gpu_ev_per_s": [1500, 3000],
+    "alarm_floor_gpu_ev_per_s": 400
+  }
+}

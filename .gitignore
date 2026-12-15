@@ -35,5 +35,6 @@ tensorboard_archives/
 *.swo
 *~
 
-# Keep published experimental measurements
+# Keep published experimental measurements and wheel-bundled experiment tables
 !data/experimental/**
+!nutmeg/experiments/data/*.npz

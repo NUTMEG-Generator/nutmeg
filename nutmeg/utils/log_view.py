@@ -13,27 +13,21 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Sequence
 
-import h5py
-import yaml
-
 DEFAULT_COLUMNS = (
     "step",
     "epoch",
     "lr",
     "grad_norm",
+    "train/total_nll",
+    "train/total_nll_with_s",
+    "val_ema/total_nll",
+    "val_raw/total_nll",
+    "train/C_rate",
+    "val_ema/C_rate",
+    "train/mds_loss",
+    "train/theory_total",
     "train/loss",
     "val/loss",
-    "train/set_loss",
-    "train/remnant_nll",
-    "train/pid_nll",
-    "train/momentum_nll",
-    "train/physics_loss",
-    "train/p4_loss",
-    "train/p4_conservation",
-    "train/p4_conservation_E",
-    "train/p4_conservation_px",
-    "train/p4_conservation_py",
-    "train/p4_conservation_pz",
 )
 
 
@@ -156,7 +150,10 @@ def discover_latest_log(root: str | Path = ".") -> Path:
     root_path = Path(root)
     candidates = list(root_path.glob("artifacts/*/diagnostics/training_log.csv"))
     if not candidates:
-        raise FileNotFoundError(f"no training logs found under {root_path / 'artifacts'}")
+        raise FileNotFoundError(
+            f"no training logs found under {root_path / 'artifacts'} "
+            "(pass a CSV path explicitly, e.g. 'nutmeg log path/to/training_log.csv')"
+        )
     return max(candidates, key=lambda path: path.stat().st_mtime)
 
 
@@ -176,6 +173,8 @@ def load_run_step_info(path: str | Path) -> RunStepInfo:
     summary_path = artifact_dir / "diagnostics" / "train_dataset_summary.json"
     config: dict[str, object] = {}
     if config_path.exists():
+        import yaml
+
         with config_path.open("r", encoding="utf-8") as handle:
             loaded = yaml.safe_load(handle) or {}
             if isinstance(loaded, dict):
@@ -192,14 +191,6 @@ def load_run_step_info(path: str | Path) -> RunStepInfo:
     )
     n_events: int | None = None
     if uses_uncached_shards:
-        balanced_steps = _balanced_sharded_steps_per_epoch(config, batch_size, drop_last)
-        if balanced_steps is not None:
-            return RunStepInfo(
-                steps_per_epoch=balanced_steps,
-                events_per_step=batch_size,
-                max_steps=max_steps,
-                source="paths.train_data_glob",
-            )
         sharded_events = _sharded_train_event_count(config)
         if sharded_events is not None:
             n_events = sharded_events
@@ -210,54 +201,18 @@ def load_run_step_info(path: str | Path) -> RunStepInfo:
     if n_events is None and isinstance(training, dict):
         n_events = _to_int(training.get("synthetic_events"))
     if n_events is None and isinstance(training, dict) and isinstance(config.get("paths"), dict):
-        balanced_steps = _balanced_sharded_steps_per_epoch(config, batch_size, drop_last)
-        if balanced_steps is not None:
-            return RunStepInfo(
-                steps_per_epoch=balanced_steps,
-                events_per_step=batch_size,
-                max_steps=max_steps,
-                source="paths.train_data_glob",
-            )
         sharded_events = _sharded_train_event_count(config)
         if sharded_events is not None:
             n_events = sharded_events
     if not n_events or not batch_size:
         return RunStepInfo(steps_per_epoch=None, events_per_step=batch_size, max_steps=max_steps)
-    steps = _steps_per_epoch_for_events(config, n_events, batch_size, drop_last)
+    steps = n_events // batch_size if drop_last else math.ceil(n_events / batch_size)
     return RunStepInfo(
         steps_per_epoch=max(steps, 1),
         events_per_step=batch_size,
         max_steps=max_steps,
         source=str(summary_path if summary_path.exists() else config_path),
     )
-
-
-def _balanced_sharded_steps_per_epoch(config: dict[str, object], batch_size: int | None, drop_last: bool) -> int | None:
-    if not batch_size:
-        return None
-    training = config.get("training") if isinstance(config.get("training"), dict) else {}
-    paths_cfg = config.get("paths") if isinstance(config.get("paths"), dict) else {}
-    domain_balance = (training or {}).get("domain_balance") if isinstance(training, dict) else {}
-    if not isinstance(domain_balance, dict):
-        return None
-    train_balance = domain_balance.get("train") if isinstance(domain_balance.get("train"), dict) else domain_balance
-    if not isinstance(train_balance, dict) or not bool(train_balance.get("enabled", False)):
-        return None
-    files = _train_shard_files(paths_cfg)
-    if not files:
-        return None
-    domain_batches: list[int] = []
-    for file_name in files:
-        n_events = _h5_split_event_count(Path(file_name), "train")
-        if n_events is None:
-            return None
-        batches = n_events // batch_size if drop_last else math.ceil(n_events / batch_size)
-        if batches <= 0:
-            return None
-        domain_batches.append(batches)
-    configured = _to_int(train_balance.get("batches_per_domain"))
-    batches_per_domain = max(configured, 1) if configured is not None else min(domain_batches)
-    return len(domain_batches) * batches_per_domain
 
 
 def _sharded_train_event_count(config: dict[str, object]) -> int | None:
@@ -303,25 +258,10 @@ def _train_shard_files(paths_cfg: dict[str, object]) -> list[str]:
     return sorted(glob.glob(str(train_path.parent / wildcard_name)))
 
 
-def _steps_per_epoch_for_events(
-    config: dict[str, object],
-    n_events: int,
-    batch_size: int,
-    drop_last: bool,
-) -> int:
-    training = config.get("training") if isinstance(config.get("training"), dict) else {}
-    shuffle_strategy = str((training or {}).get("shuffle_strategy", "sample")) if isinstance(training, dict) else "sample"
-    if shuffle_strategy == "mixed_subblocks":
-        subblock_size = _to_int((training or {}).get("batch_subblock_size")) if isinstance(training, dict) else None
-        if subblock_size and batch_size % subblock_size == 0:
-            n_subblocks = n_events // subblock_size if drop_last else math.ceil(n_events / subblock_size)
-            blocks_per_batch = batch_size // subblock_size
-            return n_subblocks // blocks_per_batch if drop_last else math.ceil(n_subblocks / blocks_per_batch)
-    return n_events // batch_size if drop_last else math.ceil(n_events / batch_size)
-
-
 def _h5_split_event_count(path: Path, split: str) -> int | None:
     try:
+        import h5py
+
         with h5py.File(path, "r") as handle:
             group = handle.get(split)
             if group is None:
@@ -548,8 +488,11 @@ def _latest_step_point(rows: Sequence[dict[str, str]], observed_at: float) -> _S
     return latest
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Pretty-print or follow a GENIE NUTMEG training_log.csv.")
+def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog=prog,
+        description="Pretty-print or follow a NUTMEG training_log.csv.",
+    )
     parser.add_argument("path", nargs="?", help="training_log.csv path; defaults to the newest artifacts/*/diagnostics log")
     parser.add_argument("-f", "--follow", action="store_true", help="keep watching for appended rows")
     parser.add_argument("-n", "--last", type=int, default=20, help="number of most recent rows to show first; use 0 for all rows")
@@ -561,19 +504,22 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: Sequence[str] | None = None) -> None:
-    parser = build_parser()
-    args = parser.parse_args(argv)
-    path = Path(args.path) if args.path else discover_latest_log()
+def main(argv: Sequence[str] | None = None, prog: str | None = None) -> int:
+    parser = build_parser(prog=prog)
+    args = parser.parse_args(list(argv) if argv is not None else None)
     if args.last < 0:
         parser.error("--last must be non-negative")
     if args.speed_window <= 0:
         parser.error("--speed-window must be positive")
+    path = Path(args.path) if args.path else discover_latest_log()
     if args.follow:
         follow(path, args)
     else:
+        if not path.is_file():
+            raise FileNotFoundError(f"training log not found: {path}")
         _print_snapshot(path, args)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
