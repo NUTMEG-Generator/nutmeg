@@ -19,7 +19,7 @@
   <a href="docs/cluster_guides/nersc.md">NERSC &amp; LXPLUS</a>
 </p>
 
-**NUTMEG** is a generative deep-learning framework for simulating exclusive neutrino–nucleus and electron–nucleus interactions. Given an incoming neutrino, target nucleus, and energy, NUTMEG samples complete final-state particle lists, four-momenta, recoiling nuclear remnants, and total cross sections with **exact physical conservation** by construction — and evaluates an **exact, differentiable likelihood** $`\log p_\theta(\text{event} \mid E_\nu, \text{channel}, z')`$ for every complete event (covering both discrete particle composition and continuous four-momenta).
+**NUTMEG** is a generative deep-learning framework for simulating exclusive neutrino–nucleus and electron–nucleus interactions. Given an incoming neutrino, target nucleus, and energy, NUTMEG samples complete final-state particle lists, four-momenta, recoiling nuclear remnants, and total cross sections with **exact physical conservation** by construction. It evaluates evaluates an **exact, differentiable likelihood** $`\log p_\theta(\text{event} \mid E_\nu, \text{channel}, z')`$ for every complete event (covering both discrete particle composition and continuous four-momenta).
 
 Trained jointly across diverse Monte Carlo neutrino event generators (GENIE, NuWro, NEUT, and GiBUU), NUTMEG learns a unified, continuous physics-model representation that generates events at GPU speeds, supports exact event-level likelihood-ratio reweighting and gradient-based inference, **adapts directly to real experimental cross-section data releases**, generalizes across nuclei and beamlines, and propagates calibrated **experimental and nuclear-model uncertainties** all the way to downstream oscillation analyses.
 
