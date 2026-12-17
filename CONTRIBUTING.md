@@ -2,6 +2,12 @@
 
 Thank you for your interest in contributing to **NUTMEG**.
 
+## Issues, Discussions & Pull Requests
+
+- **Questions & physics discussions:** Use [GitHub Discussions](https://github.com/NUTMEG-Generator/nutmeg/discussions) for usage questions, analysis workflows, experimental comparisons, and general physics discussion.
+- **Bug reports & feature requests:** Use the [GitHub Issues](https://github.com/NUTMEG-Generator/nutmeg/issues) templates and include `nutmeg --version`, checkpoint / Hugging Face revision, OS and CPU/GPU architecture, and a minimal reproducer.
+- **Pull requests & upstream sync:** Bug-fix and documentation PRs are welcome! Note that public releases on `NUTMEG-Generator/nutmeg` are synced from an upstream development repository, so maintainer-reviewed PRs may occasionally be integrated via a synced release commit (with author attribution preserved) rather than merged directly through the GitHub merge button. For larger features or architectural changes, please open an Issue or Discussion first to align on design.
+
 ## Development Setup
 
 ```bash

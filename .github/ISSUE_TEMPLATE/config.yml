@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Physics & Usage Questions (GitHub Discussions)
+    url: https://github.com/NUTMEG-Generator/nutmeg/discussions
+    about: Ask questions about physics validation, cross sections, experimental adaptation, or cluster workflows.

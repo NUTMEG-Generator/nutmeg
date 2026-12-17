@@ -1,0 +1,27 @@
+name: Feature or Physics Request
+description: Propose a new capability, observable, experiment release, or improvement
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Use case / motivation
+      description: What workflow, measurement, or physics analysis would this enable?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Describe the API, CLI, or physics behavior you would like to see.
+    validations:
+      required: true
+
+  - type: textarea
+    id: references
+    attributes:
+      label: References (if any)
+      description: Links to papers, experimental data releases, or benchmarks.
+    validations:
+      required: false
