@@ -12,7 +12,12 @@ import numpy as np
 import torch
 import torch.nn as nn
 
-from .channels import DEFAULT_E_HI, DEFAULT_E_LO, TARGET_INFO, build_unified_open_catalog  # noqa: F401
+from .channels import (  # noqa: F401
+    DEFAULT_E_HI,
+    DEFAULT_E_LO,
+    TARGET_INFO,
+    build_unified_open_catalog,
+)
 from .composition import (
     load_multichan_network_state_dict,
     make_multichan_composition,

@@ -341,6 +341,7 @@ class Generator(Mapping[str, Any]):
             self.zmap = b["zmap"]
             self.k_trainer = b["k_trainer"]
             self.ucat = dict(b["ucat"])
+            self._rate_cache: dict[str, Any] = {}
         else:
             import torch
 
@@ -360,6 +361,7 @@ class Generator(Mapping[str, Any]):
             self.zmap = zmap
             self.k_trainer = k_trainer
             self.ucat = dict(ucat or {})
+            self._rate_cache = {}
 
     @classmethod
     def from_bundle(cls, bundle: Mapping[str, Any]) -> Generator:
@@ -463,6 +465,7 @@ class Generator(Mapping[str, Any]):
         channel: str = "nu14_Ar40",
         world: int | str | None = None,
         zprime: str | Path | Sequence[float] | np.ndarray | torch.Tensor | None = None,
+        rate_mode: Literal["auto", "adapted", "gp", "raw"] = "auto",
         as_tensor: bool = False,
     ) -> float | np.ndarray | torch.Tensor:
         return cross_section(
@@ -471,6 +474,7 @@ class Generator(Mapping[str, Any]):
             channel=channel,
             world=world,
             zprime=zprime,
+            rate_mode=rate_mode,
             as_tensor=as_tensor,
         )
 
@@ -617,10 +621,23 @@ def cross_section(
     channel: str = "nu14_Ar40",
     world: int | str | None = None,
     zprime: str | Path | Sequence[float] | np.ndarray | torch.Tensor | None = None,
+    rate_mode: Literal["auto", "adapted", "gp", "raw"] = "auto",
     as_tensor: bool = False,
 ) -> float | np.ndarray | torch.Tensor:
-    """Evaluate total cross section ``sigma_tot(E_nu | channel, z')`` in ``10^-38 cm^2 / target``."""
+    """Evaluate total cross section ``sigma_tot(E_nu | channel, z')`` in ``10^-38 cm^2 / target``.
+
+    Args:
+        rate_mode: ``"auto"`` (default) evaluates exact ``RateHeadM2`` at registered base worlds,
+            honors ``adapted_meta["theta_rate"]`` (and ``BLogSplineRateModel`` when applicable) on
+            adapted checkpoints, and uses hull-stabilized Matérn-3/2 GP interpolation over base
+            worlds for off-hull ``zprime``/centroid queries. Use ``"raw"`` for direct uncalibrated
+            ``RateHeadM2`` output, ``"gp"`` for GP interpolation without ``theta_rate``, or
+            ``"adapted"`` to require ``adapted_meta["theta_rate"]``.
+    """
     import torch
+
+    if rate_mode not in {"auto", "adapted", "gp", "raw"}:
+        raise ValueError(f"Unsupported rate_mode={rate_mode!r}; expected 'auto', 'adapted', 'gp', or 'raw'.")
 
     gen = Generator.from_bundle(generator)
     if channel not in gen.channels:
@@ -631,18 +648,39 @@ def cross_section(
         )
 
     want_tensor = bool(as_tensor or torch.is_tensor(energy_gev) or torch.is_tensor(zprime))
-    _, _, z_vec = _resolve_z_tensor(gen, world=world, zprime=zprime)
+    world_idx, _, z_vec = _resolve_z_tensor(gen, world=world, zprime=zprime)
     c_dev = next(gen.c.parameters()).device
     if torch.is_tensor(energy_gev):
         e_in: Any = energy_gev.to(device=c_dev, dtype=torch.float64)
     else:
         e_in = torch.as_tensor(energy_gev, dtype=torch.float64, device=c_dev)
 
+    z_c = z_vec.to(c_dev)
+    has_adapted_rate = isinstance(gen.adapted_meta, Mapping) and gen.adapted_meta.get("theta_rate") is not None
+    is_adapted_query = (
+        zprime is None
+        and (world is None or str(world).strip().lower() == "adapted")
+        and has_adapted_rate
+    )
+
+    def _eval_sig() -> torch.Tensor:
+        if rate_mode == "raw" or (rate_mode == "auto" and world_idx >= 0):
+            _, sig_raw = gen.c.predict_log_sigma_tot(channel, e_in, z_c)
+            return sig_raw
+        from nutmeg.m2.adapted_rate import eval_adapted_log_sigma, eval_gp_rate_head_log_sigma
+
+        orig_shape = e_in.shape
+        e_flat = e_in.reshape(-1)
+        if rate_mode == "adapted" or (rate_mode == "auto" and is_adapted_query):
+            log_sig = eval_adapted_log_sigma(gen, channel, e_flat, z_c)
+        else:
+            log_sig = eval_gp_rate_head_log_sigma(gen, channel, e_flat, z_c)
+        return torch.exp(log_sig).reshape(orig_shape)
+
     if want_tensor:
-        _, sig = gen.c.predict_log_sigma_tot(channel, e_in, z_vec.to(c_dev))
-        return sig
+        return _eval_sig()
     with torch.no_grad():
-        _, sig = gen.c.predict_log_sigma_tot(channel, e_in, z_vec.to(c_dev))
+        sig = _eval_sig()
     if sig.ndim == 0:
         return float(sig.item())
     return sig.detach().cpu().numpy()

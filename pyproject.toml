@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nutmeg-generator"
-version = "0.1.0"
+version = "0.1.1"
 description = "NUTMEG: a neural neutrino event generator with exact conservation, experimental adaptation, and calibrated uncertainty quantification"
 readme = "README.md"
 license = { text = "MIT" }

@@ -36,7 +36,13 @@ from ..charts.geom91 import (
 )
 from ..charts.geom_base import LAM, S_GRID, TINY, emit, pair_excess, ref_dir, u_q_of  # noqa: F401
 from ..nuclear.catalog import load_stock_open_catalog_mapping
-from .masks import poly_bits_to_mask, poly_popcount, poly_span_gaps, poly_sum_m, poly_sum_p  # noqa: F401
+from .masks import (  # noqa: F401
+    poly_bits_to_mask,
+    poly_popcount,
+    poly_span_gaps,
+    poly_sum_m,
+    poly_sum_p,
+)
 
 # Term & rest-system kinds
 K_MT, K_OT, K_MEM, K_SOT = 0, 1, 2, 3

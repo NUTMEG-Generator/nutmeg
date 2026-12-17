@@ -552,3 +552,27 @@ def test_release_pipeline_and_fisher_cli_fast_help_and_roundtrip(tmp_path: Path)
     assert loaded.psi.shape == (n_ev, 12)
     summary = summarize_uq_release_bundle(b_file)
     assert summary["tangent_dim"] == 12 and summary["n_events"] == n_ev
+
+
+def test_uq_rate_spline_basis_parity_stability() -> None:
+    """Verify BLogSplineRateModel and LogSplineRateShift canonicalize even/odd modes stably at k=5 and k=16."""
+    from nutmeg.uq.rate_flux import BLogSplineRateModel, LogSplineRateShift
+
+    e_grid = np.geomspace(0.13, 9.975, 198)
+    z_w = np.linspace(-1.0, 1.0, 6)[:, None] * np.ones((6, 4))
+    lsig = np.log(20.0 * e_grid[None, :]) * np.ones((6, 1))
+    lps = np.log(0.01 * np.ones_like(e_grid))[None, :] * np.ones((6, 1))
+
+    for k in (5, 16):
+        rm = BLogSplineRateModel(e_grid, z_w, lsig, lps, n_knots=k, e_lo_gev=0.11)
+        lsrs = LogSplineRateShift(e_lo_gev=0.13, e_hi_gev=9.975, n_knots=k, allow_high_e_beyond_9_gev=True)
+        b_ls = lsrs.eval_basis(e_grid)
+        for j in range(k - 1):
+            col_rm = rm.shape_basis[:, j]
+            col_ls = b_ls[:, j + 1]
+            if j % 2 == 0:
+                assert col_rm[-1] - col_rm[0] > 1.0
+                assert col_ls[-1] - col_ls[0] > 1.0
+            else:
+                assert abs(col_rm[-1] - col_rm[0]) < 1e-6 and col_rm[0] > 1.0
+                assert abs(col_ls[-1] - col_ls[0]) < 1e-6 and col_ls[0] > 1.0

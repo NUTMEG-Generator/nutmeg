@@ -365,6 +365,13 @@ def _apply_lora_payload(
         out_meta["arm"] = str(lora_meta.get("init_mode") or lora_meta.get("theory_recipe") or "lora")
     if "base_model" in lora_meta and "base_model" not in out_meta:
         out_meta["base_model"] = str(lora_meta["base_model"])
+    for meta_key in ("campaign", "observable_mode"):
+        if meta_key in lora_meta and meta_key not in out_meta:
+            out_meta[meta_key] = str(lora_meta[meta_key])
+    if "rate_knots_adapt" not in out_meta:
+        rk_val = lora_meta.get("rate_knots_adapt", lora_meta.get("rate_knots"))
+        if rk_val is not None:
+            out_meta["rate_knots_adapt"] = int(rk_val)
     return out_meta, ("EMA" if lora_which == "ema" else None)
 
 

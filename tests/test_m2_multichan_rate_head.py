@@ -1540,3 +1540,66 @@ def test_channel_rate_manager_per_world_e_lo_w_unbiased_and_zero_grad_normalized
     assert float(loss_n.item()) == 0.0 and st_n["n_rows"] == 0 and not loss_n.requires_grad
     for p in list(c.parameters()) + list(zmap.parameters()):
         assert p.grad is None
+
+
+def test_rate_head_bspline_nullspace_sign_invariance() -> None:
+    """Verify even/odd B-spline mode signs are invariant under arbitrary nullspace rotations and match v0.1 k=16 parity."""
+    from nutmeg.m2.models.rate_head import (
+        _build_orthonormal_log_e_bspline_transform,
+        _eval_clamped_bspline_np,
+    )
+
+    rng = np.random.default_rng(20261217)
+    u_dense = np.linspace(0.0, 1.0, 256, dtype=np.float64)
+    gx, gw = np.polynomial.legendre.leggauss(16)
+
+    for k_tot in (5, 8, 12, 16, 20):
+        knots_ref, m_ref, _, deg = _build_orthonormal_log_e_bspline_transform(k_tot)
+        s_dense, _ = _eval_clamped_bspline_np(u_dense, k_tot, deg)
+        b_ref = s_dense @ m_ref
+
+        if k_tot == 16:
+            # v0.1 checkpoint parity: j=1 is negative at u=0; other even modes j=3,5,7,9,11,13 are positive.
+            assert b_ref[0, 1] < -1.5
+            for j_pos in (3, 5, 7, 9, 11, 13):
+                assert b_ref[0, j_pos] > 1.5
+
+        n_int = k_tot - deg - 1
+        breaks = np.linspace(0.0, 1.0, n_int + 2, dtype=np.float64)
+        u_quad = np.concatenate([0.5 * (b - a) * gx + 0.5 * (a + b) for a, b in zip(breaks[:-1], breaks[1:])])
+        w_quad = np.concatenate([0.5 * (b - a) * gw for a, b in zip(breaks[:-1], breaks[1:])])
+        s_quad, _ = _eval_clamped_bspline_np(u_quad, k_tot, deg)
+        c_vec = s_quad.T @ w_quad
+        g_mat = 0.5 * (((s_quad * w_quad[:, None]).T @ s_quad) + ((s_quad * w_quad[:, None]).T @ s_quad).T)
+        _, _, vt = np.linalg.svd(c_vec.reshape(1, k_tot), full_matrices=True)
+        n_null0 = vt[1:, :].T
+
+        for _ in range(50):
+            q_rand, _ = np.linalg.qr(rng.standard_normal((k_tot - 1, k_tot - 1)))
+            n_null = n_null0 @ q_rand
+            g_sub = 0.5 * (n_null.T @ g_mat @ n_null + (n_null.T @ g_mat @ n_null).T)
+            l_sub = np.linalg.cholesky(g_sub)
+            q0 = np.linalg.solve(l_sub, n_null.T).T
+            b0_dense = s_dense @ q0
+            d2_b0 = b0_dense[2:] - 2.0 * b0_dense[1:-1] + b0_dense[:-2]
+            r0 = 0.5 * (d2_b0.T @ d2_b0 + (d2_b0.T @ d2_b0).T)
+            _, vec_r = np.linalg.eigh(r0)
+            m_rot = q0 @ vec_r
+            b_rot = s_dense @ m_rot
+            for j in range(k_tot - 1):
+                col = b_rot[:, j]
+                slope = float(col[-1] - col[0])
+                if abs(slope) > 1e-3:
+                    if slope < 0.0:
+                        m_rot[:, j] = -m_rot[:, j]
+                else:
+                    edge_val = 0.5 * float(col[0] + col[-1])
+                    ref_val = edge_val if abs(edge_val) > 1e-3 else float(col[int(np.argmax(np.abs(col)))])
+                    want_negative = k_tot == 16 and j == 1
+                    if (ref_val > 0.0) if want_negative else (ref_val < 0.0):
+                        m_rot[:, j] = -m_rot[:, j]
+            b_fin = s_dense @ m_rot
+            cos_sim = np.sum(b_ref * b_fin, axis=0) / (
+                np.linalg.norm(b_ref, axis=0) * np.linalg.norm(b_fin, axis=0)
+            )
+            assert np.all(cos_sim > 0.999999), f"Sign/basis mismatch for k={k_tot}: min cos={cos_sim.min()}"

@@ -276,12 +276,13 @@ class BLogSplineRateModel:
             for j in range(n_sh):
                 col = b_perp[:, j]
                 slope = float(col[-1] - col[0])
-                if abs(slope) > 1e-12:
+                if abs(slope) > 1e-3:
                     if slope < 0.0:
                         b_perp[:, j] = -col
                 else:
-                    idx_m = int(np.argmax(np.abs(col)))
-                    if col[idx_m] < 0.0:
+                    edge_val = 0.5 * float(col[0] + col[-1])
+                    ref_val = edge_val if abs(edge_val) > 1e-3 else float(col[int(np.argmax(np.abs(col)))])
+                    if ref_val < 0.0:
                         b_perp[:, j] = -col
 
             r_mat = (d2 @ b_perp).T @ (d2 @ b_perp)
@@ -1187,13 +1188,14 @@ class LogSplineRateShift:
             for j in range(n_sh):
                 col = b_perp[:, j]
                 slope = float(col[-1] - col[0])
-                if abs(slope) > 1e-12:
+                if abs(slope) > 1e-3:
                     if slope < 0.0:
                         m_perp[:, j] = -m_perp[:, j]
                         b_perp[:, j] = -col
                 else:
-                    idx_m = int(np.argmax(np.abs(col)))
-                    if col[idx_m] < 0.0:
+                    edge_val = 0.5 * float(col[0] + col[-1])
+                    ref_val = edge_val if abs(edge_val) > 1e-3 else float(col[int(np.argmax(np.abs(col)))])
+                    if ref_val < 0.0:
                         m_perp[:, j] = -m_perp[:, j]
                         b_perp[:, j] = -col
 

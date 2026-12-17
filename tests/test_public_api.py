@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import importlib.resources
 import json
+import math
 import os
 import subprocess
 import sys
@@ -275,3 +276,114 @@ def test_end_to_end_generator_sample_log_prob_and_cross_section():
     assert isinstance(xs_t, torch.Tensor)
     grad_xs = torch.autograd.grad(xs_t.sum(), z_xs)[0]
     assert torch.isfinite(grad_xs).all()
+
+
+def test_cross_section_gp_and_adapted_meta_dispatch() -> None:
+    """Verify multi-world GP stabilization, N_E==W batching, autograd at z_w, and adapted_meta theta_rate."""
+    import torch.nn as nn
+
+    class _MockZMap(nn.Module):
+        def __init__(self, z_worlds: torch.Tensor):
+            super().__init__()
+            self.register_buffer("z_tbl", z_worlds)
+            self.zdim = int(z_worlds.shape[1])
+            self.ndial = 0
+            self.dummy = nn.Parameter(torch.zeros(1))
+
+        def label_z(self, idx: torch.Tensor) -> torch.Tensor:
+            return self.z_tbl[idx.long()]
+
+    class _MockRateHead(nn.Module):
+        rate_mode = "direct_log_sigma_over_e"
+
+    class _MockC(nn.Module):
+        def __init__(self, z_worlds: torch.Tensor):
+            super().__init__()
+            self.register_buffer("z_tbl", z_worlds)
+            self.rate_head = _MockRateHead()
+            self.dummy = nn.Parameter(torch.zeros(1))
+
+        def predict_log_sigma_tot(self, channel: str, e_gev, z_or_rows, *, use_rate_head: bool = True):
+            e_t = torch.as_tensor(e_gev, dtype=torch.float64)
+            if not torch.is_floating_point(torch.as_tensor(z_or_rows)):
+                z_vec = self.z_tbl[torch.as_tensor(z_or_rows, dtype=torch.long)]
+            else:
+                z_vec = torch.as_tensor(z_or_rows, dtype=torch.float64)
+            # Linear-in-z near worlds + steep cubic drift off-hull to mimic unconstrained MLP extrapolation
+            if z_vec.ndim == 1:
+                z0 = z_vec[0]
+                drift = -0.5 * (z_vec[1] ** 2)
+                log_sig = torch.log(e_t.clamp_min(1e-6)) + 3.5 + 0.1 * z0 + drift
+            else:
+                z0 = z_vec[:, 0:1]
+                drift = -0.5 * (z_vec[:, 1:2] ** 2)
+                e_2d = e_t if e_t.ndim == 2 else e_t.unsqueeze(0)
+                log_sig = torch.log(e_2d.clamp_min(1e-6)) + 3.5 + 0.1 * z0 + drift
+            return log_sig, torch.exp(log_sig)
+
+    z_worlds = torch.tensor(
+        [
+            [0.0, 0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [1.0, 0.0, 1.0, 0.0],
+        ],
+        dtype=torch.float32,
+    )
+    reg = {
+        "e_lo": 0.11,
+        "e_hi": 50.0,
+        "channels": {"nu14_Ar40": [14, 1000180400]},
+        "worlds": [
+            {"name": "G", "release": "1", "tune": f"t{i}", "channel": "nu14_Ar40"}
+            for i in range(4)
+        ],
+    }
+    zmap = _MockZMap(z_worlds)
+    c_mod = _MockC(z_worlds)
+    gen = Generator(
+        "synthetic://mock",
+        device="cpu",
+        channels=["nu14_Ar40"],
+        e_lo=0.11,
+        e_hi=50.0,
+        registry=reg,
+        c=c_mod,
+        zmap=zmap,
+    )
+
+    # 1. Base world matches raw exactly
+    e_four = np.array([0.5, 1.0, 2.0, 4.0])  # length == W == 4 tests N_E == W pitfall!
+    xs_w0_auto = gen.cross_section(e_four, channel="nu14_Ar40", world=0)
+    xs_w0_raw = gen.cross_section(e_four, channel="nu14_Ar40", world=0, rate_mode="raw")
+    assert xs_w0_auto.shape == (4,)
+    assert np.allclose(xs_w0_auto, xs_w0_raw, rtol=1e-12)
+
+    # 2. Far off-hull z' along unsupervised dim 1: raw collapses via -0.5*z1^2, auto GP stays bounded near world mean
+    z_off = np.array([0.5, 4.0, 0.5, 0.5], dtype=np.float32)
+    xs_off_raw = gen.cross_section(e_four, channel="nu14_Ar40", zprime=z_off, rate_mode="raw")
+    xs_off_auto = gen.cross_section(e_four, channel="nu14_Ar40", zprime=z_off)
+    world_mean = float(np.mean([gen.cross_section(1.0, channel="nu14_Ar40", world=i) for i in range(4)]))
+    assert xs_off_raw[1] < 0.01 * world_mean
+    assert abs(xs_off_auto[1] - world_mean) / world_mean < 0.05
+
+    # 3. Autograd finite even at exact base world z_w (tests smooth sqrt(d^2 + eps)) and wrt energy_gev
+    z_at_w0 = torch.tensor([0.0, 0.0, 0.0, 0.0], dtype=torch.float32, requires_grad=True)
+    e_req = torch.tensor([1.0, 2.0], dtype=torch.float64, requires_grad=True)
+    xs_grad_t = gen.cross_section(e_req, channel="nu14_Ar40", zprime=z_at_w0, as_tensor=True)
+    gz, ge = torch.autograd.grad(xs_grad_t.sum(), (z_at_w0, e_req))
+    assert torch.isfinite(gz).all() and torch.isfinite(ge).all()
+
+    # 4. adapted_meta theta_rate applies log-spline shift on auto/adapted, not on raw/world=0
+    gen.adapted_meta = {
+        "z_cent": [0.5, 4.0, 0.5, 0.5],
+        "theta_rate": [math.log(1.5), 0.0, 0.0, 0.0, 0.0],
+        "rate_knots_adapt": 5,
+        "rate_basis": "log_spline",
+        "rate_e_lo": 0.11,
+        "rate_e_hi": 50.0,
+    }
+    xs_ad = gen.cross_section(1.0, channel="nu14_Ar40")
+    xs_gp = gen.cross_section(1.0, channel="nu14_Ar40", rate_mode="gp")
+    assert isinstance(xs_ad, float) and np.isclose(xs_ad / xs_gp, 1.5, rtol=1e-6)
+    assert np.allclose(gen.cross_section(e_four, channel="nu14_Ar40", world=0), xs_w0_raw, rtol=1e-12)

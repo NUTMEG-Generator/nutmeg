@@ -660,6 +660,11 @@ def adapt_to_experimental_release(
         "arm": f"adapt_{cfg.mode}",
         "z_cent": z_after_np.tolist(),
         "theta_rate": theta_rate.tolist(),
+        "rate_knots_adapt": int(k_rate),
+        "rate_basis": "log_spline",
+        "rate_e_lo": float(rate_spline.e_lo_gev),
+        "rate_e_hi": float(rate_spline.e_hi_gev),
+        "channel": loaded.channel,
         "release": loaded.name,
         "neural_update_norm": float(neural_update_norm),
     }
