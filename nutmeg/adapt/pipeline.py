@@ -67,6 +67,31 @@ def _compute_flux_weights(release: LoadedExperimentalRelease, ev_e: np.ndarray) 
     return flux_w * (float(len(flux_w)) / total)
 
 
+def _standalone_checkpoint_fields(bundle: Mapping[str, Any]) -> dict[str, Any]:
+    """Fields that let ``nutmeg.load`` / ``nutmeg sample`` read ``adapted_model.pt`` on its own.
+
+    ``load_m2_generator`` expects the release layout: a single ``model`` state dict for
+    ``ModuleDict({composition, kinematics, context, zmap})``, the checkpoint ``contract`` and a
+    world registry. The adapted weights are the ones currently held by the bundle (EMA already
+    swapped in, LoRA already merged), so the file needs no ``ema`` entry. Tensors are shared with
+    the ``c_state_dict`` / ``k_state_dict`` / ``zmap_state_dict`` entries and are stored once.
+    """
+    names = {"composition": "c", "kinematics": "k", "context": "context", "zmap": "zmap"}
+    if not all(isinstance(bundle.get(key), torch.nn.Module) for key in names.values()):
+        return {}
+    network = torch.nn.ModuleDict({name: bundle[key] for name, key in names.items()})
+    fields: dict[str, Any] = {
+        "model": network.state_dict(),
+        "weights": "ema" if str(bundle.get("weight_tag", "")).upper() == "EMA" else "raw",
+        "step": int(bundle.get("step", 0)),
+    }
+    if isinstance(bundle.get("contract"), Mapping):
+        fields["contract"] = dict(bundle["contract"])
+    if isinstance(bundle.get("registry"), Mapping):
+        fields["worlds"] = dict(bundle["registry"])
+    return fields
+
+
 def evaluate_events_on_release(
     release: LoadedExperimentalRelease,
     events: Mapping[str, np.ndarray],
@@ -760,6 +785,7 @@ def adapt_to_experimental_release(
         ckpt_file = out_path / "adapted_model.pt"
         torch.save(
             {
+                **_standalone_checkpoint_fields(bundle),
                 "adaptation_config": asdict(cfg),
                 "adapted_meta": bundle["adapted_meta"],
                 "release_summary": loaded.summary_dict(),

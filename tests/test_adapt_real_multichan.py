@@ -380,3 +380,35 @@ def test_offline_wheel_demo_without_data_experimental_or_uproot(tmp_path: Path) 
     )
     proc = subprocess.run([sys.executable, "-c", code], cwd=str(tmp_path), env=env, capture_output=True, text=True)
     assert proc.returncode == 0, f"stderr:\n{proc.stderr}\nstdout:\n{proc.stdout}"
+
+
+def test_adapted_checkpoint_carries_release_layout_for_nutmeg_load():
+    """``adapted_model.pt`` must hold what ``load_m2_generator`` reads: model, contract, worlds."""
+    import torch
+
+    from nutmeg.adapt.pipeline import _standalone_checkpoint_fields
+
+    bundle = {
+        "c": torch.nn.Linear(3, 2),
+        "k": torch.nn.Linear(2, 2),
+        "context": torch.nn.Linear(1, 1),
+        "zmap": torch.nn.Embedding(4, 16),
+        "contract": {"e_lo": 0.11, "e_hi": 50.0, "rate_head": True},
+        "registry": {"channels": {"nu14_Ar40": {}}, "worlds": []},
+        "weight_tag": "EMA",
+        "step": 80000,
+    }
+    fields = _standalone_checkpoint_fields(bundle)
+    network = torch.nn.ModuleDict(
+        {"composition": bundle["c"], "kinematics": bundle["k"], "context": bundle["context"], "zmap": bundle["zmap"]}
+    )
+    assert set(fields["model"]) == set(network.state_dict())
+    assert fields["model"]["composition.weight"] is not None
+    assert torch.equal(fields["model"]["zmap.weight"], bundle["zmap"].weight)
+    assert fields["weights"] == "ema" and "ema" not in fields
+    assert fields["step"] == 80000
+    assert fields["contract"] == bundle["contract"]
+    assert fields["worlds"] == bundle["registry"]
+
+    # Bundles without the full network (unit-test stubs) keep the previous file layout.
+    assert _standalone_checkpoint_fields({"c": bundle["c"], "k": bundle["k"], "zmap": bundle["zmap"]}) == {}
