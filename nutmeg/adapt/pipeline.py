@@ -76,16 +76,12 @@ def _standalone_checkpoint_fields(bundle: Mapping[str, Any]) -> dict[str, Any]:
     swapped in, LoRA already merged), so the file needs no ``ema`` entry. Tensors are shared with
     the ``c_state_dict`` / ``k_state_dict`` / ``zmap_state_dict`` entries and are stored once.
     """
-    parts = {
-        "composition": bundle.get("c"),
-        "kinematics": bundle.get("k"),
-        "context": bundle.get("context"),
-        "zmap": bundle.get("zmap"),
-    }
-    if any(not isinstance(mod, torch.nn.Module) for mod in parts.values()):
+    names = {"composition": "c", "kinematics": "k", "context": "context", "zmap": "zmap"}
+    if not all(isinstance(bundle.get(key), torch.nn.Module) for key in names.values()):
         return {}
+    network = torch.nn.ModuleDict({name: bundle[key] for name, key in names.items()})
     fields: dict[str, Any] = {
-        "model": {f"{name}.{key}": val for name, mod in parts.items() for key, val in mod.state_dict().items()},
+        "model": network.state_dict(),
         "weights": "ema" if str(bundle.get("weight_tag", "")).upper() == "EMA" else "raw",
         "step": int(bundle.get("step", 0)),
     }
