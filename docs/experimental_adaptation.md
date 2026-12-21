@@ -55,7 +55,7 @@ nutmeg adapt run \
 - **`full`**: Full-parameter fine-tuning under KL anchoring and physics-consistency guardrails.
 
 Outputs written to `--out-dir`:
-- `adapted_model.pt` — Standalone adapted checkpoint ready for `nutmeg sample`.
+- `adapted_model.pt` — Standalone adapted checkpoint ready for `nutmeg sample`. In `lora` mode this requires `merge_lora_on_save=True` (the default). With `merge_lora_on_save=False` the file keeps the unmerged base weights, so sample from the foundation checkpoint with `--lora-adapter lora_adapter.pt` instead.
 - `adaptation_summary.json` — Pre/post $\chi^2 / \mathrm{ndf}$, scale factors, and blind holdout transfer scores.
 
 ---
