@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import math
 import time
+import warnings
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Mapping, Sequence
@@ -65,6 +66,41 @@ def _compute_flux_weights(release: LoadedExperimentalRelease, ev_e: np.ndarray) 
     if total <= 0.0:
         return np.ones_like(e, dtype=np.float64)
     return flux_w * (float(len(flux_w)) / total)
+
+
+def _standalone_checkpoint_fields(bundle: Mapping[str, Any]) -> dict[str, Any]:
+    """Fields that let ``nutmeg.load`` / ``nutmeg sample`` read ``adapted_model.pt`` on its own.
+
+    ``load_m2_generator`` expects the release layout: a single ``model`` state dict for
+    ``ModuleDict({composition, kinematics, context, zmap})``, the checkpoint ``contract`` and a
+    world registry. The adapted weights are the ones currently held by the bundle (EMA already
+    swapped in, LoRA already merged), so the file needs no ``ema`` entry. Tensors are shared with
+    the ``c_state_dict`` / ``k_state_dict`` / ``zmap_state_dict`` entries and are stored once.
+
+    The registry is stored under ``registry``, the one key that ``load_m2_generator``,
+    ``nutmeg sample --list-worlds`` and ``nutmeg.m2.load_m2_checkpoint`` all read as a mapping.
+
+    Standalone loading of a LoRA adaptation requires ``merge_lora_on_save=True`` (the default).
+    With ``merge_lora_on_save=False`` the ``lora_ad`` adapters are still attached to ``C`` / ``K``
+    and the base weights are unadapted, so no fields are returned; the adapted model is then the
+    foundation checkpoint plus ``lora_adapter.pt``.
+    """
+    names = {"composition": "c", "kinematics": "k", "context": "context", "zmap": "zmap"}
+    if not all(isinstance(bundle.get(key), torch.nn.Module) for key in names.values()):
+        return {}
+    if any(hasattr(mod, "lora_ad") for key in ("c", "k") for mod in bundle[key].modules()):
+        return {}
+    network = torch.nn.ModuleDict({name: bundle[key] for name, key in names.items()})
+    fields: dict[str, Any] = {
+        "model": network.state_dict(),
+        "weights": "ema" if str(bundle.get("weight_tag", "")).upper() == "EMA" else "raw",
+        "step": int(bundle.get("step", 0)),
+    }
+    if isinstance(bundle.get("contract"), Mapping):
+        fields["contract"] = dict(bundle["contract"])
+    if isinstance(bundle.get("registry"), Mapping):
+        fields["registry"] = dict(bundle["registry"])
+    return fields
 
 
 def evaluate_events_on_release(
@@ -756,10 +792,19 @@ def adapt_to_experimental_release(
             if cfg.merge_lora_on_save:
                 merge_and_strip_lora(bundle["c"], c_lora_handles)
                 merge_and_strip_lora(bundle["k"], k_lora_handles)
+            else:
+                warnings.warn(
+                    "merge_lora_on_save=False: adapted_model.pt holds unmerged base weights and cannot be "
+                    "loaded on its own by nutmeg.load / nutmeg sample. Load the foundation checkpoint with "
+                    f"lora_adapter={lora_out!r} (--lora-adapter) instead.",
+                    UserWarning,
+                    stacklevel=2,
+                )
 
         ckpt_file = out_path / "adapted_model.pt"
         torch.save(
             {
+                **_standalone_checkpoint_fields(bundle),
                 "adaptation_config": asdict(cfg),
                 "adapted_meta": bundle["adapted_meta"],
                 "release_summary": loaded.summary_dict(),
