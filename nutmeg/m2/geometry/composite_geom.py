@@ -51,6 +51,18 @@ from ..charts.geom_base import (
     pair_excess,
     u_q_of,
 )
+from .composite_constants import (
+    DELTA,
+    K_MT,
+    K_OT,
+    K_SOT,
+    MCAP,
+    N_ROLE,  # noqa: F401
+    N_X,  # noqa: F401
+    REST_FIXED,
+    REST_FREE,
+    REST_VARDEP,
+)
 from .masks import (
     poly_bits_to_mask,
     poly_popcount,
@@ -58,18 +70,6 @@ from .masks import (
     poly_sum_m,
     poly_sum_p,
 )
-
-DELTA: float = 0.6
-MCAP: float = 8.0
-REST_FIXED: int = 0
-REST_VARDEP: int = 1
-REST_FREE: int = 2
-K_OT: int = 0
-K_MT: int = 1
-K_SOT: int = 2
-N_ROLE: int = 8
-N_XF: int = 12
-
 
 
 # ---------------------------------------------------------------------------

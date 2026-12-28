@@ -9,8 +9,8 @@ authors:
 repository-code: "https://github.com/NUTMEG-Generator/nutmeg"
 url: "https://huggingface.co/NUTMEG-Generator"
 license: MIT
-version: "0.1.0"
-date-released: "2026-12-15"
+version: "0.1.2"
+date-released: "2026-12-28"
 keywords:
   - neutrino physics
   - event generator

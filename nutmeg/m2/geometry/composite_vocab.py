@@ -36,6 +36,25 @@ from ..charts.geom91 import (
 )
 from ..charts.geom_base import LAM, S_GRID, TINY, emit, pair_excess, ref_dir, u_q_of  # noqa: F401
 from ..nuclear.catalog import load_stock_open_catalog_mapping
+from .composite_constants import (
+    DELTA,
+    K_MEM,
+    K_MT,
+    K_OT,
+    K_SOT,
+    MCAP,  # noqa: F401
+    N_GF,  # noqa: F401
+    N_PF,  # noqa: F401
+    N_ROLE,  # noqa: F401
+    N_X,  # noqa: F401
+    NSP,
+    NSUB,  # noqa: F401
+    NT_ROW,  # noqa: F401
+    OCAP,
+    REST_FIXED,  # noqa: F401
+    REST_FREE,  # noqa: F401
+    REST_VARDEP,  # noqa: F401
+)
 from .masks import (  # noqa: F401
     poly_bits_to_mask,
     poly_popcount,
@@ -43,21 +62,6 @@ from .masks import (  # noqa: F401
     poly_sum_m,
     poly_sum_p,
 )
-
-# Term & rest-system kinds
-K_MT, K_OT, K_MEM, K_SOT = 0, 1, 2, 3
-REST_FREE, REST_VARDEP, REST_FIXED = 0, 1, 2
-
-# Feature dimensions
-NT_ROW: int = 6
-NSUB: int = 3
-N_ROLE: int = 12
-N_X: int = 8
-N_GF: int = 6
-N_PF: int = 6
-OCAP: int = 3
-MCAP: float = 1.0e9
-NSP: int = 25
 
 SP_MAP: dict[int, int] = {
     22: 1, 111: 2, 211: 3, -211: 4, 321: 5, -321: 6,
@@ -118,7 +122,8 @@ def _load_vocab_bundle() -> dict[str, Any]:
 
 
 _VOCAB = _load_vocab_bundle()
-DELTA: float = _VOCAB["DELTA"]
+if _VOCAB["DELTA"] != DELTA:
+    raise ValueError(f"SIG65.json delta mismatch: {_VOCAB['DELTA']!r} != {DELTA!r}")
 LWIN: int = _VOCAB["LWIN"]
 KMAX: int = _VOCAB["KMAX"]
 SIGS: set[tuple[int, ...]] = _VOCAB["SIGS"]

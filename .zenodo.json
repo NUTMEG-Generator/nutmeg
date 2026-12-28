@@ -1,7 +1,7 @@
 {
   "title": "NUTMEG: A Neural Neutrino Event Generator with Uncertainty Quantification and Theory Constraints",
   "upload_type": "software",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "license": "MIT",
   "access_right": "open",
   "creators": [
